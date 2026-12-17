@@ -23,7 +23,8 @@ For each kind of task, what your run records say about each CLI and
 model: your ratings, the races you kept, the race check, the exit
 status, how often you launched AFK's pick from the route card rather
 than another row, and how often you sent the same task again on another
-route soon after. A cell with fewer than 5 runs says "too few runs".
+route soon after. Project ratings count once per task in this
+checkout. Three tasks can change a score. Shares need five examples.
 The last column is what those signals add to the route's score while
 route.learn is on. Routing reads the last 180 days, so with another
 --days it is what those runs would add, not what routing adds now.
@@ -42,6 +43,7 @@ const mineMinRuns = 5
 // mineColumns are the signals as columns, in Signals' order.
 var mineColumns = []struct{ name, head string }{
 	{"ratings", "rated well"},
+	{"project", "rated here"},
 	{"verified", "improved here"},
 	{"races", "kept"},
 	{"checks", "check passed"},
@@ -52,35 +54,39 @@ var mineColumns = []struct{ name, head string }{
 
 // mineRow is one CLI and model on one kind of task.
 type mineRow struct {
-	TaskClass  string              `json:"task_class"`
-	Harness    string              `json:"harness"`
-	Model      string              `json:"model"`
-	Runs       int                 `json:"runs"`
-	Stats      router.OutcomeStats `json:"-"`
-	Counts     mineCounts          `json:"counts"`
-	Signals    []mineSignal        `json:"signals"`
-	ProofRuns  []string            `json:"verification_runs,omitempty"`
-	Adjustment float64             `json:"adjustment"`
-	Cells      map[string]string   `json:"-"`
-	Key        router.OutcomeKey   `json:"-"`
+	TaskClass   string              `json:"task_class"`
+	Harness     string              `json:"harness"`
+	Model       string              `json:"model"`
+	Runs        int                 `json:"runs"`
+	Stats       router.OutcomeStats `json:"-"`
+	Counts      mineCounts          `json:"counts"`
+	Signals     []mineSignal        `json:"signals"`
+	ProjectRuns []string            `json:"project_runs,omitempty"`
+	ProofRuns   []string            `json:"verification_runs,omitempty"`
+	Adjustment  float64             `json:"adjustment"`
+	Cells       map[string]string   `json:"-"`
+	Key         router.OutcomeKey   `json:"-"`
 }
 
 type mineCounts struct {
-	Solved     int `json:"solved"`
-	Partly     int `json:"partly"`
-	WrongPick  int `json:"wrong_pick"`
-	Kept       int `json:"race_kept"`
-	NotKept    int `json:"race_not_kept"`
-	CheckPass  int `json:"check_passed"`
-	CheckFail  int `json:"check_failed"`
-	ExitOK     int `json:"exit_ok"`
-	ExitFailed int `json:"exit_failed"`
-	Taken      int `json:"afk_pick_taken"`
-	PassedOver int `json:"passed_over"`
-	Asked      int `json:"asked"`
-	AskedAgain int `json:"asked_again"`
-	Improved   int `json:"improved"`
-	Regressed  int `json:"regressed"`
+	Solved        int `json:"solved"`
+	Partly        int `json:"partly"`
+	WrongPick     int `json:"wrong_pick"`
+	Kept          int `json:"race_kept"`
+	NotKept       int `json:"race_not_kept"`
+	CheckPass     int `json:"check_passed"`
+	CheckFail     int `json:"check_failed"`
+	ExitOK        int `json:"exit_ok"`
+	ExitFailed    int `json:"exit_failed"`
+	Taken         int `json:"afk_pick_taken"`
+	PassedOver    int `json:"passed_over"`
+	Asked         int `json:"asked"`
+	AskedAgain    int `json:"asked_again"`
+	Improved      int `json:"improved"`
+	Regressed     int `json:"regressed"`
+	ProjectSolved int `json:"project_solved,omitempty"`
+	ProjectPartly int `json:"project_partly,omitempty"`
+	ProjectWrong  int `json:"project_wrong_pick,omitempty"`
 }
 
 type mineSignal struct {
@@ -100,6 +106,11 @@ func mineCell(s router.Signal) string {
 	switch {
 	case s.Of == 0:
 		return "—"
+	case s.Name == "project" && s.Of < mineMinRuns:
+		if s.Of == 1 {
+			return "1 task"
+		}
+		return fmt.Sprintf("%d tasks", s.Of)
 	case s.Of < mineMinRuns:
 		return "too few runs"
 	}
@@ -115,7 +126,7 @@ func mineRows(stats map[router.OutcomeKey]router.OutcomeStats, taskClass string)
 			continue
 		}
 		row := mineRow{TaskClass: k.TaskClass, Harness: k.Harness, Model: k.Model, Runs: st.Seen, Stats: st, Key: k, Cells: map[string]string{}, Adjustment: st.Adjustment(),
-			Counts: mineCounts{st.Solved, st.Partly, st.Wrong, st.Kept, st.NotKept, st.CheckPass, st.CheckFail, st.ExitOK, st.ExitFailed, st.Taken, st.PassedOver, st.Asked, st.AskedAgain, st.Improved, st.Regressed}}
+			Counts: mineCounts{st.Solved, st.Partly, st.Wrong, st.Kept, st.NotKept, st.CheckPass, st.CheckFail, st.ExitOK, st.ExitFailed, st.Taken, st.PassedOver, st.Asked, st.AskedAgain, st.Improved, st.Regressed, st.ProjectSolved, st.ProjectPartly, st.ProjectWrong}}
 		row.Signals = []mineSignal{}
 		for _, sig := range st.Signals() {
 			row.Cells[sig.Name] = mineCell(sig)
@@ -207,10 +218,11 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 		learn = s.Learn
 	}
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	stats, refs := core.OutcomeReport(runrec.Load(dir, since), core.New().Cwd)
+	stats, refs, projects := core.New().LearningReport(runrec.Load(dir, since), "")
 	rows := mineRows(stats, task)
 	for i := range rows {
 		rows[i].ProofRuns = refs[rows[i].Key]
+		rows[i].ProjectRuns = projects[rows[i].Key]
 	}
 	if asJSON {
 		out := struct {

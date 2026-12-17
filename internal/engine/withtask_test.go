@@ -8,7 +8,7 @@ import (
 // WithTask changes what a route says of its task in both of its forms:
 // the typed fields, and the object MarshalJSON writes.
 func TestWithTask(t *testing.T) {
-	src := `{"harness":"claude","model":"sonnet","effort":"medium","entitlement_pool":"anthropic-max","stage":"build","risk":"low","task_class":"coding_standard","reason":"best for coding","benchmark_name":"x","benchmark_score":81.5,"effective_score":83.25,"pacing_adjustment":-1,"score_parts":[{"label":"headroom","points":1.75}],"benchmark_parts":[{"name":"a","score":81.5,"weight":1}],"future_field":7}`
+	src := `{"harness":"claude","model":"sonnet","effort":"medium","entitlement_pool":"anthropic-max","stage":"build","risk":"low","task_class":"coding_standard","reason":"best for coding","benchmark_name":"x","benchmark_score":81.5,"effective_score":83.25,"pacing_adjustment":-1,"score_parts":[{"label":"headroom","points":1.75}],"benchmark_parts":[{"name":"a","score":81.5,"weight":1}],"project_rating":{"tasks":4},"project_pick":"another route","outcome_adjustment":1,"outcome_runs":5,"future_field":7}`
 	var r Route
 	if err := json.Unmarshal([]byte(src), &r); err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestWithTask(t *testing.T) {
 		if got.Stage != "review-security" || got.Risk != "high" || got.TaskClass != "security" || got.Reason != "carried on" {
 			t.Errorf("%s: %s / %s / %s, reason %q", name, got.Stage, got.Risk, got.TaskClass, got.Reason)
 		}
-		if got.BenchmarkScore != nil || got.EffectiveScore != nil || got.PacingAdjustment != nil || got.ScoreParts != nil || got.BenchmarkParts != nil {
+		if got.ProjectRating != nil || got.ProjectPick != "" || got.Raw["outcome_runs"] != nil || got.Raw["outcome_adjustment"] != nil || got.BenchmarkScore != nil || got.EffectiveScore != nil || got.PacingAdjustment != nil || got.ScoreParts != nil || got.BenchmarkParts != nil {
 			t.Errorf("%s: the other class's scores are kept: %+v", name, got)
 		}
 		if got.Harness != "claude" || got.Model != "sonnet" || got.Effort != "medium" || got.EntitlementPool != "anthropic-max" {
@@ -48,7 +48,7 @@ func TestWithTask(t *testing.T) {
 	}
 	// The same class: a stage or risk may differ, and the pick stands.
 	s := r.WithTask("build", "high", "coding_standard", "carried on")
-	if back, _ := read(s); back.Risk != "high" || back.Reason != "best for coding" || back.EffectiveScore == nil || *back.EffectiveScore != 83.25 || len(back.ScoreParts) != 1 || s.Reason != "best for coding" {
+	if back, _ := read(s); back.ProjectRating == nil || back.ProjectPick == "" || back.Raw["outcome_runs"] == nil || back.Risk != "high" || back.Reason != "best for coding" || back.EffectiveScore == nil || *back.EffectiveScore != 83.25 || len(back.ScoreParts) != 1 || s.Reason != "best for coding" {
 		t.Errorf("the same class: %+v", back)
 	}
 	// A route built in code has only its typed fields.

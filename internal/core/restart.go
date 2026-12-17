@@ -40,6 +40,9 @@ func (d *decision) restartDecision(old engine.Route) (*decision, error) {
 	if !ok {
 		return deny("the original endpoint is unavailable or blocked by routing policy")
 	}
+	// The endpoint constraint itself is not a user pick. Preserve the
+	// original decision for subsequent feedback.
+	choice.Pinned = old.Pinned
 	now, err := toEngineRoute(choice)
 	if err != nil {
 		return nil, err

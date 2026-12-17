@@ -243,3 +243,104 @@ func TestMemoryRecoverAndErase(t *testing.T) {
 		}
 	}
 }
+
+func TestRatedTurnsRequiresMatchingEntry(t *testing.T) {
+	m := newMemory(t)
+	if err := os.Mkdir(filepath.Join(m.Root, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	rating := runrec.Solved
+	r := runrec.Record{ID: "r-1234", Schema: runrec.Schema, Where: "here", Dir: m.Dir, StartedAt: "start", Outcome: &rating}
+	if err := m.Begin().Record(r); err != nil {
+		t.Fatal(err)
+	}
+	if m.RatingIdentity() == "" {
+		if len(m.RatedTurns([]runrec.Record{r})) != 0 {
+			t.Fatal("used unbound feedback")
+		}
+		t.Skip("checkout identity unavailable on this filesystem")
+	}
+	if len(m.RatedTurns([]runrec.Record{r})) != 1 {
+		t.Fatal("expected eligible rating")
+	}
+	other := r
+	other.Dir = t.TempDir()
+	reused := r
+	reused.StartedAt = "later"
+	for _, recs := range [][]runrec.Record{{other}, {reused}, {r, r}, nil} {
+		if got := m.RatedTurns(recs); len(got) > 0 {
+			t.Fatal(got)
+		}
+	}
+	if err := os.WriteFile(m.path()+".old", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.RatedTurns([]runrec.Record{r}); len(got) > 0 {
+		t.Fatal("conflicting journal", got)
+	}
+}
+
+func TestRatingIdentityAcrossCheckoutReplacement(t *testing.T) {
+	for _, kind := range []string{"directory", "worktree"} {
+		t.Run(kind, func(t *testing.T) {
+			m := newMemory(t)
+			dot := filepath.Join(m.Root, ".git")
+			create := func() {
+				t.Helper()
+				if kind == "directory" {
+					if err := os.Mkdir(dot, 0755); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(dot, []byte("gitdir: ../worktrees/example"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			create()
+			rating := runrec.Solved
+			var records []runrec.Record
+			add := func(p Recording, id string) {
+				t.Helper()
+				r := runrec.Record{Schema: runrec.Schema, Where: "here", StartedAt: "start", ID: id, Dir: m.Dir, Outcome: &rating}
+				if err := p.Record(r); err != nil {
+					t.Fatal(err)
+				}
+				records = append(records, r)
+			}
+			legacy := m.Begin()
+			legacy.checkout = ""
+			add(legacy, "r-0000")
+			add(m.Begin(), "r-0001")
+			if m.RatingIdentity() == "" {
+				t.Skip("checkout identity unavailable on this filesystem")
+			}
+			if got := m.RatedTurns(records); len(got) != 1 || got[0].ID != "r-0001" {
+				t.Fatal("legacy or missing vote", got)
+			}
+			pending := m.Begin()
+			if err := os.Rename(dot, dot+".old"); err != nil {
+				t.Fatal(err)
+			}
+			create()
+			add(pending, "r-0002")
+			if got := m.RatedTurns(records); len(got) != 0 {
+				t.Fatal("reused path inherited ratings", got)
+			}
+			add(m.Begin(), "r-0003")
+			if got := m.RatedTurns(records); len(got) != 1 || got[0].ID != "r-0003" {
+				t.Fatal("replacement mixed ratings", got)
+			}
+		})
+	}
+}
+
+func TestMissingCheckoutIdentityCannotVote(t *testing.T) {
+	m := newMemory(t)
+	rating := runrec.Solved
+	r := runrec.Record{ID: "r-abcd", Schema: runrec.Schema, Where: "here", Dir: m.Dir, StartedAt: "start", Outcome: &rating}
+	if err := m.Begin().Record(r); err != nil {
+		t.Fatal(err)
+	}
+	if m.RatingIdentity() != "" || len(m.RatedTurns([]runrec.Record{r})) != 0 {
+		t.Fatal("missing Git entry contributed a rating")
+	}
+}

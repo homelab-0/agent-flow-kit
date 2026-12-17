@@ -157,3 +157,11 @@ func TestContinuationUnavailableRoute(t *testing.T) {
 		t.Fatal("could not check agents")
 	}
 }
+
+func TestProjectPreview(t *testing.T) {
+	r := engine.Route{Harness: "codex", ProjectRating: &engine.ProjectRating{Tasks: 4, Solved: 3, Partly: 1, Points: 1.25}, ProjectPick: "Without checkout weighting, claude / sonnet would lead\n\x1b[31m"}
+	label := continuationRoute(&engine.Explain{Choice: r}, engine.ModeInfo{})
+	if !strings.Contains(label, "3/4 solved here, 1 partly (+1.25)") || !strings.Contains(label, "sonnet") || strings.ContainsAny(label, "\n\x1b") {
+		t.Fatal(label)
+	}
+}

@@ -314,6 +314,9 @@ func syncedDay(s string, loc *time.Location) (string, bool) {
 func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 	r := rows[i]
 	if r.Pinned {
+		if r.IsLocal() || r.IsGateway() {
+			return "You picked this model. AFK checked the endpoint and routing rules."
+		}
 		return "You picked this harness and model, so the router was not asked."
 	}
 	if task == "" {

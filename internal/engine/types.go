@@ -11,6 +11,20 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 )
 
+// ProjectRating is a route's own sample and its net effect after the
+// overall cap. ProjectPick can also be present on a route without a
+// sample when another candidate lost points.
+type ProjectRating struct {
+	Solved int     `json:"solved"`
+	Partly int     `json:"partly"`
+	Tasks  int     `json:"tasks"`
+	Points float64 `json:"points"`
+}
+
+func (p ProjectRating) Text() string {
+	return fmt.Sprintf("%d/%d solved here, %d partly (%+.2f)", p.Solved, p.Tasks, p.Partly, p.Points)
+}
+
 // Route is one routing decision: the router's JSON object, kept whole so it
 // goes back to the engine unchanged, plus the fields the front end reads.
 // Pointer fields are nil when the engine did not say: the screen shows them
@@ -87,8 +101,10 @@ type Route struct {
 	WindowTokens    *float64 `json:"window_tokens"`
 	// Pacing is the route's pool projection; PacingAdjustment is what it
 	// moved the score, nil when route.pacing is off or it moved nothing.
-	Pacing           *Pacing  `json:"pacing"`
-	PacingAdjustment *float64 `json:"pacing_adjustment"`
+	Pacing           *Pacing        `json:"pacing"`
+	PacingAdjustment *float64       `json:"pacing_adjustment"`
+	ProjectRating    *ProjectRating `json:"project_rating,omitempty"`
+	ProjectPick      string         `json:"project_pick,omitempty"`
 	// ScoreParts are the points added to the benchmark score to make the
 	// effective score, each with what it's for.
 	ScoreParts []ScorePart `json:"score_parts,omitempty"`
@@ -162,6 +178,7 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 		r.Reason = reason
 		r.BenchmarkScore, r.EffectiveScore, r.PacingAdjustment = nil, nil, nil
 		r.ScoreParts, r.BenchmarkParts = nil, nil
+		r.ProjectRating, r.ProjectPick = nil, ""
 	}
 	if r.Raw == nil {
 		return r
@@ -174,6 +191,10 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 	if other {
 		raw["reason"] = reason
 		raw["benchmark_score"], raw["effective_score"], raw["pacing_adjustment"] = nil, nil, nil
+		delete(raw, "project_pick")
+		delete(raw, "project_rating")
+		delete(raw, "outcome_runs")
+		delete(raw, "outcome_adjustment")
 		delete(raw, "score_parts")
 		delete(raw, "benchmark_parts")
 	}

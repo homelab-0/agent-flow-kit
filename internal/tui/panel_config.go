@@ -25,7 +25,7 @@ var cfgKnown = map[string]cfgMeta{
 	"serve.agent_model":                {"Gateways", "Agent inference model", "The exact upstream model for afk/agent. Changes affect all agent keys on the next request."},
 	"route.prefer":                     {"Routing", "Prefer", "How AFK weighs quality against cost. balanced weighs both, cheap puts free and local models first, best takes the strongest model for the kind of task. --prefer and /prefer win for one run."},
 	"route.failover":                   {"Routing", "When a run fails", "Where a failed one-shot run goes next: any (the next best route), same-pool (another model on the same CLI and plan) or none (report the failure)."},
-	"route.learn":                      {"Routing", "Learn from your runs", "Let your ratings and the other signals from your runs (races, exits, card picks) move route scores."},
+	"route.learn":                      {"Routing", "Learn from your runs", "Use ratings, checkout history, checks, races and other run signals to adjust scores."},
 	"route.pacing":                     {"Routing", "Plan pacing", "Lean toward a plan whose quota is about to reset unused, and away from one that will run out first."},
 	"route.zero_spend":                 {"Routing", "Local or verified free only", "Exclude plans, gateways and metered routes. Free remote models receive your prompts."},
 	"route.prefer_free":                {"Routing", "Free first for small work", "Prefer free and local models for low-risk tasks."},

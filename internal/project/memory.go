@@ -40,6 +40,7 @@ type Memory struct {
 type entry struct {
 	At                   time.Time
 	Run, Started, Folder string
+	Checkout             string `json:",omitempty"`
 	Preset, Verdict      string
 	Exit                 int
 }
@@ -324,13 +325,24 @@ func (m Memory) inspect() snapshot {
 type Recording struct {
 	Memory
 	generation string
+	checkout   string
 	disabled   bool
 	err        error
 }
 
+// RatingIdentity returns a fingerprint of the Git directory or worktree
+// file, or an empty string if checkout ratings cannot be scoped safely.
+func (m Memory) RatingIdentity() string {
+	return gitIdentity(filepath.Join(m.Root, ".git"))
+}
+
 func (m Memory) Begin() Recording {
 	j, err := m.load()
-	return Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
+	rec := Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
+	if err == nil && !j.Off {
+		rec.checkout = m.RatingIdentity()
+	}
+	return rec
 }
 
 func (m Recording) Record(r runrec.Record) error {
@@ -338,6 +350,11 @@ func (m Recording) Record(r runrec.Record) error {
 		return m.err
 	}
 	e := entry{At: time.Now().UTC(), Run: r.ID, Started: r.StartedAt, Folder: digest(m.Dir)}
+	// Bind each turn separately. A new turn in a replacement checkout
+	// must never make older turns at that path eligible again.
+	if r.ID != "" && m.checkout != "" && m.checkout == m.RatingIdentity() {
+		e.Checkout = m.checkout
+	}
 	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
 		actual, err := filepath.EvalSymlinks(r.Dir)
 		if err != nil || actual != m.Dir {
@@ -421,18 +438,64 @@ func (m Memory) changes(old snapshot) string {
 
 func (m Memory) run(e entry) (runrec.Record, bool) {
 	var r runrec.Record
-	if !strings.HasPrefix(e.Run, "r-") || !filepath.IsLocal(e.Run) || filepath.Base(e.Run) != e.Run || !cleanNote(e.Run) {
+	if !validRunID(e.Run) {
 		return r, false
 	}
 	err := readState(filepath.Join(m.State, "runs", e.Run+".json"), 1<<20, &r)
-	if err != nil || r.Schema != runrec.Schema || r.Where != "here" || r.ID != e.Run || r.StartedAt != e.Started || !filepath.IsAbs(r.Dir) {
-		return runrec.Record{}, false
+	return r, err == nil && matchesEntry(e, r)
+}
+
+func validRunID(id string) bool {
+	return strings.HasPrefix(id, "r-") && filepath.IsLocal(id) && filepath.Base(id) == id && cleanNote(id)
+}
+
+func matchesEntry(e entry, r runrec.Record) bool {
+	if r.Schema != runrec.Schema || r.Where != "here" || r.ID != e.Run || r.StartedAt != e.Started || !filepath.IsAbs(r.Dir) {
+		return false
 	}
 	if digest(filepath.Clean(r.Dir)) == e.Folder {
-		return r, true
+		return true
 	}
 	dir, err := filepath.EvalSymlinks(r.Dir)
-	return r, err == nil && digest(dir) == e.Folder
+	return err == nil && digest(dir) == e.Folder
+}
+
+// RatedTurns intersects the enabled journal with the caller's history
+// window. Use journal order even if several turns ended in the same second.
+func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
+	j, err := m.load()
+	if err != nil || j.Off || len(j.Recent) == 0 {
+		return nil
+	}
+	checkout := m.RatingIdentity()
+	if checkout == "" {
+		return nil
+	}
+	byID := make(map[string]*runrec.Record, len(j.Recent))
+	for _, e := range j.Recent {
+		if e.Checkout == checkout && validRunID(e.Run) {
+			byID[e.Run] = nil
+		}
+	}
+	for i := range records {
+		r := &records[i]
+		if prev, ok := byID[r.ID]; ok {
+			if prev != nil || r.Outcome == nil {
+				// A reused or ambiguous run ID cannot supply a vote.
+				delete(byID, r.ID)
+			} else {
+				byID[r.ID] = r
+			}
+		}
+	}
+	var out []runrec.Record
+	for _, e := range j.Recent {
+		if r := byID[e.Run]; r != nil && e.Checkout == checkout && e.Started != "" && matchesEntry(e, *r) {
+			out = append(out, *r)
+			delete(byID, e.Run)
+		}
+	}
+	return out
 }
 
 func (m Memory) Recall() (Recall, error) {

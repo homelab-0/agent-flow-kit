@@ -113,6 +113,7 @@ type Route struct {
 	TaskClass        string   `json:"task_class"`
 	Risk             string   `json:"risk"`
 	CandidateID      string   `json:"candidate_id,omitempty"`
+	Pinned           bool     `json:"pinned,omitempty"`
 	Harness          string   `json:"harness"`
 	LaunchClass      string   `json:"launch_class"`
 	Model            string   `json:"model"`
@@ -192,6 +193,8 @@ type Route struct {
 	OutcomeRuns       *int     `json:"outcome_runs,omitempty"`
 	OutcomeAdjustment *float64 `json:"outcome_adjustment,omitempty"`
 
+	ProjectRating *engine.ProjectRating `json:"project_rating,omitempty"`
+	ProjectPick   string                `json:"project_pick,omitempty"`
 	// Where the route's plan window is heading, and the points pacing
 	// moved the score (0 with route.pacing off).
 	Pacing           *Pacing  `json:"pacing,omitempty"`
@@ -1020,11 +1023,17 @@ func (r *Router) Select(in Input) Route {
 		if isFree && in.Risk == "low" && (tc == "research" || tc == "coding_standard") && (in.PreferFree || subsUnderPressure) {
 			add("free model on low-risk work", 14)
 		}
+		var rating *engine.ProjectRating
 		var outRuns *int
 		var outAdj *float64
 		if st, ok := r.Outcomes[OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]; ok && st.Moves() {
 			n, a := st.Seen, st.Adjustment()
 			outRuns, outAdj = &n, &a
+			if sig := st.ProjectSignal(); sig.Counted() {
+				baseline := st
+				baseline.ProjectSolved, baseline.ProjectPartly, baseline.ProjectWrong = 0, 0, 0
+				rating = &engine.ProjectRating{Solved: st.ProjectSolved, Partly: st.ProjectPartly, Tasks: sig.Of, Points: math.Round((a-baseline.Adjustment())*100) / 100}
+			}
 			// Each signal is its own part, so the Why panel lists them;
 			// past the cap, one more part takes the excess back.
 			sum := 0.0
@@ -1104,7 +1113,7 @@ func (r *Router) Select(in Input) Route {
 			BenchmarkLive:     basis == "measured" && bm.Live,
 			BenchmarkSyncedAt: bm.SyncedAt, EffectiveScore: eff, CrossFamilyReview: &cross,
 			RouterSource: source, GatewayURL: gwURL, LegacyGatewayURL: gwURL, AuthAlerts: alerts,
-			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj,
+			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj, ProjectRating: rating,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
 		}
 		route.light = in.Light && in.Risk == "low" && tc == "coding_standard" && lightModel(c)
@@ -1170,7 +1179,7 @@ func (r *Router) Select(in Input) Route {
 	if len(routes) == 0 {
 		routes = lastResort
 	}
-	sortRoutes(routes)
+	sortWithProjectRatings(routes)
 	// Said only of local models that would have ranked above the route
 	// picked (or tied with it and come first, which the sort keeps): the
 	// ones that wouldn't have don't change the choice.
@@ -1278,6 +1287,45 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Compare only the candidates that survived every policy and resource
+// gate. Use original order for ties, and undo only the net change after
+// the learning cap. All effective scores have already been rounded to cents.
+func sortWithProjectRatings(routes []Route) {
+	if len(routes) < 2 {
+		return
+	}
+	moved := false
+	for i := range routes {
+		if p := routes[i].ProjectRating; p != nil && p.Points != 0 {
+			moved = true
+			break
+		}
+	}
+	if !moved {
+		sortRoutes(routes)
+		return
+	}
+	var prior Route
+	for i, r := range routes {
+		if p := r.ProjectRating; p != nil {
+			r.EffectiveScore = math.Round((r.EffectiveScore-p.Points)*100) / 100
+		}
+		if i == 0 || ahead(r, prior) {
+			prior = r
+		}
+	}
+	sortRoutes(routes)
+	winner := &routes[0]
+	if winner.seq == prior.seq {
+		return
+	}
+	winner.ProjectPick = "Without checkout weighting, " + prior.Harness + " / " + prior.Model + " would lead"
+	if p := prior.ProjectRating; p != nil && p.Points != 0 {
+		winner.ProjectPick += " · " + p.Text()
+	}
+	winner.Reason += ". " + winner.ProjectPick
 }
 
 // sortRoutes orders routes best first. A model with no benchmark ranks
