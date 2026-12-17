@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.33.0...v0.34.0) (2026-12-17)
+
+
+### Features
+
+* **tui:** recap project activity and preview a route for the next step ([#457](https://github.com/homelab-0/agent-flow-kit/issues/457)) ([fd68244](https://github.com/homelab-0/agent-flow-kit/commit/fd68244684718943c2fd55a0d3f432575f2cc16a))
+
 ## [0.33.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.32.0...v0.33.0) (2026-12-16)
 
 
