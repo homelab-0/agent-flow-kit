@@ -14,6 +14,7 @@ import (
 )
 
 type continuationBackend struct {
+	err error
 	Backend
 	flags  engine.RouteFlags
 	prompt string
@@ -21,6 +22,9 @@ type continuationBackend struct {
 
 func (b *continuationBackend) Explain(_ context.Context, f engine.RouteFlags, prompt string) (*engine.Explain, error) {
 	b.flags, b.prompt = f, prompt
+	if b.err != nil {
+		return nil, b.err
+	}
 	return &engine.Explain{Task: "coding", Mode: "ask", Choice: engine.Route{Harness: "claude", Model: "alpha", CostClass: "subscription"}}, nil
 }
 
@@ -132,5 +136,24 @@ func TestContinuationUsesChatMode(t *testing.T) {
 	}
 	if label := continuationRoute(ex, engine.ModeInfo{Mode: "read-only", Note: "MCP reviewer"}); !strings.Contains(label, "read-only") || !strings.Contains(label, "MCP reviewer") || strings.Contains(label, "ask") {
 		t.Fatal(label)
+	}
+}
+
+func TestContinuationUnavailableRoute(t *testing.T) {
+	m, store, be := continuationFixture(t)
+	if err := store.Edit("next", "", "Fix parser"); err != nil {
+		t.Fatal(err)
+	}
+	be.err = context.DeadlineExceeded
+	m.opt.Panel = &fakePanel{}
+	_, load := m.Update(resumeKey)
+	_, preview := m.Update(load())
+	m.Update(preview())
+	if !strings.Contains(ansi.Strip(m.Render()), "Ctrl+G checks agents") {
+		t.Fatal(m.Render())
+	}
+	m.Update(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+	if m.memory.open || m.panel == nil || m.panel.tab != TabHarnesses || m.Decision().RunHere {
+		t.Fatal("could not check agents")
 	}
 }

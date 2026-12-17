@@ -136,6 +136,9 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		return nil
+	case p.continuing && key == "ctrl+g" && m.opt.Panel != nil:
+		p.open = false
+		return m.openPanel(TabHarnesses)
 	case p.continuing && key == "m":
 		return m.openMemory()
 	case p.continuing && key != "up" && key != "down":

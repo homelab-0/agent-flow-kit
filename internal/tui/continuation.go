@@ -42,12 +42,16 @@ func (m *Model) previewContinuation() tea.Cmd {
 		flags.Task = k
 	}
 	modeFor, pass := m.opt.ChatMode, m.opt.Pass
+	canCheck := m.opt.Panel != nil
 	gen, draft, be, parent := p.generation, p.view.Draft(), m.be, m.ctx
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, explainTimeout)
 		defer cancel()
 		ex, err := be.Explain(ctx, flags, draft)
-		label := "Route unavailable · check agents with Ctrl+G."
+		label := "Route unavailable."
+		if canCheck {
+			label += " Ctrl+G checks agents."
+		}
 		if err == nil && ex != nil && ex.Choice.Harness != "" {
 			var info engine.ModeInfo
 			if modeFor != nil {
