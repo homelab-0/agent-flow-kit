@@ -157,6 +157,9 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 	if m.project.open {
 		return m.projectKey(key)
 	}
+	if key == "ctrl+r" && m.opt.RunHere && m.cin.Value() == "" {
+		return m.openContinuation()
+	}
 	if key == "ctrl+t" && m.opt.RunHere && m.opt.Project != nil {
 		m.openProject()
 		return nil
@@ -302,6 +305,10 @@ func (m *Model) submit(here bool) tea.Cmd {
 			}
 		}
 		return nil
+	}
+	if text == "/continue" {
+		m.cin.SetValue("")
+		return m.openContinuation()
 	}
 	if text == "/memory" {
 		m.cin.SetValue("")
@@ -648,7 +655,7 @@ func (m *Model) composeLines() []line {
 		out = append(out, m.projectHint(w))
 	}
 	if m.memory.hint != "" && !m.help && m.verify.Preset == "" && m.notice == "" && m.conversation() == nil && m.opt.Handoff == nil && m.cin.Value() == "" && (m.height == 0 || m.height >= 8) {
-		out = append(out, fitLine(line{sg(t.Key, "  /memory"), sg(t.Dim, " · "+m.memory.hint)}, w))
+		out = append(out, fitLine(line{sg(t.Key, "  ctrl+r"), sg(t.Dim, " continue · "+m.memory.hint), sg(t.Key, " · /memory")}, w))
 	}
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))

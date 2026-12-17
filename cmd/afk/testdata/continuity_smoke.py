@@ -260,6 +260,20 @@ if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
     try:
         welcome = until(master, b"Next step saved")
         assert b"Add parser edge cases" not in welcome
+        assert b"ctrl+r" in welcome
+        os.write(master, b"\x12")  # Ctrl+R
+        recap = until(master, b"Enter edit draft")
+        for marker in (b"working files", b"passed after one repair", b"2 linked turns",
+                       b"Add parser edge cases"):
+            assert marker in recap, (marker, recap)
+        if b"Preview" not in recap:
+            recap += until(master, b"Preview")
+        assert b"claude" in recap and b"PRIVATE_TEST_LOG" not in recap, recap
+        os.write(master, b"\r")
+        until(master, b"Draft only")
+        os.write(master, b"\x1b")
+        until(master, b"Next step saved")
+        print("PASS continue · recap, recovery, route preview, editable draft, zero sends")
         os.write(master, b"/memory\r")
         details = until(master, b"c draft")
         for marker in (b"working files", b"npm failed twice", b"npm passed",

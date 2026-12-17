@@ -75,6 +75,19 @@ For example, test a failing project with **r** then **y**. After seeing the fail
 - Discovery reads local markers and up to 128 KiB per supported manifest. It never evaluates scripts or includes manifest contents in the prompt. Opening the panel checks PATH. A runner on PATH does not guarantee dependencies or a runnable suite in the copy. Detected checks require the same convention at the same level in the copy.
 - Press **?** in an empty composer for editable examples. If no recognized suite appears, use the [manual presets](#run-an-independent-check) or ask an agent to find the test instructions.
 
+## Continue work
+
+Open `afk` in the same Git checkout and press **Ctrl+R** at the empty prompt, or type `/continue`. AFK builds a recap on demand from [project memory](#project-memory) and the run records still on disk. No model call or extra summary file is needed.
+
+- See Git changes since the last recorded activity when a comparison is available. The latest turn can include its route, observed file and commit counts, explicit rating, and number of linked turns still in memory. Changes seen by Git can include work by other processes.
+- AFK distinguishes its own checks from test commands reported by an agent. When a repeated failure passed after an AFK repair, the recap shows both outcomes. A passing command doesn't establish coverage or a test count.
+- A saved next step has priority. Otherwise AFK can suggest investigating a failed check, inspecting an interrupted attempt, or verifying changes. Only the latest activity in the current folder can trigger a specific suggestion. A new activity in a different folder leaves you with a general draft. Saved decisions and next steps are shared across folders.
+- For a fresh conversation, the preview uses the proposed draft and current routing rules, pins and task selection. It shows the agent, cost class, reported headroom when available and permission mode. An active conversation keeps normal follow-up behavior. Use `/new` for a fresh preview. Finish or cancel a pending handoff first.
+
+Use **↑↓** to read the draft. **Enter** puts it in the composer for editing. **Esc** cancels. Press **Enter again** to send an ordinary task. The preview never pins a route. Edits and changes in availability can change the choice. Queued verification and repair settings remain in effect. “No edits” in a draft is a request. For enforced read-only permissions use `/mode read-only` first.
+
+Press **t** to open the test panel instead. AFK preselects the latest activity’s suite if it still matches and is available. You decide whether to run it. Press **m** for notes and history. A continuation includes your notes and fixed instructions only. For earlier conversation text use a saved checkpoint with `afk resume`.
+
 ## Project memory
 
 Start `afk` inside a Git checkout. Type `/memory` or press **Ctrl+T** then **m**. After the first recorded activity, a short reminder appears by the empty prompt. The reminder keeps your notes hidden.

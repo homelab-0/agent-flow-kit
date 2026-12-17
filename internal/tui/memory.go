@@ -9,6 +9,8 @@ import (
 )
 
 type memoryPanel struct {
+	continuing                     bool
+	route                          string
 	store                          project.Memory
 	open, confirm, loading, failed bool
 	generation                     uint64
@@ -64,7 +66,7 @@ func (m *Model) openMemory() tea.Cmd {
 	m.memory = memoryPanel{store: store, open: true, loading: true, generation: generation, hint: m.memory.hint}
 	return func() tea.Msg {
 		view, err := store.Recall()
-		return memoryResult{generation: generation, view: view, err: err, hint: store.Hint()}
+		return memoryResult{generation: generation, view: view, err: err, hint: view.Hint}
 	}
 }
 
@@ -117,6 +119,27 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 		if key == "x" {
 			p.confirm = true
 		}
+	case p.continuing && (key == "enter" || key == "c"):
+		if !p.view.Off && p.hint != "" {
+			m.draftMemory()
+		}
+	case p.continuing && key == "t" && m.opt.Project != nil && !p.view.Off && p.hint != "":
+		if !m.sameMemory() {
+			return nil
+		}
+		p.open = false
+		m.openProject()
+		for i, suite := range m.project.info.Suites {
+			if suite.Preset == p.view.CheckPreset && suite.Blocked == "" {
+				m.project.selected = i
+				break
+			}
+		}
+		return nil
+	case p.continuing && key == "m":
+		return m.openMemory()
+	case p.continuing && key != "up" && key != "down":
+		return nil
 	case p.view.Off:
 		if key == "e" {
 			return m.changeMemory("enable", "", "")
@@ -140,28 +163,7 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 			p.input.CursorEnd()
 			p.input.Focus()
 		case "c":
-			if !m.sameMemory() {
-				return nil
-			}
-			if m.cin.Value() != "" || m.opt.Handoff != nil {
-				p.message = "Finish your draft or handoff first."
-				return nil
-			}
-			draft := "Review the current project before continuing."
-			if p.view.Decision != "" {
-				draft += " Project decision — " + p.view.Decision
-			}
-			if p.view.Next != "" {
-				draft += " Next step — " + p.view.Next
-			} else if p.view.Suggestion != "" {
-				draft += " " + p.view.Suggestion
-			} else {
-				draft += " Review the working changes and suggest a next step. No edits."
-			}
-			m.cin.SetValue(draft)
-			m.cin.CursorEnd()
-			p.open = false
-			m.notice = "Draft only · edit before sending. Enter sends · Esc clears."
+			m.draftMemory()
 		}
 	}
 	return nil
@@ -169,7 +171,11 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 
 func (m *Model) memoryLines(w int) []line {
 	p, t := &m.memory, m.theme
-	out := []line{fitLine(line{sg(t.Bold, "  Project memory"), sg(t.Dim, " · local")}, w)}
+	title := "  Project memory"
+	if p.continuing {
+		title = "  Continue work"
+	}
+	out := []line{fitLine(line{sg(t.Bold, title), sg(t.Dim, " · local")}, w)}
 	var body, keys []line
 	add := func(s string) {
 		for _, part := range wrapAll(s, max(1, w-2)) {
@@ -194,6 +200,32 @@ func (m *Model) memoryLines(w int) []line {
 	case p.failed:
 		add("Memory unreadable or conflicting. Recording paused.")
 		key("x erase & disable · Esc back")
+	case p.continuing:
+		switch {
+		case p.view.Off:
+			add("Memory is off for this checkout.")
+		case p.hint == "":
+			add("No activity here yet. Save a next step in project memory or start a task.")
+		default:
+			add(p.route)
+			for _, s := range p.view.Recap {
+				add(s)
+			}
+			if command := m.verify.Command(); command != "" {
+				label := "Queued check"
+				if m.verify.Fix {
+					label += " + one repair"
+				}
+				add(label + " · " + command)
+			}
+			add("Draft · " + p.view.Draft())
+			if m.opt.Project != nil {
+				key("Enter edit draft · t tests · ↑↓")
+			} else {
+				key("Enter edit draft · ↑↓ scroll")
+			}
+		}
+		key("m project memory · Esc back")
 	case p.view.Off:
 		add("Memory is off for this checkout.")
 		key("e enable · Esc back")

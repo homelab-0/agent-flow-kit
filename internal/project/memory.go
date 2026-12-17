@@ -56,6 +56,9 @@ type journal struct {
 }
 
 type Recall struct {
+	Hint, CheckPreset          string
+	Recap                      []string
+	revision                   string
 	Off                        bool
 	Decision, Next, Suggestion string
 	Lines                      []string
@@ -364,11 +367,15 @@ func (m Memory) Hint() string {
 	if err != nil || j.Off {
 		return ""
 	}
+	return j.hint(digest(m.Dir))
+}
+
+func (j journal) hint(folder string) string {
 	switch {
 	case j.Next != "":
 		return "Next step saved"
 	case len(j.Recent) > 0:
-		if e := j.Recent[0]; e.Folder == digest(m.Dir) && e.check() != "" {
+		if e := j.Recent[0]; e.Folder == folder && e.check() != "" {
 			return "Last check · " + e.check()
 		}
 		return "Welcome back"
@@ -436,25 +443,25 @@ func (m Memory) Recall() (Recall, error) {
 	if j.Off {
 		return Recall{Off: true}, nil
 	}
-	v := Recall{Decision: j.Decision, Next: j.Next}
+	v := Recall{Hint: j.hint(digest(m.Dir)), Decision: j.Decision, Next: j.Next, revision: revision(j)}
 	if len(j.Recent) == 0 {
 		return v, nil
 	}
 	latest := j.Recent[0]
-	if v.Next == "" && latest.Folder == digest(m.Dir) && latest.check() != "" && (latest.Verdict == "fail" || latest.Verdict == "repeated") {
-		v.Suggestion = "Investigate why the last " + latest.Preset + " check failed. Identify the likely cause and suggest a fix. No edits."
-	}
-	v.Lines = append(v.Lines, "Last activity · "+j.Recent[0].At.Local().Format("02 Jan 2006 15:04"), m.changes(j.Last))
+	runs := make(map[string]runrec.Record)
+	v.Recap = append(v.Recap, "Last activity · "+latest.At.Local().Format("02 Jan 2006 15:04"), m.changes(j.Last))
 	type score struct{ solved, rated int }
 	ratings := map[string]score{}
 	checks := 0
 	lastRun := false
-	for _, e := range j.Recent {
+	for i, e := range j.Recent {
 		if c := e.check(); c != "" && checks < 5 {
 			if e.Folder != digest(m.Dir) {
 				c += " (other folder)"
 			}
-			v.Lines = append(v.Lines, e.At.Local().Format("02 Jan 15:04")+" · "+c)
+			if i > 0 || e.Folder != digest(m.Dir) {
+				v.Lines = append(v.Lines, e.At.Local().Format("02 Jan 15:04")+" · "+c)
+			}
 			checks++
 		}
 		if e.Run == "" {
@@ -463,6 +470,9 @@ func (m Memory) Recall() (Recall, error) {
 		r, ok := m.run(e)
 		if !ok {
 			continue
+		}
+		if e.Folder == digest(m.Dir) {
+			runs[e.Run] = r
 		}
 		if !lastRun {
 			v.Lines = append(v.Lines, "Latest available flight · afk runs flight "+r.ID)
@@ -483,6 +493,12 @@ func (m Memory) Recall() (Recall, error) {
 		s.rated++
 		ratings[name] = s
 	}
+	if latest.Folder == digest(m.Dir) {
+		v.summarize(latest, runs)
+	} else {
+		v.Recap = append(v.Recap, "Last activity was in another folder.")
+	}
+	v.Lines = append(append([]string{}, v.Recap...), v.Lines...)
 	if checks == 0 {
 		v.Lines = append(v.Lines, "No recent AFK checks. Try Ctrl+T.")
 	}
