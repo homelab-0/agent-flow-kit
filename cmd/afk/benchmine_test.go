@@ -156,7 +156,13 @@ func TestBenchMineProjectEvidence(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Rows) == 0 || len(v.Rows[0].ProjectRuns) != 3 || v.Rows[0].Counts.ProjectSolved != 3 || v.Rows[0].Signals[1].Name != "project" || v.Rows[0].Signals[1].Points != 1.43 {
+	if m.RatingIdentity() == "" {
+		if len(v.Rows) == 0 || len(v.Rows[0].ProjectRuns) != 0 {
+			t.Fatal(out.String())
+		}
+		t.Skip("checkout identity unavailable on this filesystem")
+	}
+	if len(v.Rows) == 0 || len(v.Rows[0].Signals) < 2 || len(v.Rows[0].ProjectRuns) != 3 || v.Rows[0].Counts.ProjectSolved != 3 || v.Rows[0].Signals[1].Name != "project" || v.Rows[0].Signals[1].Points != 1.43 {
 		t.Fatal(out.String())
 	}
 	out.Reset()

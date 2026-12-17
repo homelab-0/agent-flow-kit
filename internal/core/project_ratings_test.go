@@ -51,6 +51,12 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 	k := recKey(first)
 	stats, _, refs := c.LearningReport(recs, "")
 	s := stats[k]
+	if m.RatingIdentity() == "" {
+		if s.Runs() != 5 || s.ProjectSignal().Of != 0 || len(refs) > 0 {
+			t.Fatal("unexpected learning without identity", s)
+		}
+		t.Skip("checkout identity unavailable on this filesystem")
+	}
 	if s.Runs() != 5 || s.ProjectSolved != 2 || s.ProjectPartly != 1 || s.ProjectWrong != 0 || s.ProjectSignal().Points <= 0 || !slices.Equal(refs[k], []string{"r-0004", "r-0003", "r-0002"}) {
 		t.Fatalf("stats %+v, refs %v", s, refs)
 	}

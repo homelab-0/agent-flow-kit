@@ -113,6 +113,7 @@ type Route struct {
 	TaskClass        string   `json:"task_class"`
 	Risk             string   `json:"risk"`
 	CandidateID      string   `json:"candidate_id,omitempty"`
+	Pinned           bool     `json:"pinned,omitempty"`
 	Harness          string   `json:"harness"`
 	LaunchClass      string   `json:"launch_class"`
 	Model            string   `json:"model"`

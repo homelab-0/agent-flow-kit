@@ -330,11 +330,17 @@ type Recording struct {
 	err        error
 }
 
+// RatingIdentity returns a fingerprint of the Git directory or worktree
+// file, or an empty string if checkout ratings cannot be scoped safely.
+func (m Memory) RatingIdentity() string {
+	return gitIdentity(filepath.Join(m.Root, ".git"))
+}
+
 func (m Memory) Begin() Recording {
 	j, err := m.load()
 	rec := Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
 	if err == nil && !j.Off {
-		rec.checkout = gitIdentity(filepath.Join(m.Root, ".git"))
+		rec.checkout = m.RatingIdentity()
 	}
 	return rec
 }
@@ -346,7 +352,7 @@ func (m Recording) Record(r runrec.Record) error {
 	e := entry{At: time.Now().UTC(), Run: r.ID, Started: r.StartedAt, Folder: digest(m.Dir)}
 	// Bind each turn separately. A new turn in a replacement checkout
 	// must never make older turns at that path eligible again.
-	if r.ID != "" && m.checkout != "" && m.checkout == gitIdentity(filepath.Join(m.Root, ".git")) {
+	if r.ID != "" && m.checkout != "" && m.checkout == m.RatingIdentity() {
 		e.Checkout = m.checkout
 	}
 	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
@@ -461,7 +467,7 @@ func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
 	if err != nil || j.Off || len(j.Recent) == 0 {
 		return nil
 	}
-	checkout := gitIdentity(filepath.Join(m.Root, ".git"))
+	checkout := m.RatingIdentity()
 	if checkout == "" {
 		return nil
 	}

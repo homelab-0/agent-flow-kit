@@ -256,8 +256,19 @@ func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ex.Choice.IsLocal() || ex.Choice.Model != local.Model {
+	if !ex.Choice.IsLocal() || ex.Choice.Model != local.Model || !ex.Choice.Pinned || local.Pinned {
 		t.Errorf("pinned %s / %s ran as %s (%s, pool %s)", local.Harness, local.Model, ex.Choice.Model, ex.Choice.LaunchClass, ex.Choice.EntitlementPool)
+	}
+	for _, original := range []engine.Route{local, ex.Choice} {
+		f := engine.RouteFlags{Task: "quick", Harness: original.Harness, Model: original.Model, NotYourPin: true}
+		d, err := c.decideHeld(t.Context(), f, "continue", nil, &original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := toEngineRoute(d.choice)
+		if err != nil || got.Pinned != original.Pinned {
+			t.Fatalf("restart pin = %v, want %v: %v", got.Pinned, original.Pinned, err)
+		}
 	}
 	// A policy rejection must not turn a discovered engine model
 	// into an arbitrary model name on the CLI's own login.
@@ -406,7 +417,7 @@ func TestGatewayAliasPin(t *testing.T) {
 		for _, h := range []string{"claude", ""} {
 			f := engine.RouteFlags{Task: "quick", Harness: h, Model: id}
 			ex, err := c.Explain(context.Background(), f, "hi")
-			if err != nil || !ex.Choice.IsGateway() || ex.Choice.Model != "qwen36-27b" {
+			if err != nil || !ex.Choice.IsGateway() || !ex.Choice.Pinned || ex.Choice.Model != "qwen36-27b" {
 				t.Errorf("expected gateway for %s (%q), err=%v", id, h, err)
 			}
 			f.Task = "review"

@@ -254,6 +254,12 @@ func TestRatedTurnsRequiresMatchingEntry(t *testing.T) {
 	if err := m.Begin().Record(r); err != nil {
 		t.Fatal(err)
 	}
+	if m.RatingIdentity() == "" {
+		if len(m.RatedTurns([]runrec.Record{r})) != 0 {
+			t.Fatal("used unbound feedback")
+		}
+		t.Skip("checkout identity unavailable on this filesystem")
+	}
 	if len(m.RatedTurns([]runrec.Record{r})) != 1 {
 		t.Fatal("expected eligible rating")
 	}
@@ -304,6 +310,9 @@ func TestRatingIdentityAcrossCheckoutReplacement(t *testing.T) {
 			legacy.checkout = ""
 			add(legacy, "r-0000")
 			add(m.Begin(), "r-0001")
+			if m.RatingIdentity() == "" {
+				t.Skip("checkout identity unavailable on this filesystem")
+			}
 			if got := m.RatedTurns(records); len(got) != 1 || got[0].ID != "r-0001" {
 				t.Fatal("legacy or missing vote", got)
 			}
@@ -321,5 +330,17 @@ func TestRatingIdentityAcrossCheckoutReplacement(t *testing.T) {
 				t.Fatal("replacement mixed ratings", got)
 			}
 		})
+	}
+}
+
+func TestMissingCheckoutIdentityCannotVote(t *testing.T) {
+	m := newMemory(t)
+	rating := runrec.Solved
+	r := runrec.Record{ID: "r-abcd", Schema: runrec.Schema, Where: "here", Dir: m.Dir, StartedAt: "start", Outcome: &rating}
+	if err := m.Begin().Record(r); err != nil {
+		t.Fatal(err)
+	}
+	if m.RatingIdentity() != "" || len(m.RatedTurns([]runrec.Record{r})) != 0 {
+		t.Fatal("missing Git entry contributed a rating")
 	}
 }

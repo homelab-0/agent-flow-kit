@@ -1196,7 +1196,8 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			}
 			// You typed this pay-per-token model yourself: a conversation
 			// it starts carries on there with route.allow_metered off.
-			r.MeteredByYou = !f.NotYourPin && held == nil && r.CostClass == router.MeteredPool
+			r.Pinned = !f.NotYourPin && held == nil
+			r.MeteredByYou = r.Pinned && r.CostClass == router.MeteredPool
 			d.choice = r
 			return d, nil
 		}
