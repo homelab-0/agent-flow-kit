@@ -564,9 +564,11 @@ func TestPricesRefreshWithoutLeaderboards(t *testing.T) {
 }
 
 func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
-	e := Env{Home: t.TempDir(), Now: time.Now().Add(time.Second)}
+	// AutoSync writes the attempt marker using the wall clock. Read
+	// that clock on each check, even if the sync takes several seconds.
+	e := Env{Home: t.TempDir()}
 	path := CatalogPath(e.Home, nil)
-	sync(t, path, fixtures(t, FeedAgent), e.Now, DefaultCarry)
+	sync(t, path, fixtures(t, FeedAgent), e.now(), DefaultCarry)
 	if Due(e) {
 		t.Fatal("disabled prices triggered sync")
 	}
@@ -574,7 +576,7 @@ func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
 	if !Due(e) {
 		t.Fatal("missing prices ignored")
 	}
-	prices := modelprice.Snapshot{Checked: e.Now.Add(-modelprice.MaxAge - time.Hour), Models: map[string]string{}}
+	prices := modelprice.Snapshot{Checked: e.now().Add(-modelprice.MaxAge - time.Hour), Models: map[string]string{}}
 	if err := prices.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +589,7 @@ func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
 	if err := os.Remove(path + ".sync-attempt"); err != nil {
 		t.Fatal(err)
 	}
-	prices.Checked = e.Now
+	prices.Checked = e.now()
 	if err := prices.Save(path); err != nil {
 		t.Fatal(err)
 	}
