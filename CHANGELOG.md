@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.35.0...v0.36.0) (2026-12-18)
+
+
+### Features
+
+* **router:** learn task specialties from checkout ratings and explain close picks ([#464](https://github.com/homelab-0/agent-flow-kit/issues/464)) ([ca7d9fb](https://github.com/homelab-0/agent-flow-kit/commit/ca7d9fb238b0027c586c2b510a1e4b3b5a45bdff))
+
 ## [0.35.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.34.0...v0.35.0) (2026-12-17)
 
 
