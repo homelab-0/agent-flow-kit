@@ -285,3 +285,32 @@ func TestASecondNoteBuildsOnTheFirstAsSent(t *testing.T) {
 		t.Errorf("second note:\n%s", out)
 	}
 }
+
+func TestSwitchRoutesCurrentTaskWithoutNote(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	if h.memory().RatingIdentity() == "" {
+		t.Skip("checkout identity unavailable")
+	}
+	for i := 0; i < 3; i++ {
+		ran, _, _, out := h.send(t, "fix parser.go", engine.RouteFlags{Task: "coding", Harness: "claude"}, nil)
+		if ran == nil {
+			t.Fatal(out)
+		}
+		if err := ran.rate("solved"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, conv, _, out := h.send(t, "inspect helper.py", engine.RouteFlags{Harness: "codex"}, nil)
+	if conv == nil {
+		t.Fatal(out)
+	}
+	hd, notice, out := h.switchNow(t, "claude", conv)
+	if hd == nil {
+		t.Fatal(notice, out)
+	}
+	h.handoff = hd
+	ran, _, _, out := h.send(t, "fix parser.go", engine.RouteFlags{Task: "coding"}, conv)
+	if ran == nil || ran.rec.Route.TaskArea != "go" || !strings.Contains(strings.Join(stubs.last(), " "), "helper.py") {
+		t.Fatal("expected Go pick and full historical prompt", out)
+	}
+}

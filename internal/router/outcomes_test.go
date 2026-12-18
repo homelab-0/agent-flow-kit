@@ -271,3 +271,11 @@ func TestAreaOffsetsWholeCheckout(t *testing.T) {
 		t.Fatal(routes)
 	}
 }
+
+func TestCheckoutComparisonMarksAreaOnDisplacedRoute(t *testing.T) {
+	routes := []Route{{seq: 0, Model: "first", EffectiveScore: 90}, {seq: 1, Model: "second", EffectiveScore: 88, ProjectRating: &engine.ProjectRating{Points: -3, Area: &engine.AreaRating{Name: "go", Points: -1}}}}
+	sortWithProjectRatings(routes)
+	if routes[0].TaskArea != "go" || !strings.Contains(routes[0].ProjectPick, "Without checkout") {
+		t.Fatal(routes[0].ProjectPick)
+	}
+}

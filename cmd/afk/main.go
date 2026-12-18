@@ -855,7 +855,7 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 	done := make(chan struct{})
 	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
 		defer close(done)
-		req := core.PrintRequest{Where: "here", Flags: flags, Prompt: prompt, Pass: h.pass,
+		req := core.PrintRequest{Where: "here", Flags: flags, Prompt: prompt, CurrentTask: &dec.Prompt, Pass: h.pass,
 			Started: eventsStarted(evs, func(r engine.Route) {
 				at = r
 				log.Reset()

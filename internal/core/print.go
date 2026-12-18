@@ -31,7 +31,10 @@ import (
 type PrintRequest struct {
 	Flags  engine.RouteFlags // Flags.Perm is --mode or --yolo
 	Prompt string
-	Pass   []string
+	// CurrentTask excludes historical handoff notes for routing. Prompt
+	// still carries the complete request for the agent.
+	CurrentTask *string
+	Pass        []string
 	// Started, when set, is told the route of each attempt as it starts.
 	Started func(engine.Route)
 	// BeforeAttempt can veto the actual route and inputs immediately
@@ -211,7 +214,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if req.RequireContinuationMode != "" && held != nil && (held.IsGateway() || held.IsLocal()) {
 		strictEndpoint = held
 	}
-	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, strictEndpoint)
+	current := req.Prompt
+	if req.CurrentTask != nil {
+		current = *req.CurrentTask
+	}
+	d, err := c.decideHeld(ctx, req.Flags, current, held, strictEndpoint)
 	if err != nil {
 		var usage *UsageError
 		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {
@@ -316,7 +323,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		},
 		Next: func(ctx context.Context, only []string, pool string) (engine.Route, bool) {
 			// Read the pools again: the failure just recorded is in them.
-			st, err := c.loadForTurn(ctx, d.repo, false, req.Prompt)
+			st, err := c.loadForTurn(ctx, d.repo, false, current)
 			if err != nil {
 				return engine.Route{}, false
 			}

@@ -1344,6 +1344,9 @@ func sortWithProjectRatings(routes []Route) {
 	case winner.seq != prior.seq:
 		winner.ProjectPick = "Without checkout weighting, " + prior.Harness + " / " + prior.Model + " would lead"
 		if p := prior.ProjectRating; p != nil && p.Points != 0 {
+			if p.Area != nil {
+				winner.TaskArea = p.Area.Name
+			}
 			winner.ProjectPick += " · " + p.Text()
 		}
 	default:
