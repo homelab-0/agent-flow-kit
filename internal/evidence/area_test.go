@@ -52,3 +52,21 @@ func TestAreaObservedEdits(t *testing.T) {
 		t.Fatal("truncated evidence")
 	}
 }
+
+func TestAreaTruncatedFileDetails(t *testing.T) {
+	const start = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Edit","input":{"file_path":"parser.go"}}]}}`
+	const done = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","is_error":false}]}}`
+	for _, format := range []string{"codex-items", "claude-events"} {
+		for _, name := range []string{"helper.py", strings.Repeat("nested/", 30) + "helper.py"} {
+			var tr Tracker
+			if format == "codex-items" {
+				feed(&tr, format, change, strings.Replace(change, "parser.go", name, 1))
+			} else {
+				feed(&tr, format, start, done, strings.Replace(start, "parser.go", name, 1), done)
+			}
+			if tr.report.Edits != 2 || tr.TaskArea("fix parser.go") != "" {
+				t.Errorf("%s mixed edits: %v", format, tr.edits)
+			}
+		}
+	}
+}

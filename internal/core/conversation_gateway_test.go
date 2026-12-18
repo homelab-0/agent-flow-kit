@@ -386,3 +386,24 @@ func TestAGatewayRunRetriesBriefly(t *testing.T) {
 		t.Errorf("env %v", (*envs)[0])
 	}
 }
+
+func TestRerouteRestoringNativePinReclassifiesTurn(t *testing.T) {
+	c, _, _ := gatewayCore(t, "")
+	first, err := c.Print(t.Context(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Task: "coding", Harness: "claude"}}, nil)
+	if err != nil || first.Route.EffectiveScore == nil {
+		t.Fatal(err, first.Route)
+	}
+	old := first.Route
+	old.TaskArea = "go"
+	old.Raw["task_area"] = "go"
+	cv := &Conversation{Route: old, Session: claudeSession, Reroute: true}
+	flags := engine.RouteFlags{Task: "security", Harness: old.Harness, Model: old.Model}
+	res, err := c.Print(t.Context(), PrintRequest{Prompt: "audit this", Continue: cv, Flags: flags}, nil)
+	if r := res.Route; err != nil || !res.Continued || r.TaskClass != "security" || r.TaskArea != "" || r.EffectiveScore != nil || r.Raw["task_area"] != nil {
+		t.Fatalf("restored route kept old scores: %+v %v", r, err)
+	}
+	res, err = c.Print(t.Context(), PrintRequest{Prompt: "fix it", Continue: cv, Flags: engine.RouteFlags{Task: "coding", Harness: old.Harness}}, nil)
+	if err != nil || !res.Continued || res.Route.EffectiveScore == nil || res.Route.TaskArea != "" {
+		t.Fatal("fresh reroute lost scores", err, res.Route)
+	}
+}

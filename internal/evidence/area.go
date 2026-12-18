@@ -106,7 +106,9 @@ func (t *Tracker) TaskArea(prompt string) string {
 	}
 	promptArea := area
 	for _, file := range t.edits {
-		if !add(fileArea(file)) {
+		// Both native decoders shorten long display paths with an
+		// ellipsis. The hidden suffix could contradict the prompt.
+		if strings.HasSuffix(file, "…") || !add(fileArea(file)) {
 			return ""
 		}
 	}

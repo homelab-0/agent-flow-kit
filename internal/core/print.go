@@ -261,13 +261,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// A route the router picked afresh for this turn (/route) is
 		// already this turn's.
 		// A gateway or local route's pay is decideHeld's, read this turn.
-		if first.Pinned && !first.IsGateway() && !first.IsLocal() {
+		restored := first.Pinned && !first.IsGateway() && !first.IsLocal()
+		if restored {
 			first = heldRoute(cv.Route, first, d.st.r)
 		}
 		// The task is this turn's, which need not be the one the
 		// conversation began with: a run is rated under its own. A route
 		// pinned by hand carries no task, and still doesn't.
-		if first.TaskClass != "" && !cv.Reroute {
+		if first.TaskClass != "" && (restored || !cv.Reroute) {
 			stage, risk, class := d.taskFields()
 			first = first.WithTask(stage, risk, class, "the conversation's route, picked for an earlier task")
 		}
