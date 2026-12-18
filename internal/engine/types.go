@@ -11,18 +11,56 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 )
 
+// AreaRating is a subset of a checkout sample. Points are the net
+// contribution after both caps. Only independent AFK checks are shown.
+type AreaRating struct {
+	Name   string  `json:"name"`
+	Tasks  int     `json:"tasks"`
+	Solved int     `json:"solved"`
+	Partly int     `json:"partly"`
+	Passed int     `json:"checks_passed"`
+	Failed int     `json:"checks_failed"`
+	Points float64 `json:"points"`
+}
+
+func (a AreaRating) Text() string {
+	name := a.Name
+	switch name {
+	case "go":
+		name = "Go"
+	case "python":
+		name = "Python"
+	case "rust":
+		name = "Rust"
+	}
+	s := fmt.Sprintf("%s · %d/%d solved", name, a.Solved, a.Tasks)
+	if a.Partly > 0 {
+		s += fmt.Sprintf(", %d partly", a.Partly)
+	}
+	s += fmt.Sprintf(" (%+.2f)", a.Points)
+	if n := a.Passed + a.Failed; n > 0 {
+		s += fmt.Sprintf(" · %d/%d AFK checks passed", a.Passed, n)
+	}
+	return s
+}
+
 // ProjectRating is a route's own sample and its net effect after the
 // overall cap. ProjectPick can also be present on a route without a
 // sample when another candidate lost points.
 type ProjectRating struct {
-	Solved int     `json:"solved"`
-	Partly int     `json:"partly"`
-	Tasks  int     `json:"tasks"`
-	Points float64 `json:"points"`
+	Area   *AreaRating `json:"area,omitempty"`
+	Solved int         `json:"solved"`
+	Partly int         `json:"partly"`
+	Tasks  int         `json:"tasks"`
+	Points float64     `json:"points"`
 }
 
 func (p ProjectRating) Text() string {
-	return fmt.Sprintf("%d/%d solved here, %d partly (%+.2f)", p.Solved, p.Tasks, p.Partly, p.Points)
+	s := fmt.Sprintf("%d/%d solved here, %d partly (%+.2f)", p.Solved, p.Tasks, p.Partly, p.Points)
+	if p.Area != nil {
+		s += " · includes " + p.Area.Text()
+	}
+	return s
 }
 
 // Route is one routing decision: the router's JSON object, kept whole so it
@@ -103,6 +141,7 @@ type Route struct {
 	// moved the score, nil when route.pacing is off or it moved nothing.
 	Pacing           *Pacing        `json:"pacing"`
 	PacingAdjustment *float64       `json:"pacing_adjustment"`
+	TaskArea         string         `json:"task_area,omitempty"`
 	ProjectRating    *ProjectRating `json:"project_rating,omitempty"`
 	ProjectPick      string         `json:"project_pick,omitempty"`
 	// ScoreParts are the points added to the benchmark score to make the
@@ -172,13 +211,15 @@ func (r Route) WithEffort(effort string) Route {
 // picked on are that class's and are dropped, and reason says why the
 // route is the one now.
 func (r Route) WithTask(stage, risk, class, reason string) Route {
-	other := r.TaskClass != class
+	// Even the same class can switch areas on a follow-up. The held
+	// agent did not win a new competition for this request.
+	other := r.TaskClass != class || r.TaskArea != ""
 	r.Stage, r.Risk, r.TaskClass = stage, risk, class
 	if other {
 		r.Reason = reason
 		r.BenchmarkScore, r.EffectiveScore, r.PacingAdjustment = nil, nil, nil
 		r.ScoreParts, r.BenchmarkParts = nil, nil
-		r.ProjectRating, r.ProjectPick = nil, ""
+		r.ProjectRating, r.ProjectPick, r.TaskArea = nil, "", ""
 	}
 	if r.Raw == nil {
 		return r
@@ -191,6 +232,7 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 	if other {
 		raw["reason"] = reason
 		raw["benchmark_score"], raw["effective_score"], raw["pacing_adjustment"] = nil, nil, nil
+		delete(raw, "task_area")
 		delete(raw, "project_pick")
 		delete(raw, "project_rating")
 		delete(raw, "outcome_runs")

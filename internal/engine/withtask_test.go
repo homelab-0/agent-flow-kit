@@ -57,3 +57,14 @@ func TestWithTask(t *testing.T) {
 		t.Errorf("a route built in code: %+v", back)
 	}
 }
+
+func TestHeldRouteDropsAreaScoreWithinSameClass(t *testing.T) {
+	var r Route
+	if err := json.Unmarshal([]byte(`{"task_area":"go","task_class":"coding_standard","effective_score":87,"project_pick":"area changed this pick","outcome_adjustment":2,"project_rating":{"area":{"name":"go","tasks":4}}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	held := r.WithTask("build", "low", "coding_standard", "same conversation")
+	if held.ProjectPick != "" || held.TaskArea != "" || held.ProjectRating != nil || held.EffectiveScore != nil || held.Raw["task_area"] != nil || held.Raw["project_rating"] != nil || held.Raw["outcome_adjustment"] != nil || r.ProjectRating.Area.Name != "go" {
+		t.Fatal(held)
+	}
+}

@@ -31,7 +31,10 @@ import (
 type PrintRequest struct {
 	Flags  engine.RouteFlags // Flags.Perm is --mode or --yolo
 	Prompt string
-	Pass   []string
+	// CurrentTask excludes historical handoff notes for routing. Prompt
+	// still carries the complete request for the agent.
+	CurrentTask *string
+	Pass        []string
 	// Started, when set, is told the route of each attempt as it starts.
 	Started func(engine.Route)
 	// BeforeAttempt can veto the actual route and inputs immediately
@@ -211,7 +214,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if req.RequireContinuationMode != "" && held != nil && (held.IsGateway() || held.IsLocal()) {
 		strictEndpoint = held
 	}
-	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, strictEndpoint)
+	current := req.Prompt
+	if req.CurrentTask != nil {
+		current = *req.CurrentTask
+	}
+	d, err := c.decideHeld(ctx, req.Flags, current, held, strictEndpoint)
 	if err != nil {
 		var usage *UsageError
 		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {
@@ -261,13 +268,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// A route the router picked afresh for this turn (/route) is
 		// already this turn's.
 		// A gateway or local route's pay is decideHeld's, read this turn.
-		if first.Pinned && !first.IsGateway() && !first.IsLocal() {
+		restored := first.Pinned && !first.IsGateway() && !first.IsLocal()
+		if restored {
 			first = heldRoute(cv.Route, first, d.st.r)
 		}
 		// The task is this turn's, which need not be the one the
 		// conversation began with: a run is rated under its own. A route
 		// pinned by hand carries no task, and still doesn't.
-		if first.TaskClass != "" {
+		if first.TaskClass != "" && (restored || !cv.Reroute) {
 			stage, risk, class := d.taskFields()
 			first = first.WithTask(stage, risk, class, "the conversation's route, picked for an earlier task")
 		}
@@ -315,7 +323,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		},
 		Next: func(ctx context.Context, only []string, pool string) (engine.Route, bool) {
 			// Read the pools again: the failure just recorded is in them.
-			st, err := c.load(ctx, d.repo)
+			st, err := c.loadForTurn(ctx, d.repo, false, current)
 			if err != nil {
 				return engine.Route{}, false
 			}

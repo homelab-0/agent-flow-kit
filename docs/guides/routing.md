@@ -97,6 +97,20 @@ Use `/rate` after a chat turn. AFK compares the results here with your overall r
 - When the winner changes, the route explanation and Ctrl+R preview name the route that would lead with the checkout adjustment removed. The comparison keeps overall ratings, verified fixes, plan headroom, costs and rules in place. It requires no agent calls.
 - `afk bench mine --json` lists contributing run IDs under `project_runs`. Forgetting the checkout in `/memory` removes this adjustment. The ordinary run records, global ratings and verified patch history remain. Turn off `route.learn` to disable all run-based adjustments.
 
+### Task areas
+
+A single checkout can contain a Go service, a Python worker and a frontend. An agent with average results across the project might have solved every frontend task you rated. AFK uses that difference to refine close calls within the same task class.
+
+1. Work as usual and use `/rate 1` for solved, `/rate 2` for partly or `/rate 3` for a wrong pick. A linked conversation supplies at most one rating per CLI, canonical model and task class. Only its most recent eligible rated turn supplies the area.
+2. Run `afk bench mine` to see the area breakdown. `afk bench mine --json` includes the contributing run IDs. The main table shows the general routing adjustment. Each area line shows how much more or less a matching task would get. Pass counts come from independent AFK checks on those turns. They add no votes, and a pass alone never means solved.
+3. Compare `afk --explain --task coding "fix parser.go"` with `afk --explain --task coding "fix parser.py"`. The Why panel and Ctrl+R preview use the same scoring. An existing conversation keeps its agent unless you ask AFK to reroute.
+
+AFK recognizes Go, Python, Rust, frontend, backend, database, infrastructure and docs. It looks for cues such as `go test`, `pytest`, `.rs`, `.tsx`, `backend`, `.sql`, `Terraform` and `README.md`. This is a local heuristic. It does not read files or ask another model. Unrecognized requests, conflicting areas and prompts over 16 KiB get the general score. A single successful chat attempt can also supply the area through observed file edits. Conflicting edits or a truncated edit sample prevent attribution. A repair uses observed edits alone.
+
+Three distinct rated tasks in the same area are required. The adjustment uses 20 × (area rate − checkout rate) × n / (n + 4), limited to ±2 points. Both rates give partial credit for partly solved work. Checkout and area ratings together stay within ±3 points, and the combined learning limits still apply. For example, four wrong picks on Go tasks against a 60% checkout rate subtract two points on the next matching task. If the rates are equal, nothing changes.
+
+Area labels start with new chat turns recorded by AFK 0.36. Older ratings still contribute to the checkout rate. Project memory stores only a fixed label for this feature. The usual run records can include score explanations and counts. Forgetting project memory clears the area samples used for routing. `route.learn = false` disables learning adjustments.
+
 ### Learn from a verified fix
 
 Run `afk runs prove <run> --check "your focused test" --learn` on a retained background or race patch. Choose a trusted check that reproduces the bug. AFK compares fresh copies of the original commit and patch at least twice. A consistent failure that becomes a pass counts as an improvement. The reverse counts as a regression, even though the command exits with a failure status. No model calls are made.
@@ -113,6 +127,7 @@ Your ratings aren't the only thing your run records say. AFK also reads the sign
 |---|---|---|---|---|---|
 | your ratings | solved 1, partly ½, wrong pick 0 | 1 | 60% | 2 runs | up or down |
 | rated here | [checkout ratings](#checkout-ratings) | 1 | overall rating | 3 tasks | up or down, at most 3 points |
+| area | [tasks in a matching area](#task-areas) | 1 | checkout rating | 3 tasks | up or down, within the checkout limit |
 | verified | repeatable improvement versus regression in this checkout | 0.9 | 50% | 3 distinct patches | up or down |
 | races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 | up or down |
 | checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 | up or down |

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 // OutcomeKey is what a signal is about: one CLI running one model on one
@@ -23,6 +25,7 @@ type OutcomeStats struct {
 	Solved, Partly, Wrong int
 	// Distinct rated tasks remembered in this checkout.
 	ProjectSolved, ProjectPartly, ProjectWrong int
+	Area                                       engine.AreaRating
 	// Races: the side you kept, and a side you didn't.
 	Kept, NotKept int
 	// A race's check command in this route's worktree.
@@ -139,6 +142,9 @@ func (s OutcomeStats) Signals() []Signal {
 	add(ruleRatings.signal(ratingsLabel(s), float64(s.Solved)+0.5*float64(s.Partly), s.Runs()))
 	if s.ProjectSolved+s.ProjectPartly+s.ProjectWrong > 0 {
 		add(s.ProjectSignal())
+		if s.Area.Tasks > 0 {
+			add(s.areaSignal())
+		}
 	}
 	add(ruleProofs.signal(fmt.Sprintf("%d improved, %d regressed in this checkout", s.Improved, s.Regressed), float64(s.Improved), s.Improved+s.Regressed))
 	add(ruleRaces.signal(fmt.Sprintf("%d of %d races kept", s.Kept, s.Kept+s.NotKept), float64(s.Kept), s.Kept+s.NotKept))
@@ -208,4 +214,30 @@ func (s OutcomeStats) ProjectSignal() Signal {
 	points := outcomeSlope * (good - overall*float64(n)) / (float64(n) + outcomeShrink)
 	sig.Points = math.Round(max(-projectLimit, min(projectLimit, points))*100)/100 + 0
 	return sig
+}
+
+// A specialty can move a close call by up to two points within the
+// existing three-point checkout budget. Identical rates earn nothing.
+func (s OutcomeStats) areaSignal() Signal {
+	a := s.Area
+	project := s.ProjectSignal()
+	rule := signalRule{"area", 1, project.Rate(), MinProjectTasks, false}
+	sig := rule.signal(fmt.Sprintf("%s in this checkout · %d/%d solved, %d partly", a.Name, a.Solved, a.Tasks, a.Partly), float64(a.Solved)+0.5*float64(a.Partly), a.Tasks)
+	if !project.Counted() || a.Tasks > project.Of || a.Name == "" {
+		sig.Points = 0
+		return sig
+	}
+	delta := max(-2, min(2, sig.Points))
+	sig.Points = math.Round(100*max(-projectLimit-project.Points, min(projectLimit-project.Points, delta)))/100 + 0
+	return sig
+}
+
+// AreaEffect includes the combined run-history cap. Use the same
+// counterfactual in the live comparison and bench mine.
+func (s OutcomeStats) AreaEffect() engine.AreaRating {
+	a := s.Area
+	without := s
+	without.Area = engine.AreaRating{}
+	a.Points = math.Round((s.Adjustment()-without.Adjustment())*100)/100 + 0
+	return a
 }

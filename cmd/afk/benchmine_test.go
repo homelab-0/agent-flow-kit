@@ -143,7 +143,9 @@ func TestBenchMineProjectEvidence(t *testing.T) {
 		if _, err := runrec.Write(dir, r); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Begin().Record(r); err != nil {
+		rec := m.Begin()
+		rec.Area = "go"
+		if err := rec.Record(r); err != nil {
 			t.Fatal(err)
 		}
 		saved++
@@ -162,11 +164,11 @@ func TestBenchMineProjectEvidence(t *testing.T) {
 		}
 		t.Skip("checkout identity unavailable on this filesystem")
 	}
-	if len(v.Rows) == 0 || len(v.Rows[0].Signals) < 2 || len(v.Rows[0].ProjectRuns) != 3 || v.Rows[0].Counts.ProjectSolved != 3 || v.Rows[0].Signals[1].Name != "project" || v.Rows[0].Signals[1].Points != 1.43 {
+	if len(v.Rows) == 0 || len(v.Rows[0].Areas) != 1 || len(v.Rows[0].Areas[0].Runs) != 3 || v.Rows[0].Areas[0].Name != "go" || v.Rows[0].Areas[0].Points != 0 || len(v.Rows[0].Signals) < 2 || len(v.Rows[0].ProjectRuns) != 3 || v.Rows[0].Counts.ProjectSolved != 3 || v.Rows[0].Signals[1].Name != "project" || v.Rows[0].Signals[1].Points != 1.43 {
 		t.Fatal(out.String())
 	}
 	out.Reset()
-	if rc := benchMineCmd(nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), "rated here") || !strings.Contains(out.String(), "3 tasks") {
+	if rc := benchMineCmd(nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), "rated here") || !strings.Contains(out.String(), "3 tasks") || !strings.Contains(out.String(), "Areas in this checkout") {
 		t.Fatal(out.String(), errb.String())
 	}
 }

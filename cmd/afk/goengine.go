@@ -298,6 +298,9 @@ func explainText(ex *engine.Explain) string {
 		reason = "-"
 	}
 	fmt.Fprintf(&b, "  why: %s\n", reason)
+	if p := r.ProjectRating; p != nil && p.Area != nil {
+		fmt.Fprintf(&b, "  area: %s\n", p.Area.Text())
+	}
 	for _, ru := range ex.Applied() {
 		fmt.Fprintf(&b, "  rule: %s\n", ruleLine(ru))
 	}

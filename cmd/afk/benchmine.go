@@ -25,6 +25,8 @@ status, how often you launched AFK's pick from the route card rather
 than another row, and how often you sent the same task again on another
 route soon after. Project ratings count once per task in this
 checkout. Three tasks can change a score. Shares need five examples.
+The area breakdown shows the additional points for matching tasks.
+Checks are shown separately and never supply a second vote.
 The last column is what those signals add to the route's score while
 route.learn is on. Routing reads the last 180 days, so with another
 --days it is what those runs would add, not what routing adds now.
@@ -61,6 +63,7 @@ type mineRow struct {
 	Stats       router.OutcomeStats `json:"-"`
 	Counts      mineCounts          `json:"counts"`
 	Signals     []mineSignal        `json:"signals"`
+	Areas       []core.AreaSample   `json:"areas,omitempty"`
 	ProjectRuns []string            `json:"project_runs,omitempty"`
 	ProofRuns   []string            `json:"verification_runs,omitempty"`
 	Adjustment  float64             `json:"adjustment"`
@@ -218,11 +221,19 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 		learn = s.Learn
 	}
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	stats, refs, projects := core.New().LearningReport(runrec.Load(dir, since), "")
+	l := core.New().LearningReport(runrec.Load(dir, since), "")
+	stats, refs, projects := l.Stats, l.Proofs, l.Projects
 	rows := mineRows(stats, task)
 	for i := range rows {
 		rows[i].ProofRuns = refs[rows[i].Key]
 		rows[i].ProjectRuns = projects[rows[i].Key]
+		for _, sample := range l.Areas[rows[i].Key] {
+			st := rows[i].Stats
+			st.Area = sample.AreaRating
+			sample.AreaRating = st.AreaEffect()
+			rows[i].Areas = append(rows[i].Areas, sample)
+		}
+		sort.Slice(rows[i].Areas, func(a, b int) bool { return rows[i].Areas[a].Name < rows[i].Areas[b].Name })
 	}
 	if asJSON {
 		out := struct {
@@ -273,6 +284,22 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(tw, strings.Join(append(cells, effectText(r, learn)), "\t"))
 	}
 	tw.Flush()
+	shown := false
+	for _, row := range rows {
+		for _, area := range row.Areas {
+			if !shown {
+				fmt.Fprintln(stdout, "\nAreas in this checkout · points included only for matching tasks")
+				shown = true
+			}
+			info := area.Text()
+			if !learn {
+				info += " · learning off"
+			} else if area.Tasks < router.MinProjectTasks {
+				info += fmt.Sprintf(" · needs %d tasks", router.MinProjectTasks)
+			}
+			fmt.Fprintf(stdout, "  %s / %s · %s · %s\n", row.Harness, row.Model, row.TaskClass, info)
+		}
+	}
 	fmt.Fprintln(stdout, "\nA share needs 5 runs. --json has every count.")
 	return 0
 }

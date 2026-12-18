@@ -91,13 +91,15 @@ def smoke(home, binary):
     try:
         until(master, b"Describe a task")
         for i in range(8):
-            msg = "create parser" if not i else f"next step {i}"
+            msg = "create parser.go" if not i else f"next step {i}"
             os.write(master, msg.encode())
             until(master, msg.encode())
             os.write(master, b"\r")
             text = until(master, f"same conversation · turn {i+2}".encode())
             assert f"answer-{i+1}".encode() in text and b"fresh session" not in text, text
             if i == 0:
+                os.write(master, b"/rate 1\r")
+                until(master, b"rated r-")
                 os.write(master, b"/evidence\r")
                 until(master, b"Reads 0")
                 os.write(master, b"/recheck\r")
@@ -121,6 +123,15 @@ def smoke(home, binary):
             assert "create parser" in str(args) and f"answer-{i}" in str(args)
     records = [json.loads(p.read_text()) for p in home.rglob("r-*.json") if p.parent.name == "runs"]
     assert len(records) == 8
+    journal, = home.rglob("project-memory/*.json")
+    assert "parser.go" not in journal.read_text()
+    first = json.loads(journal.read_text())["Recent"][-1]
+    if first.get("Checkout"):  # Some filesystems lack a creation time.
+        report = json.loads(command(binary, "bench", "mine", "--json"))
+        area, = [a for row in report["rows"] for a in row.get("areas", [])]
+        assert area["name"] == "go" and area["runs"] == [first["Run"]], area
+        assert area["solved"] == 1 and area["points"] == 0, area
+        print("PASS specialty · composer rating, private area label, no early boost")
     previous = {r.get("previous_run") for r in records}
     end, = [r for r in records if r["id"] not in previous]
     out = subprocess.check_output([binary, "runs", "task", end["id"], "--json"], cwd=repo, env=env)

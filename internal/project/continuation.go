@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
@@ -57,6 +58,9 @@ func (v *Recall) summarize(latest entry, runs map[string]runrec.Record) {
 		v.Recap = append(v.Recap, fmt.Sprintf("Latest task · %d linked turns in memory", len(seen)))
 	}
 	parts := []string{"Last turn"}
+	if evidence.ValidArea(latest.Area) {
+		parts = append(parts, latest.Area)
+	}
 	if cleanNote(r.Route.Harness) && r.Route.Harness != "" {
 		parts = append(parts, r.Route.Harness)
 		if cleanNote(r.Route.Model) && r.Route.Model != "" {

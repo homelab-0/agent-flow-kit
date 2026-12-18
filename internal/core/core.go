@@ -20,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
@@ -376,10 +377,10 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 }
 
 func (c *Core) load(ctx context.Context, repo string) (*state, error) {
-	return c.loadForTurn(ctx, repo, false)
+	return c.loadForTurn(ctx, repo, false, "")
 }
 
-func (c *Core) loadForTurn(ctx context.Context, repo string, refreshGatewayInfo bool) (*state, error) {
+func (c *Core) loadForTurn(ctx context.Context, repo string, refreshGatewayInfo bool, prompt string) (*state, error) {
 	cat, err := router.LoadCatalog(c.Home, c.getenv)
 	if err != nil {
 		return nil, err
@@ -406,7 +407,18 @@ func (c *Core) loadForTurn(ctx context.Context, repo string, refreshGatewayInfo 
 		r.LoadTimes = loadtime.All(loadtime.Read(filepath.Join(statedir.Dir(c.Home, c.getenv), "local-engines")))
 	}
 	if s.Learn {
-		r.Outcomes, _, _ = c.LearningReport(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)), repo)
+		l := c.LearningReport(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)), repo)
+		r.Outcomes = l.Stats
+		if len(l.Areas) > 0 {
+			area := evidence.TaskArea(prompt)
+			for k, samples := range l.Areas {
+				if a, ok := samples[area]; ok {
+					s := r.Outcomes[k]
+					s.Area = a.AreaRating
+					r.Outcomes[k] = s
+				}
+			}
+		}
 	}
 	// The CLI starts in the working directory whatever --repo says, so
 	// the rules for that folder hold as well: its path rules, and its own
@@ -1036,7 +1048,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		cands = []string{pinH}
 	}
 	engine.ReportProgress(ctx, engine.Progress{Kind: "start", Task: task, Guessed: guessed, Prefer: prefer, Harnesses: cands})
-	st, err := c.loadForTurn(ctx, repo, restart != nil && restart.IsGateway() || held != nil && held.IsGateway())
+	st, err := c.loadForTurn(ctx, repo, restart != nil && restart.IsGateway() || held != nil && held.IsGateway(), prompt)
 	if err != nil {
 		return nil, err
 	}

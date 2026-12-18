@@ -215,3 +215,67 @@ func TestCheckoutComparisonPreservesTieOrderAndUnratedGate(t *testing.T) {
 		t.Fatal(routes)
 	}
 }
+
+func TestAreaRatingBudget(t *testing.T) {
+	s := OutcomeStats{Solved: 6, Wrong: 4, ProjectSolved: 6, ProjectWrong: 4}
+	for _, tc := range []struct {
+		n, solved, partly int
+		points            float64
+	}{
+		{2, 0, 0, 0}, {4, 0, 0, -2}, {4, 4, 0, 2}, {5, 3, 0, 0}, {4, 2, 1, .25},
+	} {
+		s.Area = engine.AreaRating{Name: "go", Tasks: tc.n, Solved: tc.solved, Partly: tc.partly, Passed: tc.n}
+		if got := s.AreaEffect().Points; got != tc.points || s.Adjustment() != tc.points {
+			t.Fatalf("%+v got %v", tc, got)
+		}
+	}
+	s.ProjectSolved, s.ProjectWrong = 8, 2
+	s.Area = engine.AreaRating{Name: "go", Tasks: 5, Solved: 5}
+	if s.Adjustment() != 3 || s.AreaEffect().Points != .14 {
+		t.Fatalf("checkout cap %+v %+v", s.Signals(), s.AreaEffect())
+	}
+	s.Improved = 30
+	if s.Adjustment() != 6 || s.AreaEffect().Points != 0 {
+		t.Fatal("shared learning cap")
+	}
+}
+
+func TestSpecialtyChangesWinner(t *testing.T) {
+	r := &Router{Catalog: DefaultCatalog(), Probe: &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}, "codex": {Installed: true}}, Pools: map[string]Pool{}}}
+	in := Input{Stage: "build", Risk: "medium"}
+	first := r.Select(in)
+	key := OutcomeKeyFor(first.Harness, first.CanonicalModel, first.Model, first.TaskClass)
+	s := OutcomeStats{Seen: 10, Solved: 6, Wrong: 4, ProjectSolved: 6, ProjectWrong: 4, Area: engine.AreaRating{Name: "go", Tasks: 4, Failed: 1}}
+	r.Outcomes = map[OutcomeKey]OutcomeStats{key: s}
+	next := r.Select(in)
+	if next.CandidateID == first.CandidateID || next.TaskArea != "go" || !strings.Contains(next.ProjectPick, first.Model) || !strings.Contains(next.ProjectPick, "0/1 AFK checks passed") {
+		t.Fatal(first.Reason, next.Reason)
+	}
+	s.Area = engine.AreaRating{Name: "python", Tasks: 6, Solved: 6}
+	r.Outcomes[key] = s
+	if got := r.Select(in); got.CandidateID != first.CandidateID || got.ProjectPick != "" || got.ProjectRating.Area.Points != 2 {
+		t.Fatal(got)
+	}
+	in.ExcludePools = []string{first.EntitlementPool}
+	if got := r.Select(in); got.CandidateID == first.CandidateID || got.ProjectPick != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestAreaOffsetsWholeCheckout(t *testing.T) {
+	// The net checkout adjustment is zero but removing just the area
+	// signal still changes the winner.
+	routes := []Route{{seq: 0, Model: "first", EffectiveScore: 90}, {seq: 1, Model: "second", EffectiveScore: 89, ProjectRating: &engine.ProjectRating{Area: &engine.AreaRating{Name: "go", Points: -2}}}}
+	sortWithProjectRatings(routes)
+	if routes[0].Model != "first" || !strings.Contains(routes[0].ProjectPick, "second") {
+		t.Fatal(routes)
+	}
+}
+
+func TestCheckoutComparisonMarksAreaOnDisplacedRoute(t *testing.T) {
+	routes := []Route{{seq: 0, Model: "first", EffectiveScore: 90}, {seq: 1, Model: "second", EffectiveScore: 88, ProjectRating: &engine.ProjectRating{Points: -3, Area: &engine.AreaRating{Name: "go", Points: -1}}}}
+	sortWithProjectRatings(routes)
+	if routes[0].TaskArea != "go" || !strings.Contains(routes[0].ProjectPick, "Without checkout") {
+		t.Fatal(routes[0].ProjectPick)
+	}
+}
