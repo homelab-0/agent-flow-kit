@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/project"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
@@ -28,10 +29,22 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 		r.Route.CanonicalModel = "sol"
 		r.ID, r.Task, r.Dir, r.Where, r.Headless = id, task, sub, "here", true
 		r.StartedAt, r.EndedAt = runrec.Stamp(c.now()), runrec.Stamp(c.now())
+		rec := m.Begin()
+		rec.Area = "go"
+		switch id {
+		case "r-0001", "r-0005":
+			rec.Area = "rust"
+		case "r-0002":
+			r.Evidence = &evidence.Report{Preset: "go", Verdict: "pass"}
+		case "r-0003":
+			r.Evidence = &evidence.Report{Preset: "go", Verdict: "repeated", Exit: 1}
+		case "r-0004":
+			r.Evidence = &evidence.Report{Checks: 12, PassClaim: true}
+		}
 		if _, err := runrec.Write(dir, r); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Begin().Record(r); err != nil {
+		if err := rec.Record(r); err != nil {
 			t.Fatal(err)
 		}
 		return r
@@ -49,7 +62,8 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 	}
 	recs := runrec.Load(dir, time.Time{})
 	k := recKey(first)
-	stats, _, refs := c.LearningReport(recs, "")
+	l := c.LearningReport(recs, "")
+	stats, refs := l.Stats, l.Projects
 	s := stats[k]
 	if m.RatingIdentity() == "" {
 		if s.Runs() != 5 || s.ProjectSignal().Of != 0 || len(refs) > 0 {
@@ -60,9 +74,17 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 	if s.Runs() != 5 || s.ProjectSolved != 2 || s.ProjectPartly != 1 || s.ProjectWrong != 0 || s.ProjectSignal().Points <= 0 || !slices.Equal(refs[k], []string{"r-0004", "r-0003", "r-0002"}) {
 		t.Fatalf("stats %+v, refs %v", s, refs)
 	}
-	st, err := c.loadForTurn(t.Context(), "", false)
+	st, err := c.loadForTurn(t.Context(), "", false, "")
 	if err != nil || st.r.Outcomes[k] != s {
 		t.Fatalf("live route and report disagree: %v", err)
+	}
+	area := l.Areas[k]["go"]
+	if len(l.Areas[k]) != 1 || area.Tasks != 3 || area.Solved != 2 || area.Partly != 1 || area.Passed != 1 || area.Failed != 1 || !slices.Equal(area.Runs, refs[k]) {
+		t.Fatalf("duplicate task, pinned rating or self-reported checks: %+v", l.Areas)
+	}
+	st, err = c.loadForTurn(t.Context(), "", false, "fix parser.go")
+	if err != nil || st.r.Outcomes[k].Area != area.AreaRating {
+		t.Fatalf("area mismatch: %v", err)
 	}
 	env := c.Getenv
 	c.Getenv = func(k string) string {
@@ -71,7 +93,7 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 		}
 		return env(k)
 	}
-	st, err = c.loadForTurn(t.Context(), "", false)
+	st, err = c.loadForTurn(t.Context(), "", false, "fix parser.go")
 	if err != nil || len(st.r.Outcomes) != 0 {
 		t.Fatalf("learning disabled: %v", err)
 	}
@@ -82,8 +104,9 @@ func TestCheckoutRatingsLiveAndReport(t *testing.T) {
 	}
 	checkEmpty := func(scope string) {
 		t.Helper()
-		got, _, refs := c.LearningReport(recs, scope)
-		if got[k].ProjectSignal().Of != 0 || len(refs) != 0 || got[k].Runs() != 5 {
+		l := c.LearningReport(recs, scope)
+		got, refs := l.Stats, l.Projects
+		if got[k].ProjectSignal().Of != 0 || len(l.Areas) != 0 || len(refs) != 0 || got[k].Runs() != 5 {
 			t.Fatalf("unexpected learning: %+v %v", got, refs)
 		}
 	}
@@ -119,7 +142,13 @@ func TestProjectRatingKeys(t *testing.T) {
 		records = append(records, x)
 	}
 	stats := Outcomes(records)
-	refs := projectRatings(stats, records)
+	l := Learning{Stats: stats}
+	var turns []project.RatedTurn
+	for _, r := range records {
+		turns = append(turns, project.RatedTurn{Record: r})
+	}
+	l.projectRatings(turns)
+	refs := l.Projects
 	if len(refs) != 3 || len(refs[recKey(r)]) != OutcomesPerRoute || refs[recKey(r)][1] != "E" {
 		t.Fatal(refs)
 	}

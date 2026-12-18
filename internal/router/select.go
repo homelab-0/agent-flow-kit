@@ -193,6 +193,7 @@ type Route struct {
 	OutcomeRuns       *int     `json:"outcome_runs,omitempty"`
 	OutcomeAdjustment *float64 `json:"outcome_adjustment,omitempty"`
 
+	TaskArea      string                `json:"task_area,omitempty"`
 	ProjectRating *engine.ProjectRating `json:"project_rating,omitempty"`
 	ProjectPick   string                `json:"project_pick,omitempty"`
 	// Where the route's plan window is heading, and the points pacing
@@ -1031,8 +1032,13 @@ func (r *Router) Select(in Input) Route {
 			outRuns, outAdj = &n, &a
 			if sig := st.ProjectSignal(); sig.Counted() {
 				baseline := st
+				baseline.Area = engine.AreaRating{}
 				baseline.ProjectSolved, baseline.ProjectPartly, baseline.ProjectWrong = 0, 0, 0
 				rating = &engine.ProjectRating{Solved: st.ProjectSolved, Partly: st.ProjectPartly, Tasks: sig.Of, Points: math.Round((a-baseline.Adjustment())*100) / 100}
+				if st.Area.Tasks >= MinProjectTasks {
+					area := st.AreaEffect()
+					rating.Area = &area
+				}
 			}
 			// Each signal is its own part, so the Why panel lists them;
 			// past the cap, one more part takes the excess back.
@@ -1115,6 +1121,9 @@ func (r *Router) Select(in Input) Route {
 			RouterSource: source, GatewayURL: gwURL, LegacyGatewayURL: gwURL, AuthAlerts: alerts,
 			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj, ProjectRating: rating,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
+		}
+		if rating != nil && rating.Area != nil {
+			route.TaskArea = rating.Area.Name
 		}
 		route.light = in.Light && in.Risk == "low" && tc == "coding_standard" && lightModel(c)
 		if keyed {
@@ -1298,7 +1307,7 @@ func sortWithProjectRatings(routes []Route) {
 	}
 	moved := false
 	for i := range routes {
-		if p := routes[i].ProjectRating; p != nil && p.Points != 0 {
+		if p := routes[i].ProjectRating; p != nil && (p.Points != 0 || p.Area != nil && p.Area.Points != 0) {
 			moved = true
 			break
 		}
@@ -1307,10 +1316,17 @@ func sortWithProjectRatings(routes []Route) {
 		sortRoutes(routes)
 		return
 	}
-	var prior Route
+	var prior, withoutArea Route
 	for i, r := range routes {
+		general := r
 		if p := r.ProjectRating; p != nil {
 			r.EffectiveScore = math.Round((r.EffectiveScore-p.Points)*100) / 100
+			if p.Area != nil {
+				general.EffectiveScore = math.Round((general.EffectiveScore-p.Area.Points)*100) / 100
+			}
+		}
+		if i == 0 || ahead(general, withoutArea) {
+			withoutArea = general
 		}
 		if i == 0 || ahead(r, prior) {
 			prior = r
@@ -1318,12 +1334,20 @@ func sortWithProjectRatings(routes []Route) {
 	}
 	sortRoutes(routes)
 	winner := &routes[0]
-	if winner.seq == prior.seq {
+	switch {
+	case winner.seq != withoutArea.seq:
+		winner.ProjectPick = "Without area ratings, " + withoutArea.Harness + " / " + withoutArea.Model + " would lead"
+		if p := withoutArea.ProjectRating; p != nil && p.Area != nil && p.Area.Points != 0 {
+			winner.TaskArea = p.Area.Name
+			winner.ProjectPick += " · " + p.Area.Text()
+		}
+	case winner.seq != prior.seq:
+		winner.ProjectPick = "Without checkout weighting, " + prior.Harness + " / " + prior.Model + " would lead"
+		if p := prior.ProjectRating; p != nil && p.Points != 0 {
+			winner.ProjectPick += " · " + p.Text()
+		}
+	default:
 		return
-	}
-	winner.ProjectPick = "Without checkout weighting, " + prior.Harness + " / " + prior.Model + " would lead"
-	if p := prior.ProjectRating; p != nil && p.Points != 0 {
-		winner.ProjectPick += " · " + p.Text()
 	}
 	winner.Reason += ". " + winner.ProjectPick
 }

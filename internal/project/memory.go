@@ -40,6 +40,7 @@ type Memory struct {
 type entry struct {
 	At                   time.Time
 	Run, Started, Folder string
+	Area                 string `json:",omitempty"`
 	Checkout             string `json:",omitempty"`
 	Preset, Verdict      string
 	Exit                 int
@@ -326,6 +327,7 @@ type Recording struct {
 	Memory
 	generation string
 	checkout   string
+	Area       string
 	disabled   bool
 	err        error
 }
@@ -354,6 +356,9 @@ func (m Recording) Record(r runrec.Record) error {
 	// must never make older turns at that path eligible again.
 	if r.ID != "" && m.checkout != "" && m.checkout == m.RatingIdentity() {
 		e.Checkout = m.checkout
+		if evidence.ValidArea(m.Area) {
+			e.Area = m.Area
+		}
 	}
 	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
 		actual, err := filepath.EvalSymlinks(r.Dir)
@@ -460,9 +465,15 @@ func matchesEntry(e entry, r runrec.Record) bool {
 	return err == nil && digest(dir) == e.Folder
 }
 
+// RatedTurn joins a saved rating with its checkout-bound area.
+type RatedTurn struct {
+	runrec.Record
+	Area string
+}
+
 // RatedTurns intersects the enabled journal with the caller's history
 // window. Use journal order even if several turns ended in the same second.
-func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
+func (m Memory) RatedTurns(records []runrec.Record) []RatedTurn {
 	j, err := m.load()
 	if err != nil || j.Off || len(j.Recent) == 0 {
 		return nil
@@ -488,10 +499,14 @@ func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
 			}
 		}
 	}
-	var out []runrec.Record
+	var out []RatedTurn
 	for _, e := range j.Recent {
 		if r := byID[e.Run]; r != nil && e.Checkout == checkout && e.Started != "" && matchesEntry(e, *r) {
-			out = append(out, *r)
+			turn := RatedTurn{Record: *r}
+			if evidence.ValidArea(e.Area) {
+				turn.Area = e.Area
+			}
+			out = append(out, turn)
 			delete(byID, e.Run)
 		}
 	}

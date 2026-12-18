@@ -386,7 +386,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		return nil, err
 	}
 	tc := router.TaskClass(stage, risk, []string{"code"}, 1, 0)
-	outcomes, _, _ := s.c.LearningReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo)
+	outcomes := s.c.LearningReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo).Stats
 	v := &tui.BenchView{Task: task}
 	trialDir := statedir.Dir(s.c.Home, s.getenv)
 	names := map[string]bool{}

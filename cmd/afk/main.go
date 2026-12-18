@@ -1196,6 +1196,9 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 	rc.Files, rc.Commits = ch.Files, ch.Commits
 	rc.NoToolsReported = res.OK && !stopped && log.Done && !log.Errored && len(log.Steps) == 0
 	lipgloss.Println(theme.ReceiptText(rc))
+	if res.OK && !stopped && res.Attempts == 1 && follow == nil && ho == nil && ranOn.ProjectPick != "" {
+		lipgloss.Println(theme.NoteText(strings.Join(strings.Fields(tui.CleanOutput(ranOn.ProjectPick)), " ")))
+	}
 	out := &ranHere{dir: dir, reservation: reservation, route: ranOn, rec: runrec.Record{
 		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
@@ -1209,6 +1212,13 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 		if !stopped {
 			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
 			out.rec.Evidence = &report
+			if pendingMemory != nil && res.Attempts == 1 {
+				prompt := dec.Prompt
+				if check != nil && check.repair {
+					prompt = ""
+				}
+				pendingMemory.Area = observed.TaskArea(prompt)
+			}
 			if check != nil && rm.Stopped {
 				report.Preset, report.Repair, report.Verdict = check.plan.Preset, check.repair, "cancelled"
 				lipgloss.Println(theme.WarnText(report.CheckSummary()))

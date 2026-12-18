@@ -267,7 +267,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// The task is this turn's, which need not be the one the
 		// conversation began with: a run is rated under its own. A route
 		// pinned by hand carries no task, and still doesn't.
-		if first.TaskClass != "" {
+		if first.TaskClass != "" && !cv.Reroute {
 			stage, risk, class := d.taskFields()
 			first = first.WithTask(stage, risk, class, "the conversation's route, picked for an earlier task")
 		}
@@ -315,7 +315,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		},
 		Next: func(ctx context.Context, only []string, pool string) (engine.Route, bool) {
 			// Read the pools again: the failure just recorded is in them.
-			st, err := c.load(ctx, d.repo)
+			st, err := c.loadForTurn(ctx, d.repo, false, req.Prompt)
 			if err != nil {
 				return engine.Route{}, false
 			}
