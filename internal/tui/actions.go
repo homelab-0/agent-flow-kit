@@ -1,19 +1,25 @@
 package tui
 
-import "strings"
+import (
+	"slices"
+	"strings"
 
-// Search only inside the command menu. A phrase suggests an editable
-// command. It cannot run a turn, clear a session or grant permissions.
+	tea "charm.land/bubbletea/v2"
+)
+
+// The slash menu searches prefixes. The ordinary prompt only suggests
+// exact phrases, and only Tab accepts a suggestion.
 var actions = []struct {
 	name, value, description string
 	terms                    []string
 }{
-	{"help", "", "Try an example", []string{"getting started", "first task", "show examples"}},
+	{"help", "", "Try an example", []string{"getting started", "first task", "show examples", "how do i get started"}},
+	{"why", "", "Explain the last agent choice", []string{"why this agent", "why this model", "why did afk pick this agent", "which agent answered"}},
 	{"new", "", "Start over without the previous messages", []string{"start over", "new conversation", "clear conversation", "fresh start"}},
-	{"evidence", "", "Inspect the last answer’s supporting activity", []string{"show evidence", "what did it do", "did it run tests", "show proof"}},
-	{"continue", "", "Pick up where you left off", []string{"where was I", "continue work", "pick up", "what changed"}},
+	{"evidence", "", "Inspect the last answer’s supporting activity", []string{"show evidence", "what did it do", "what did you do", "did it run tests", "show proof"}},
+	{"continue", "", "Pick up where you left off", []string{"where was i", "continue work", "pick up", "what changed"}},
 	{"memory", "", "Return to a project", []string{"project memory", "next steps", "remember decision"}},
-	{"project", "", "Explore the project and its tests", []string{"project setup", "find tests", "test now", "what can I run"}},
+	{"project", "", "Explore the project and its tests", []string{"project setup", "find tests", "show tests", "test now", "what can I run"}},
 	{"verify", "", "Run tests after the next answer", []string{"run tests", "test my changes", "check my changes"}},
 	{"recheck", "", "Draft a follow-up to check the last answer", []string{"double check", "verify answer", "check again"}},
 	{"context", "", "Check how much context is left", []string{"how much context is left", "context usage", "memory left", "context window"}},
@@ -77,4 +83,105 @@ func (m *Model) commandHint(w int) line {
 		}
 	}
 	return fitLine(line{sg(t.Key, "  "+hint)}, w)
+}
+
+// A suggestion contains only a built-in command, never text from the
+// user. Keep anything that could change state or start work editable.
+type suggestion struct {
+	command string
+	open    bool
+}
+
+func (m *Model) suggest(text string) (suggestion, bool) {
+	if !m.opt.RunHere || text == "" || len(text) > 96 || strings.ContainsAny(text, "/\r\n") {
+		return suggestion{}, false
+	}
+	q := strings.TrimRight(strings.ToLower(strings.Join(strings.Fields(text), " ")), ".!?")
+	for _, a := range actions {
+		if !slices.Contains(a.terms, q) {
+			continue
+		}
+		cmd := strings.TrimSpace("/" + a.name + " " + a.value)
+		switch a.name {
+		case "help", "why", "context", "evidence":
+			return suggestion{cmd, true}, true
+		case "harnesses", "bench", "usage", "config":
+			return suggestion{cmd, true}, m.opt.Panel != nil
+		case "verify", "project":
+			// Show the available checks. Never queue a check from a phrase.
+			return suggestion{"/project", true}, m.opt.Project != nil
+		case "continue", "memory":
+			return suggestion{cmd, true}, m.opt.Memory != nil && (a.name != "continue" || m.opt.Handoff == nil)
+		case "checkpoint":
+			if m.conversation() == nil || m.conversation().endpoint() || m.opt.Checkpoint == nil {
+				return suggestion{}, false
+			}
+		case "recheck":
+			return suggestion{cmd, true}, m.canRecheck()
+		}
+		return suggestion{cmd, false}, true
+	}
+	return suggestion{}, false
+}
+
+func (m *Model) chooseAction(a suggestion) tea.Cmd {
+	m.help = false
+	m.cin.SetValue(a.command)
+	m.cin.CursorEnd()
+	m.menuSel, m.menuOff = 0, true
+	if a.open {
+		return m.submit(true)
+	}
+	m.notice = "Enter to confirm · Esc to clear"
+	switch a.command {
+	case "/second":
+		m.notice = "Another agent will review the last answer. " + m.notice
+	case "/prefer cheap":
+		m.notice = "Paid routes may still qualify. " + m.notice
+	case "/new":
+		m.notice = "Start fresh and drop any waiting handoff. " + m.notice
+	}
+	return nil
+}
+
+func (m *Model) actionHint(a suggestion, w int) line {
+	verb := "draft "
+	if a.open {
+		verb = "open "
+	}
+	label := verb + a.command
+	if a.command == "/recheck" {
+		verb = "draft"
+		label = "draft follow-up"
+	}
+	end := " · ↵ send to agent"
+	if lenCells(label+end)+6 > w {
+		end = " · ↵ send"
+	}
+	if lenCells(label+end)+6 > w {
+		label = strings.TrimSpace(verb)
+	}
+	t := m.theme
+	return fitLine(line{sg(t.Key, "  tab "), sg(t.Plain, label), sg(t.Dim, end)}, w)
+}
+
+func (m *Model) nextHint() string {
+	if cv := m.conversation(); cv != nil {
+		if pct, ok := cv.Context.Percent(); ok && pct >= 65 {
+			return "how much context is left?"
+		}
+	}
+	switch {
+	case m.opt.CheckAgain && m.canRecheck():
+		return "check again"
+	case m.opt.LastWhy != "":
+		return "why this agent?"
+	case m.memory.hint != "" && m.opt.Memory != nil:
+		return "where was I?"
+	case len(m.project.info.Suites) > 0 && m.opt.Project != nil:
+		return "show tests"
+	case m.conversation() == nil:
+		return "show examples"
+	}
+	return ""
 }

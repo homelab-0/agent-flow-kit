@@ -296,13 +296,17 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if opt.Resumed && overlay != nil {
 			overlay = tui.NewOverlay(os.Getenv)
 		}
-		opt.LastEvidence, opt.RecheckDraft = "", ""
+		opt.LastWhy, opt.LastEvidence, opt.RecheckDraft, opt.CheckAgain = "", "", "", false
+		if runner.last != nil {
+			opt.LastWhy = runner.last.why
+		}
 		if last := runner.last; last != nil && last.rec.Evidence != nil {
 			report := last.rec.Evidence
 			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
 			if report.Verdict != "incomplete" && opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
 				(opt.Flags.Harness == "" || opt.Flags.Harness == opt.Conversation.Harness) {
 				opt.RecheckDraft = report.FollowUp()
+				opt.CheckAgain = len(report.Gaps(last.rec.FilesChanged)) > 0
 			}
 		}
 		typed := opt.Draft // what the composer opens with: a failed task, say
@@ -504,6 +508,7 @@ func resumeNote(r engine.Route, code int) string {
 // ranHere is the record of the last turn run inside AFK, kept so /rate can
 // rate it.
 type ranHere struct {
+	why         string      // last completed choice, for this chat only
 	reservation os.FileInfo // only until the first successful write
 	dir         string
 	rec         runrec.Record
@@ -1210,6 +1215,14 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
 		if !stopped {
+			choice := tui.TurnChoice{
+				Route: ranOn, Fallback: res.Attempts > 1, Continued: res.Continued, Rerouted: dec.Reroute, Handoff: ho != nil,
+				HarnessSet: dec.Flags.Harness != "", ModelSet: dec.Flags.Model != "",
+			}
+			out.why = choice.Explanation()
+			if alert := choice.CostAlert(); alert != "" && !res.Continued {
+				lipgloss.Println(theme.WarnText(alert))
+			}
 			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
 			out.rec.Evidence = &report
 			if pendingMemory != nil && res.Attempts == 1 {

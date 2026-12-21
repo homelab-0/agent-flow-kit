@@ -27,6 +27,36 @@ func (m *Model) examples() []string {
 	}
 }
 
+type guideChoice struct {
+	label  string
+	action suggestion
+}
+
+func (m *Model) guideChoices() []guideChoice {
+	var choices []guideChoice
+	for _, text := range m.examples() {
+		choices = append(choices, guideChoice{label: text})
+	}
+	add := func(text string) {
+		if a, ok := m.suggest(text); ok && a.open {
+			choices = append(choices, guideChoice{"AFK · " + text, a})
+		}
+	}
+	if m.opt.LastWhy != "" {
+		add("Why this agent?")
+	}
+	if m.opt.LastEvidence != "" {
+		add("Show evidence")
+	}
+	if m.conversation() != nil {
+		add("How much context is left?")
+	} else {
+		add("Where was I?")
+	}
+	add("Show tests")
+	return choices
+}
+
 func (m *Model) guide(w, used int) []line {
 	t := m.theme
 	var out []line
@@ -47,21 +77,28 @@ func (m *Model) guide(w, used int) []line {
 			out = append(out, line{sg(t.Key, lead), sg(t.Dim, "  "+s)})
 		}
 	}
-	if room < 6 || w < 30 {
-		head := line{sg(t.Key, "  ↑↓ choose · ↵ edit · Esc close")}
-		selected := line{sg(t.Accent, "  › "), sg(t.Bold, m.examples()[m.example])}
+	choices := m.guideChoices()
+	idx := min(m.example, len(choices)-1)
+	verb := "edit"
+	if choices[idx].action.open {
+		verb = "open"
+	}
+	if room < len(choices)+4 || w < 30 {
+		head := line{sg(t.Key, "  ↑↓ choose · ↵ "+verb+" · Esc close")}
+		selected := line{sg(t.Accent, "  › "), sg(t.Bold, choices[idx].label)}
 		if room == 1 {
 			return []line{fitLine(selected, w)}
 		}
 		return []line{fitLine(head, w), fitLine(selected, w)}
 	}
-	out = append(out, fitLine(line{sg(t.Bold, "  Try a prompt"), sg(t.Dim, "   ↑↓ choose · ↵ edit")}, w))
-	for i, s := range m.examples() {
+	out = append(out, fitLine(line{sg(t.Bold, "  Try a prompt"), sg(t.Dim, "   ↑↓ choose · ↵ "+verb)}, w))
+	for i, choice := range choices {
+		s := choice.label
 		label := line{sg(t.Plain, "    "+s)}
-		if m.example == i {
+		if idx == i {
 			label = line{sg(t.Accent, "  › "), sg(t.Bold, s)}
 		}
-		if i == m.example && label.width() > w {
+		if i == idx && label.width() > w {
 			for j, part := range wrapAll(s, w-4) {
 				prefix := "  › "
 				if j > 0 {
@@ -110,7 +147,7 @@ func (m *Model) guide(w, used int) []line {
 	add("/context", "Check context usage and rollover settings.")
 	add("/", "Search by action. Try /start over or /read only.")
 	if w >= 60 {
-		add("Tab", "Insert the selected example for editing.")
+		add("Tab", "Insert the selected example or open an AFK view.")
 		add("/2–9", "Open a tab. Ctrl+G checks agents while editing.")
 	}
 	add("Esc", "Close help. Ctrl+D exits on an empty prompt.")

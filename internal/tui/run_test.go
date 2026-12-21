@@ -225,3 +225,33 @@ func TestRunStatusFitsLongRoute(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestQuietClockAndShortProgress(t *testing.T) {
+	m := NewRun(true, false, nil)
+	defer m.Cancel()
+	m.started = m.now()
+	if _, cmd := m.Update(spinMsg{}); cmd == nil {
+		t.Fatal("clock stopped")
+	}
+	m.Update(runEventMsg{RunEvent{Label: "codex / sol", Event: step("a", "tool", "detail", session.StepStarted)}, true})
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "Using tool") {
+		t.Fatal(s)
+	}
+	m.Update(runEventMsg{RunEvent{Event: &session.Event{Kind: session.Text, Text: strings.Repeat("output\n", 60) + "end"}}, true})
+	for _, width := range []int{20, 40, 80} {
+		m.Update(teaSize(width, 4))
+		s := ansi.Strip(m.Render())
+		if strings.Count(s, "\n") >= 4 || !strings.Contains(s, "esc stop") || !strings.Contains(s, "end") {
+			t.Fatal(s)
+		}
+		for _, row := range strings.Split(s, "\n") {
+			if ansi.StringWidth(row) >= width {
+				t.Fatal(row)
+			}
+		}
+	}
+	m.Update(runEventMsg{RunEvent{Reset: true, Label: "claude"}, true})
+	if m.phase != "" || strings.Contains(m.Render(), "output") {
+		t.Fatal(m.Render())
+	}
+}

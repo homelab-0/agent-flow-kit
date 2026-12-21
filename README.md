@@ -85,6 +85,8 @@ Agent CLIs · 12 of 13 supported CLIs installed
 
 Open `afk` in a project and type a request like “Explain this project and show me where to start.” Press **Enter** to let AFK pick an agent and run the task. For ideas, press **?** at an empty prompt. Pick an example with ↑ or ↓ and press Enter to edit it. Only the next Enter sends it.
 
+Try typing **why this agent?** after an answer. **Tab** shows how AFK chose the agent without sending another request. **Enter** sends the question to the agent. Look for the same hint with **show tests**, **where was I?** or **how much context is left?** Try **start over** and Tab to preview the command, then Esc to keep chatting.
+
 With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to check reported usage and see whether AFK can carry the conversation into a fresh session. Use `/new` to change the subject. Type `/` to browse commands. You can search by action, too. Type `/read only` and press Enter to see `/mode read-only` in the prompt. Press Enter again to apply it.
 
 Long local conversations can continue in a fresh session on the same engine and model. Free and subscription gateway routes also support [session handoff](docs/guides/route-card.md#starting-afresh-when-the-session-fills). AFK checks the original endpoint again before sending any history. If the route is unavailable, the draft stays with you.

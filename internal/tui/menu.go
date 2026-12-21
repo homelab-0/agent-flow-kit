@@ -36,6 +36,7 @@ func slashCmds() []slashCmd {
 	}
 	return append(cmds,
 		slashCmd{name: "help", desc: "get started, try an example or learn about conversations", tab: noTab},
+		slashCmd{name: "why", desc: "explain the last agent choice", tab: noTab},
 		slashCmd{name: "update", args: "[cli|all]", desc: "update the agent CLIs (all, or one), or AFK itself", tab: noTab, panel: true,
 			values: func(m *Model) []string { return append([]string{"all", "afk"}, m.harnessNames()...) }},
 		slashCmd{name: "harness", args: "<cli>", desc: "send the next tasks to one CLI (empty: let AFK pick)", tab: noTab, needsArg: true,

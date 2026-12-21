@@ -4,13 +4,26 @@ Run `afk` in your project. You can type immediately, even while Esc, AFK’s mas
 
 For a first task, press `?` on an empty prompt. Choose an example with ↑ or ↓, press Enter to put it in the input bar and change it to fit your project. Press Enter again to send it. Esc cancels. After an answer, the guide offers follow-up examples and the command menu puts conversation controls first.
 
-You can start a request with a number. To open the dashboard, type `/2` through `/9` and press Enter. Press Ctrl+G to check installed agents while keeping your draft. Esc returns to your request. The tab strip appears inside the dashboard. If you forget a command, press `/` and search by action. Try `/start over`, `/save my progress` (native CLI conversations only), `/read only` or `/compare models`. Enter puts a matching command in the prompt so you can check or edit it before pressing Enter again. Esc clears a suggestion. These shortcuts run locally and only apply inside the command menu. Normal chat stays a task.
+Rows marked **AFK** in the guide open a view directly. You can also type a short phrase in the normal prompt. **Tab** accepts the suggestion shown below the prompt. **Enter** sends the original words as a task, including pasted text. AFK matches whole phrases locally and ignores case and ending punctuation.
+
+| Try typing | Press Tab to |
+| --- | --- |
+| `why this agent?` | Explain the last answer in this chat using the recorded choice, without rerouting or asking a model. A new choice can show the task, benchmark basis and largest score adjustment. A follow-up can explain why the conversation stayed together. |
+| `show evidence` or `how much context is left?` | Inspect reported activity or context. |
+| `show tests` or `run tests` | Open the project test list. Running a check still needs confirmation. |
+| `where was I?` | Open the project recap when available. |
+| `check again` | Draft a follow-up when the current conversation supports it. Review it before sending. |
+| `start over`, `read only` or `second opinion` | Put the command in the prompt. Enter confirms and Esc clears it. |
+
+While a task runs, the status follows the activity the CLI reports. The live display can skip events if output arrives quickly. A step count tells you how much activity appeared, not how much work remains. Esc stops the turn.
+
+You can start a request with a number. To open the dashboard, type `/2` through `/9` and press Enter. Press Ctrl+G to check installed agents while keeping your draft. Esc returns to your request. The tab strip appears inside the dashboard. If you forget a command, press `/` and search by action. Try `/start over`, `/save my progress` (native CLI conversations only), `/read only` or `/compare models`. Enter puts a matching command in the prompt so you can check or edit it before pressing Enter again. Esc clears a suggestion. The slash menu also matches partial phrases.
 
 | Key | Does |
 |---|---|
 | `↵` | route the task and run it here, inside AFK (an empty one opens the route card for a CLI without a prompt) |
 | `ctrl+o` | the route card for this task: pick the CLI, model and effort, then open the CLI's own screen |
-| `tab` / `shift+tab` | step the task kind: auto, coding, quick, complex, review, architecture, webdev, research, security |
+| `tab` / `shift+tab` | accept a visible phrase suggestion with Tab, otherwise step the task kind through auto, coding, quick, complex, review, architecture, webdev, research, security |
 | `/` or `ctrl+p` | the command menu: every command with what it does, narrowed as you type. `↑` `↓` pick, `tab` completes, `↵` runs, `esc` closes it. Once a command that takes a value is complete (`/harness `, `/effort `), the menu lists its values |
 | `/harness <cli>`, `/model <id>`, `/effort <level>`, `/prefer balanced\|cheap\|best` | pin a choice (no argument unpins it); `/clear` unpins all |
 | `/mode read-only\|ask\|edits\|auto` | the [permission mode](permissions.md) for the rest of this AFK session (no argument: your configured default) |
@@ -25,6 +38,7 @@ You can start a request with a number. To open the dashboard, type `/2` through 
 | `/sessions` | every session AFK started, numbered for `/open #` ([sessions](sessions.md)) |
 | `/checkpoint` | save this turn locally for [Resume from here](resume.md) |
 | `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
+| `/why` | explain the last agent choice in this chat |
 | `/context` | show usage reported by the CLI, what happens as the window fills and the current rollover settings |
 | `?` or `/help` | open editable examples and a short guide (`?` on an empty input) |
 | `/2`–`/9`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab |

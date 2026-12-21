@@ -94,7 +94,7 @@ func (m *RunModel) workingPose() (Pose, string) {
 	if len(m.log.Steps) > 0 {
 		caption = "Following the agent’s progress"
 	}
-	if len(m.log.Text()) > 0 {
+	if m.phase == "Answering" {
 		caption = "Receiving the answer"
 	}
 	return p, caption

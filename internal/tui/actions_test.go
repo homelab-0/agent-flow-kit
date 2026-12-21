@@ -7,6 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 func TestEverydayPromptKeepsNumbers(t *testing.T) {
@@ -147,5 +149,107 @@ func TestCheckAgentsKeepsDraft(t *testing.T) {
 	m.Update(key("esc"))
 	if m.panel != nil || m.cin.Value() != "draft" {
 		t.Fatal("lost draft")
+	}
+}
+
+func TestChatActionIsOptional(t *testing.T) {
+	for _, text := range []string{"Why   THIS agent?", "start over!", "show tests", "read only", "second opinion"} {
+		for _, paste := range []bool{false, true} {
+			m, _ := composeModel(t, 40, false)
+			m.opt.RunHere = true
+			m.opt.Project = func(bool) project.Info { return project.Info{} }
+			if paste {
+				m.Update(tea.PasteMsg{Content: text})
+			} else {
+				typeText(m, text)
+			}
+			if s := ansi.Strip(m.Render()); !strings.Contains(s, "↵ send") {
+				t.Fatal(s)
+			}
+			press(m, "enter")
+			if d := m.Decision(); !d.RunHere || d.Prompt != text || d.Second || d.Fresh || m.project.open {
+				t.Fatalf("%q: %+v", text, d)
+			}
+		}
+	}
+}
+
+func TestChatActionOnlyStagesChanges(t *testing.T) {
+	for text, want := range map[string]string{"start over": "/new", "read only": "/mode read-only", "save money": "/prefer cheap", "second opinion": "/second", "save progress": "/checkpoint", "let afk choose": "/clear"} {
+		m, _ := composeModel(t, 80, false)
+		m.opt.RunHere = true
+		m.opt.Conversation = &Conversation{Harness: "claude", Turn: 2}
+		m.opt.Checkpoint = func() string { t.Fatal("saved"); return "" }
+		typeText(m, text)
+		press(m, "tab")
+		if m.cin.Value() != want || m.conversation() == nil || m.opt.Flags.Perm != "" || m.opt.Flags.Prefer != "" || m.st != sCompose || !strings.Contains(m.notice, "confirm") {
+			t.Fatal(m.Render())
+		}
+		press(m, "esc")
+		if m.cin.Value() != "" || m.conversation() == nil {
+			t.Fatal(m.Render())
+		}
+	}
+}
+
+func TestChatActionBoundaries(t *testing.T) {
+	m, _ := composeModel(t, 80, false)
+	typeText(m, "start over")
+	press(m, "tab")
+	if m.taskIdx != 1 {
+		t.Fatal("changed task selector outside chat")
+	}
+	m.opt.RunHere = true
+	for _, text := range []string{"why this", "start over with the docs", "show tests", "compare models", "start\nover", "check again", "/new", "save progress"} {
+		if _, ok := m.suggest(text); ok {
+			t.Fatalf("unexpected match %q", text)
+		}
+	}
+	m.opt.Project = func(bool) project.Info { return project.Info{} }
+	press(m, "esc")
+	typeText(m, "run tests")
+	press(m, "tab")
+	if !m.project.open || m.project.confirm || m.verify.Preset != "" || m.Decision().RunHere {
+		t.Fatal(m.Render())
+	}
+}
+
+func TestGuideAndPromptUseCompletedTurn(t *testing.T) {
+	m, _ := composeModel(t, 40, false)
+	m.opt.RunHere = true
+	m.opt.Conversation = &Conversation{Harness: "claude", Turn: 2}
+	m.opt.LastWhy = "Last answer from claude"
+	gen := m.previewGen
+	for _, text := range []string{"Why this agent?", "/why", "?"} {
+		typeText(m, text)
+		switch text {
+		case "?":
+			press(m, "down", "down", "down")
+			if s := ansi.Strip(m.Render()); !strings.Contains(s, "AFK · Why this agent?") {
+				t.Fatal(s)
+			}
+			press(m, "enter")
+		case "/why":
+			press(m, "enter")
+		default:
+			press(m, "tab")
+		}
+		if m.notice != m.opt.LastWhy || m.cin.Value() != "" || m.help || m.previewGen != gen || m.Decision().RunHere {
+			t.Fatal(m.Render())
+		}
+	}
+	m.opt.CheckAgain = true
+	m.opt.RecheckDraft = "Inspect parser.go"
+	if m.nextHint() != "check again" {
+		t.Fatal(m.nextHint())
+	}
+	typeText(m, "check again")
+	press(m, "tab")
+	if m.cin.Value() != m.opt.RecheckDraft || m.Decision().RunHere {
+		t.Fatal(m.Render())
+	}
+	m.opt.Conversation.Context = &session.Context{Used: 81, Window: 100}
+	if m.nextHint() != "how much context is left?" {
+		t.Fatal(m.nextHint())
 	}
 }
