@@ -31,6 +31,7 @@ type RunModel struct {
 	started time.Time
 	spin    int
 	label   string
+	phase   string
 	notes   []string
 	// said are the notes the turn gave, kept as they are given: the
 	// transcript gets every one of them, whatever the frame had time for.
@@ -144,11 +145,15 @@ func (m *RunModel) Init() tea.Cmd {
 		close(ch)
 		return nil
 	}
-	cmds := []tea.Cmd{run, m.listen(), tea.RequestBackgroundColor}
+	return tea.Batch(run, m.listen(), tea.RequestBackgroundColor, m.tick())
+}
+
+// Silent CLIs still need an elapsed clock with animation disabled.
+func (m *RunModel) tick() tea.Cmd {
 	if m.motion {
-		cmds = append(cmds, spinTick())
+		return spinTick()
 	}
-	return tea.Batch(cmds...)
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
 func (m *RunModel) listen() tea.Cmd {
@@ -171,7 +176,7 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case spinMsg:
 		m.spin++
 		if !m.done {
-			return m, spinTick()
+			return m, m.tick()
 		}
 	case runEventMsg:
 		if n := strings.TrimSpace(msg.ev.Note); n != "" {
@@ -188,9 +193,11 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.ev.Reset {
 			m.log.Reset()
+			m.phase = ""
 		}
 		if msg.ev.Event != nil {
 			m.log.Add(*msg.ev.Event)
+			m.observe(*msg.ev.Event)
 		}
 		if raw != nil {
 			return m, tea.Batch(m.listen(), raw)
@@ -213,6 +220,31 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *RunModel) View() tea.View { return tea.NewView(m.Render()) }
 
+// Only advance on reported activity. Usage and context updates do
+// not tell us what the agent is doing.
+func (m *RunModel) observe(e session.Event) {
+	switch e.Kind {
+	case session.Text:
+		m.phase = "Answering"
+	case session.Done:
+		m.phase = "Finishing"
+	case session.Tool, session.File, session.Failed:
+		m.phase = ""
+		if s := e.Step; s != nil && s.Status == session.StepStarted {
+			switch {
+			case s.FileRead():
+				m.phase = "Reading"
+			case s.Command() != "":
+				m.phase = "Running command"
+			case s.Op != "":
+				m.phase = "Editing"
+			default:
+				m.phase = "Using tool"
+			}
+		}
+	}
+}
+
 // Render is the running frame; empty once the turn is over.
 func (m *RunModel) Render() string {
 	if m.done {
@@ -230,7 +262,7 @@ func (m *RunModel) Render() string {
 		}
 	}
 	out = append(out, t.stepLines(m.log, liveSteps, w)...)
-	if tail := answerTail(m.log.Text(), liveLines, w-2); len(tail) > 0 {
+	if tail := answerTail(m.log.Text(), liveLines, w-3); len(tail) > 0 {
 		out = append(out, nil)
 		for _, l := range tail {
 			out = append(out, line{sg(t.Plain, "  "+l)})
@@ -244,6 +276,12 @@ func (m *RunModel) Render() string {
 	what, detail := "Routing", ""
 	if m.label != "" {
 		what, detail = "Running", m.label
+		if m.phase != "" {
+			what = m.phase
+		}
+		if n := len(m.log.Steps) + m.log.More; n > 0 {
+			detail += " · " + plural(n, "step", "steps")
+		}
 	}
 	if m.Stopped {
 		what = "Stopping"
@@ -253,9 +291,15 @@ func (m *RunModel) Render() string {
 	if !m.Stopped {
 		tail = append(tail, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
 	}
-	// On narrow screens the spinner and route can stand alone.
-	if !m.Stopped && detail != "" && l.width()+2+lenCells(detail)+tail.width() >= w {
+	// Shrink the route before the activity. Keep the stop key visible.
+	if what == "Running" && l.width()+2+lenCells(detail)+tail.width() >= w {
 		l = line{sg(t.Accent, " "+glyph)}
+	}
+	if !m.Stopped && l.width()+tail.width() >= w {
+		tail = line{sg(t.Key, " esc stop")}
+		if l.width()+tail.width() >= w {
+			l = fitLine(l, max(0, w-1-tail.width()))
+		}
 	}
 	if room := w - 1 - l.width() - tail.width() - 2; detail != "" && room > 0 {
 		l = append(l, sg(t.Dim, "  "+truncate(detail, room)))
@@ -284,6 +328,12 @@ func (m *RunModel) Render() string {
 		}
 		return join(out)
 	}
+	if m.height > 0 && len(out) >= m.height {
+		out = out[len(out)-m.height+1:]
+	}
+	for i, row := range out {
+		out[i] = fitLine(row, w-1)
+	}
 	return join(append(out, fitLine(l, w-1)))
 }
 
@@ -311,14 +361,16 @@ func (t Theme) stepLines(log session.Log, n, w int) []line {
 // stepText is a step on one line, safe to draw: what it names comes from
 // the model, so no control characters, and none of the characters that
 // change the direction text is drawn in (a command must read as it runs).
-func stepText(s session.Step) string {
+func stepText(s session.Step) string { return safeLine(s.Line()) }
+
+func safeLine(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
 		case '\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069':
 			return -1
 		}
 		return r
-	}, oneLine(CleanOutput(s.Line())))
+	}, oneLine(CleanOutput(text)))
 }
 
 // StepsText is what a finished turn did, for the transcript: every step

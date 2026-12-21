@@ -166,7 +166,7 @@ func TestRunModelShowsWhatTheCLIIsDoing(t *testing.T) {
 		RunEvent{Event: &session.Event{Kind: session.Text, Text: "I'll add the flag.\n\nFirst the "}},
 		RunEvent{Event: &session.Event{Kind: session.Text, Text: "parser."}})
 	s := ansi.Strip(m.Render())
-	for _, want := range []string{"  shell rg since …", "  I'll add the flag.", "  First the parser.", "Running  codex / sol · 3s"} {
+	for _, want := range []string{"  shell rg since …", "  I'll add the flag.", "  First the parser.", "Answering  codex / sol · 1 step · 3s"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}

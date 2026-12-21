@@ -36,6 +36,7 @@ func slashCmds() []slashCmd {
 	}
 	return append(cmds,
 		slashCmd{name: "help", desc: "get started, try an example or learn about conversations", tab: noTab},
+		slashCmd{name: "why", desc: "explain the last agent choice", tab: noTab},
 		slashCmd{name: "update", args: "[cli|all]", desc: "update the agent CLIs (all, or one), or AFK itself", tab: noTab, panel: true,
 			values: func(m *Model) []string { return append([]string{"all", "afk"}, m.harnessNames()...) }},
 		slashCmd{name: "harness", args: "<cli>", desc: "send the next tasks to one CLI (empty: let AFK pick)", tab: noTab, needsArg: true,
@@ -53,7 +54,7 @@ func slashCmds() []slashCmd {
 		slashCmd{name: "route", desc: "route the next task again instead of staying on the conversation's CLI", tab: noTab},
 		slashCmd{name: "switch", args: "<cli>", desc: "carry the conversation on with another CLI, from a handoff note (--summary asks the CLI first)", tab: noTab, needsArg: true,
 			values: func(m *Model) []string { return m.harnessNames() }},
-		slashCmd{name: "second", args: "[cli]", desc: "have a CLI from another vendor review the last answer and its changes, read-only", tab: noTab,
+		slashCmd{name: "second", args: "[cli]", desc: "share the latest task, answer and changes with another vendor for read-only review", tab: noTab,
 			values: func(m *Model) []string { return m.harnessNames() }},
 		slashCmd{name: "checkpoint", desc: "save a completed native plan turn to resume later", tab: noTab},
 		slashCmd{name: "rollover", desc: "continue from a note in a fresh session on the same route", tab: noTab},

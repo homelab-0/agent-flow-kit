@@ -333,19 +333,31 @@ func TestHubDir(t *testing.T) {
 func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
 	t.Helper()
 	status := map[string]string{"org/cached:Q4_K_M": "unloaded"}
-	events := make(chan string, 16)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		id := body["model"]
-		switch {
-		case r.URL.Path == "/models" && r.Method == http.MethodGet:
-			var data []map[string]any
-			for k, v := range status {
-				data = append(data, map[string]any{"id": k, "status": map[string]any{"value": v}, "source": "cache", "can_remove": true, "context_length": 40960})
+	// Broadcast like the router. A shared queue lets an earlier
+	// handler steal a later watch's event while cancellation propagates.
+	var mu sync.Mutex
+	streams := make(map[chan string]bool)
+	publish := func(event string) {
+		for stream := range streams {
+			select {
+			case stream <- event:
+			default:
+				t.Error("fake router stream overflow")
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
-		case r.URL.Path == "/models/sse":
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/sse" {
+			events := make(chan string, 16)
+			mu.Lock()
+			streams[events] = true
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				delete(streams, events)
+				mu.Unlock()
+			}()
+
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
 			for {
@@ -357,6 +369,19 @@ func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
 					return
 				}
 			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		id := body["model"]
+		switch {
+		case r.URL.Path == "/models" && r.Method == http.MethodGet:
+			var data []map[string]any
+			for k, v := range status {
+				data = append(data, map[string]any{"id": k, "status": map[string]any{"value": v}, "source": "cache", "can_remove": true, "context_length": 40960})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 		case r.URL.Path == "/models" && r.Method == http.MethodPost:
 			if !strings.Contains(id, "/") {
 				w.WriteHeader(http.StatusBadRequest)
@@ -365,12 +390,12 @@ func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
 			}
 			status[id] = "downloading"
 			fmt.Fprint(w, `{"success":true}`)
-			events <- fmt.Sprintf(`{"model":%q,"event":"download_progress","data":{"progress":{"https://huggingface.co/x/resolve/sha/m.gguf":{"done":50,"total":100}}}}`, id)
+			publish(fmt.Sprintf(`{"model":%q,"event":"download_progress","data":{"progress":{"https://huggingface.co/x/resolve/sha/m.gguf":{"done":50,"total":100}}}}`, id))
 			status[id] = "unloaded"
 			if strings.Contains(id, "broken") {
 				status[id] = "failed"
 			}
-			events <- fmt.Sprintf(`{"model":%q,"event":"download_finished"}`, id)
+			publish(fmt.Sprintf(`{"model":%q,"event":"download_finished"}`, id))
 		case r.URL.Path == "/models/load":
 			if _, ok := status[id]; !ok {
 				w.WriteHeader(http.StatusNotFound)
@@ -378,14 +403,14 @@ func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
 				return
 			}
 			fmt.Fprint(w, `{"success":true}`)
-			events <- `{"model":"other","event":"status_change","data":{"status":"loaded"}}`
-			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loading"}}`, id)
+			publish(`{"model":"other","event":"status_change","data":{"status":"loaded"}}`)
+			publish(fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loading"}}`, id))
 			if loadFails {
-				events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"unloaded","exit_code":1}}`, id)
+				publish(fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"unloaded","exit_code":1}}`, id))
 				return
 			}
 			status[id] = "loaded"
-			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded","memory":{"n_ctx":40960,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}}}`, id)
+			publish(fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded","memory":{"n_ctx":40960,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}}}`, id))
 		case r.URL.Path == "/models/unload":
 			if status[id] != "loaded" {
 				w.WriteHeader(http.StatusBadRequest)
@@ -410,9 +435,19 @@ func TestLlamaRouter(t *testing.T) {
 	l := LlamaRouter{Base: srv.URL}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Keep an older stream open, as can happen until the server sees
+	// the previous client's cancellation. Each watch gets every event.
+	older, closer, err := l.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closer.Close()
 	var seen int64
 	if err := l.Pull(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", func(_ string, done, _ int64) { seen = done }); err != nil || seen != 50 {
 		t.Fatalf("pull %v %d", err, seen)
+	}
+	if ev, ok := nextEvent(older); !ok || ev.Event != "download_progress" {
+		t.Fatalf("older watch lost progress: %+v", ev)
 	}
 	if err := l.Pull(ctx, "nonsense", nil); err == nil || !strings.Contains(err.Error(), "invalid HF repo format") {
 		t.Errorf("bad pull: %v", err)

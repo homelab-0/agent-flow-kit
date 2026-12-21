@@ -65,21 +65,13 @@ func (m *Model) previewContinuation() tea.Cmd {
 
 func continuationRoute(ex *engine.Explain, info engine.ModeInfo) string {
 	r := ex.Choice
-	cost := costText(r.CostClass)
-	switch {
-	case r.MeteredByYou || r.CostClass == "api-metered":
-		cost = "pay-per-token"
-	case r.ExtraUsage:
-		cost = "extra usage"
-	case r.IsLocal():
-		cost = "local"
-	}
+	cost := turnCost(r)
 	mode := info.Mode
 	if mode == "" {
 		mode = "permissions unknown"
 	}
 	parts := []string{"Preview", cost, RouteLabel(r)}
-	if r.PoolHeadroomPct != nil && !r.ExtraUsage && !r.MeteredByYou {
+	if r.PoolHeadroomPct != nil && cost != "pay-per-token" && !r.ExtraUsage {
 		parts = append(parts, poolLeft(r))
 	}
 	if ex.Task != "" {

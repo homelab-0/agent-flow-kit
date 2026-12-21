@@ -165,17 +165,21 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.help && m.opt.RunHere && m.cin.Value() == "" {
-		examples := m.examples()
+		choices := m.guideChoices()
 		switch key {
 		case "up", "down":
 			step := 1
 			if key == "up" {
 				step = -1
 			}
-			m.example = (m.example + len(examples) + step) % len(examples)
+			m.example = (m.example + len(choices) + step) % len(choices)
 			return nil
 		case "enter", "tab":
-			m.cin.SetValue(examples[m.example])
+			choice := choices[min(m.example, len(choices)-1)]
+			if choice.action.open {
+				return m.chooseAction(choice.action)
+			}
+			m.cin.SetValue(choice.label)
 			m.cin.CursorEnd()
 			m.help = false
 			return nil
@@ -217,6 +221,9 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 			return m.submit(false)
 		}
 	case "tab":
+		if a, ok := m.suggest(m.cin.Value()); ok {
+			return m.chooseAction(a)
+		}
 		m.taskIdx = (m.taskIdx + 1) % len(taskKinds)
 		return nil
 	case "shift+tab":
@@ -345,6 +352,9 @@ func (m *Model) submit(here bool) tea.Cmd {
 	if strings.HasPrefix(text, "/") {
 		m.notice = m.command(text)
 		m.cin.SetValue("")
+		if text == "/why" || text == "/evidence" || text == "/context" {
+			return nil
+		}
 		if m.openLast {
 			m.openLast = false
 			m.cin.Blur()
@@ -541,6 +551,11 @@ func (m *Model) command(text string) string {
 			return "start a conversation before saving a checkpoint"
 		}
 		return m.opt.Checkpoint()
+	case "why":
+		if !m.opt.RunHere || m.opt.LastWhy == "" {
+			return "No answer to explain yet. Send a task here first."
+		}
+		return m.opt.LastWhy
 	case "evidence":
 		if !m.opt.RunHere || m.opt.LastEvidence == "" {
 			return "No answer to inspect yet. Send a task here first."
@@ -682,7 +697,10 @@ func (m *Model) composeLines() []line {
 		if w < 65 {
 			keys = line{sg(t.Key, "  ↵"), sg(t.Dim, " run · ")}
 		}
+		a, ok := m.suggest(m.cin.Value())
 		switch {
+		case ok:
+			keys = m.actionHint(a, w)
 		case m.cin.Value() != "":
 			keys = append(keys, sg(t.Key, "tab"), sg(t.Dim, " task · "), sg(t.Key, "esc"), sg(t.Dim, " clear"))
 		case m.conversation() != nil:
@@ -691,6 +709,11 @@ func (m *Model) composeLines() []line {
 			keys = append(keys, sg(t.Key, "?"), sg(t.Dim, " examples & help · "), sg(t.Key, "/"), sg(t.Dim, " search"))
 		}
 		out = append(out, fitLine(keys, w))
+		if m.cin.Value() == "" && m.notice == "" && m.verify.Preset == "" && m.opt.Handoff == nil && len(m.alerts) == 0 && (m.height == 0 || len(out) < m.height-1) {
+			if hint := m.nextHint(); hint != "" && lenCells("  Try “"+hint+"” + Tab") <= w {
+				out = append(out, line{sg(t.Dim, "  Try “"+hint+"” + "), sg(t.Key, "Tab")})
+			}
+		}
 	} else {
 		hint := line{sg(t.Dim, "  ")}
 		hint = append(hint, sg(t.Key, "tab"), sg(t.Dim, " task · "), sg(t.Key, "/"), sg(t.Dim, " commands · "))

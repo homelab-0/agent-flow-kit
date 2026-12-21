@@ -296,13 +296,15 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if opt.Resumed && overlay != nil {
 			overlay = tui.NewOverlay(os.Getenv)
 		}
-		opt.LastEvidence, opt.RecheckDraft = "", ""
+		opt.LastWhy = runner.lastWhy
+		opt.LastEvidence, opt.RecheckDraft, opt.CheckAgain = "", "", false
 		if last := runner.last; last != nil && last.rec.Evidence != nil {
 			report := last.rec.Evidence
 			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
 			if report.Verdict != "incomplete" && opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
 				(opt.Flags.Harness == "" || opt.Flags.Harness == opt.Conversation.Harness) {
 				opt.RecheckDraft = report.FollowUp()
+				opt.CheckAgain = len(report.Gaps(last.rec.FilesChanged)) > 0
 			}
 		}
 		typed := opt.Draft // what the composer opens with: a failed task, say
@@ -658,6 +660,8 @@ type here struct {
 	// last is the last turn that started a CLI, what /second reviews. It
 	// is set even for a turn that failed and left no record.
 	last *ranHere
+	// lastWhy follows completed answers, independent of failed attempts.
+	lastWhy string
 	// status tells the terminal what AFK is doing (nil: nothing).
 	status *progstat.Reporter
 	// overflow is set when the last turn was a follow-up its CLI refused
@@ -1210,6 +1214,14 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
 		if !stopped {
+			choice := tui.TurnChoice{
+				Route: ranOn, Fallback: res.Attempts > 1, Continued: res.Continued, Rerouted: dec.Reroute, Handoff: ho != nil,
+				HarnessSet: dec.Flags.Harness != "", ModelSet: dec.Flags.Model != "",
+			}
+			h.lastWhy = choice.Explanation()
+			if alert := choice.CostAlert(); alert != "" && !res.Continued {
+				lipgloss.Println(theme.WarnText(alert))
+			}
 			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
 			out.rec.Evidence = &report
 			if pendingMemory != nil && res.Attempts == 1 {

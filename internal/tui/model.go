@@ -73,7 +73,8 @@ type Options struct {
 	CanVerify func() bool
 	// Local activity counts, optional check result, and an editable prompt.
 	// Never include tool arguments or a previous answer.
-	LastEvidence, RecheckDraft string
+	LastWhy, LastEvidence, RecheckDraft string
+	CheckAgain                          bool
 	// Rate, when set, rates the last run for /rate and returns a notice.
 	Rate func(outcome string) string
 	// CanOpen says whether the last run here left a session its CLI can
@@ -755,6 +756,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.st == sIntro || m.st == sCompose {
 			m.help = false
+			m.notice = ""
 			m.st = sCompose
 			m.menuOff, m.menuSel = false, 0
 		}

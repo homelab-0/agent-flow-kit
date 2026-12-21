@@ -98,6 +98,10 @@ def smoke(home, binary):
             text = until(master, f"same conversation · turn {i+2}".encode())
             assert f"answer-{i+1}".encode() in text and b"fresh session" not in text, text
             if i == 0:
+                os.write(master, b"why this agent?")
+                until(master, b"open /why")
+                os.write(master, b"\t")
+                until(master, b"Last answer from claude")
                 os.write(master, b"/rate 1\r")
                 until(master, b"rated r-")
                 os.write(master, b"/evidence\r")
