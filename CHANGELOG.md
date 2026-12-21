@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.36.0...v0.37.0) (2026-12-21)
+
+
+### Features
+
+* **chat:** guide everyday tasks with plain language actions and explain agent choices ([#467](https://github.com/homelab-0/agent-flow-kit/issues/467)) ([0051085](https://github.com/homelab-0/agent-flow-kit/commit/0051085ce353757ab0d299f5d53f51035c8d3222))
+
 ## [0.36.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.35.0...v0.36.0) (2026-12-18)
 
 
