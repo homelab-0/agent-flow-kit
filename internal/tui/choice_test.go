@@ -37,6 +37,10 @@ func TestCompletedChoiceReasons(t *testing.T) {
 }
 
 func TestChoiceCosts(t *testing.T) {
+	overage := TurnChoice{Route: engine.Route{CostClass: "api-metered", ExtraUsage: true}}
+	if !strings.Contains(overage.CostAlert(), "beyond the plan") || !strings.Contains(overage.Explanation(), "extra usage") {
+		t.Fatal(overage.Explanation())
+	}
 	for _, r := range []engine.Route{{ExtraUsage: true}, {CostClass: "api-metered"}, {PoolQuotaSource: "api_key", CostClass: "subscription"}} {
 		c := TurnChoice{Route: r}
 		if c.CostAlert() == "" || strings.Contains(c.Explanation(), " · plan") {

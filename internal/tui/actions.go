@@ -25,7 +25,7 @@ var actions = []struct {
 	{"context", "", "Check how much context is left", []string{"how much context is left", "context usage", "memory left", "context window"}},
 	{"checkpoint", "", "Save this native plan turn", []string{"save my progress", "save progress", "save conversation"}},
 	{"sessions", "", "Find previous sessions", []string{"previous chats", "find my sessions", "recent conversations", "chat history"}},
-	{"second", "", "Ask another agent to check the answer", []string{"second opinion", "check the answer", "another opinion"}},
+	{"second", "", "Share the latest task, answer and changes with another vendor for review", []string{"second opinion", "check the answer", "another opinion"}},
 	{"mode", "read-only", "Request read-only access for this session", []string{"read only", "no changes", "no edits", "do not edit", "don't edit"}},
 	{"mode", "ask", "Ask before acting, where supported", []string{"ask before editing", "ask before changes", "ask first"}},
 	{"prefer", "cheap", "Prefer lower cost. Paid routes may still qualify.", []string{"save money", "spend less", "lower cost", "cheaper models"}},
@@ -135,7 +135,7 @@ func (m *Model) chooseAction(a suggestion) tea.Cmd {
 	m.notice = "Enter to confirm · Esc to clear"
 	switch a.command {
 	case "/second":
-		m.notice = "Another agent will review the last answer. " + m.notice
+		m.notice = "Share the latest task, any answer and changes with another vendor for review? " + m.notice
 	case "/prefer cheap":
 		m.notice = "Paid routes may still qualify. " + m.notice
 	case "/new":

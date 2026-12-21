@@ -13,7 +13,7 @@ Rows marked **AFK** in the guide open a view directly. You can also type a short
 | `show tests` or `run tests` | Open the project test list. Running a check still needs confirmation. |
 | `where was I?` | Open the project recap when available. |
 | `check again` | Draft a follow-up when the current conversation supports it. Review it before sending. |
-| `start over`, `read only` or `second opinion` | Put the command in the prompt. Enter confirms and Esc clears it. |
+| `start over`, `read only` or `second opinion` | Put the command in the prompt. Enter confirms and Esc clears it. A second opinion shares the latest task, any answer and available changes with another vendor, even if the task failed. |
 
 While a task runs, the status follows the activity the CLI reports. The live display can skip events if output arrives quickly. A step count tells you how much activity appeared, not how much work remains. Esc stops the turn.
 

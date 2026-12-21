@@ -185,6 +185,9 @@ func TestChatActionOnlyStagesChanges(t *testing.T) {
 		if m.cin.Value() != want || m.conversation() == nil || m.opt.Flags.Perm != "" || m.opt.Flags.Prefer != "" || m.st != sCompose || !strings.Contains(m.notice, "confirm") {
 			t.Fatal(m.Render())
 		}
+		if want == "/second" && !strings.Contains(m.notice, "latest task, any answer and changes with another vendor") {
+			t.Fatal(m.notice)
+		}
 		press(m, "esc")
 		if m.cin.Value() != "" || m.conversation() == nil {
 			t.Fatal(m.Render())
