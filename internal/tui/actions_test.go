@@ -207,6 +207,9 @@ func TestChatActionBoundaries(t *testing.T) {
 	}
 	m.opt.Project = func(bool) project.Info { return project.Info{} }
 	press(m, "esc")
+	if a, ok := m.suggest("What can I run?"); !ok || a.command != "/project" || len(m.actionMatches("what can I run")) != 1 {
+		t.Fatal("missing test discovery")
+	}
 	typeText(m, "run tests")
 	press(m, "tab")
 	if !m.project.open || m.project.confirm || m.verify.Preset != "" || m.Decision().RunHere {

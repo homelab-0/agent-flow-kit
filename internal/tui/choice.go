@@ -18,7 +18,7 @@ type TurnChoice struct {
 
 func turnCost(r engine.Route) string {
 	switch {
-	case r.MeteredByYou || r.CostClass == "api-metered" || r.PoolQuotaSource == "api_key":
+	case r.CostClass == "api-metered" || r.PoolQuotaSource == "api_key":
 		return "pay-per-token"
 	case r.ExtraUsage:
 		return "extra usage"

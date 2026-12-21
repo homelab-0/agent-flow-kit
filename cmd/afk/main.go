@@ -296,10 +296,8 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if opt.Resumed && overlay != nil {
 			overlay = tui.NewOverlay(os.Getenv)
 		}
-		opt.LastWhy, opt.LastEvidence, opt.RecheckDraft, opt.CheckAgain = "", "", "", false
-		if runner.last != nil {
-			opt.LastWhy = runner.last.why
-		}
+		opt.LastWhy = runner.lastWhy
+		opt.LastEvidence, opt.RecheckDraft, opt.CheckAgain = "", "", false
 		if last := runner.last; last != nil && last.rec.Evidence != nil {
 			report := last.rec.Evidence
 			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
@@ -508,7 +506,6 @@ func resumeNote(r engine.Route, code int) string {
 // ranHere is the record of the last turn run inside AFK, kept so /rate can
 // rate it.
 type ranHere struct {
-	why         string      // last completed choice, for this chat only
 	reservation os.FileInfo // only until the first successful write
 	dir         string
 	rec         runrec.Record
@@ -663,6 +660,8 @@ type here struct {
 	// last is the last turn that started a CLI, what /second reviews. It
 	// is set even for a turn that failed and left no record.
 	last *ranHere
+	// lastWhy follows completed answers, independent of failed attempts.
+	lastWhy string
 	// status tells the terminal what AFK is doing (nil: nothing).
 	status *progstat.Reporter
 	// overflow is set when the last turn was a follow-up its CLI refused
@@ -1219,7 +1218,7 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 				Route: ranOn, Fallback: res.Attempts > 1, Continued: res.Continued, Rerouted: dec.Reroute, Handoff: ho != nil,
 				HarnessSet: dec.Flags.Harness != "", ModelSet: dec.Flags.Model != "",
 			}
-			out.why = choice.Explanation()
+			h.lastWhy = choice.Explanation()
 			if alert := choice.CostAlert(); alert != "" && !res.Continued {
 				lipgloss.Println(theme.WarnText(alert))
 			}

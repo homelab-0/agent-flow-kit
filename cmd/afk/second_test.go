@@ -141,11 +141,15 @@ func TestReviewPromptFits(t *testing.T) {
 func TestSecondReviewsTheFailedRunNotAnEarlierOne(t *testing.T) {
 	h, stubs, _ := hereWith(t, "")
 	h.send(t, "add a total", engine.RouteFlags{Harness: "claude"}, nil)
+	why := h.lastWhy
 	stubs.answer = func(name string, _ []string) (string, int) {
 		_ = os.WriteFile("half.go", []byte("package report\n"), 0o644)
 		return "", 1
 	}
 	ran, _, _, out := h.send(t, "now the rest", engine.RouteFlags{Harness: "codex"}, nil)
+	if !strings.Contains(why, "claude") || h.lastWhy != why {
+		t.Fatalf("failed attempt changed /why from %q to %q", why, h.lastWhy)
+	}
 	if ran != nil || h.last == nil || h.last.prompt != "now the rest" {
 		t.Fatalf("last turn %+v / %+v\n%s", ran, h.last, out)
 	}

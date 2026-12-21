@@ -262,7 +262,7 @@ func (m *RunModel) Render() string {
 		}
 	}
 	out = append(out, t.stepLines(m.log, liveSteps, w)...)
-	if tail := answerTail(m.log.Text(), liveLines, w-2); len(tail) > 0 {
+	if tail := answerTail(m.log.Text(), liveLines, w-3); len(tail) > 0 {
 		out = append(out, nil)
 		for _, l := range tail {
 			out = append(out, line{sg(t.Plain, "  "+l)})

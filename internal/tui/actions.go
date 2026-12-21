@@ -19,7 +19,7 @@ var actions = []struct {
 	{"evidence", "", "Inspect the last answer’s supporting activity", []string{"show evidence", "what did it do", "what did you do", "did it run tests", "show proof"}},
 	{"continue", "", "Pick up where you left off", []string{"where was i", "continue work", "pick up", "what changed"}},
 	{"memory", "", "Return to a project", []string{"project memory", "next steps", "remember decision"}},
-	{"project", "", "Explore the project and its tests", []string{"project setup", "find tests", "show tests", "test now", "what can I run"}},
+	{"project", "", "Explore the project and its tests", []string{"project setup", "find tests", "show tests", "test now", "what can i run"}},
 	{"verify", "", "Run tests after the next answer", []string{"run tests", "test my changes", "check my changes"}},
 	{"recheck", "", "Draft a follow-up to check the last answer", []string{"double check", "verify answer", "check again"}},
 	{"context", "", "Check how much context is left", []string{"how much context is left", "context usage", "memory left", "context window"}},

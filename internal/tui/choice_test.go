@@ -37,10 +37,16 @@ func TestCompletedChoiceReasons(t *testing.T) {
 }
 
 func TestChoiceCosts(t *testing.T) {
-	for _, r := range []engine.Route{{ExtraUsage: true}, {MeteredByYou: true}, {CostClass: "api-metered"}, {PoolQuotaSource: "api_key", CostClass: "subscription"}} {
+	for _, r := range []engine.Route{{ExtraUsage: true}, {CostClass: "api-metered"}, {PoolQuotaSource: "api_key", CostClass: "subscription"}} {
 		c := TurnChoice{Route: r}
 		if c.CostAlert() == "" || strings.Contains(c.Explanation(), " · plan") {
 			t.Fatal(c.Explanation())
+		}
+	}
+	for _, cost := range []string{"free", "gateway-subscription"} {
+		r := engine.Route{MeteredByYou: true, CostClass: cost, LaunchClass: "claude-gateway"}
+		if turnCost(r) != costText(cost) || (TurnChoice{Route: r}).CostAlert() != "" {
+			t.Fatalf("stale gateway billing for %s", cost)
 		}
 	}
 	for _, r := range []engine.Route{{CostClass: "free"}, {CostClass: "subscription"}, {CostClass: "unknown"}, {LaunchClass: "claude-local"}} {

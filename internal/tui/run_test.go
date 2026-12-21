@@ -255,3 +255,14 @@ func TestQuietClockAndShortProgress(t *testing.T) {
 		t.Fatal(m.Render())
 	}
 }
+
+func TestLiveAnswerWrapPreservesLastCell(t *testing.T) {
+	m := NewRun(true, false, nil)
+	defer m.Cancel()
+	m.started = m.now()
+	m.Update(teaSize(20, 10))
+	m.Update(runEventMsg{RunEvent{Event: &session.Event{Kind: session.Text, Text: "1234567890123456789"}}, true})
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "  12345678901234567\n  89") {
+		t.Fatal(s)
+	}
+}
