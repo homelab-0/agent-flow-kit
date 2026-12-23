@@ -545,7 +545,7 @@ docs/               reference docs
 
 On Linux, [`afk pilot inspect`](docs/guides/pilot.md#inspect-a-linux-window) lists accessible windows and counts supported controls in one window you choose. It runs entirely in the terminal with no model call.
 
-Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux integration test operates disposable GTK windows on a private desktop. The browser panel cannot control your apps.
+Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux lab can use an [installed Ollama model](docs/development.md#try-the-local-planner) to fill and preview a disposable GTK draft on a private desktop. The browser panel cannot control your apps.
 
 ```sh
 go vet ./...

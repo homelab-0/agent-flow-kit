@@ -15,6 +15,7 @@ from gi.repository import Atspi
 
 Atspi.init()
 TEXT = "Team review ✓"
+PRACTICE = os.environ.get("AFK_LAB_MODE") == "practice"
 
 
 def walk(node):
@@ -137,6 +138,13 @@ def run(scenario, app, decoy):
         for msg in controller.stdout:
             if msg.strip() == "end":
                 break
+            if PRACTICE and msg.strip() in ("PLAN empty", "PLAN filled"):
+                print(msg.strip(), flush=True)
+                action = input()
+                if action not in ("set_draft", "preview"):
+                    raise RuntimeError("Invalid proposal")
+                print(json.dumps(action), file=controller.stdin, flush=True)
+                continue
             if msg.strip() == "observe":
                 observations += 1
                 if scenario == "drift" and observations == 3:
@@ -176,7 +184,7 @@ def run(scenario, app, decoy):
     assert len(posts) == {"drift": 0, "stop": 1, "restore": 1}.get(scenario, 2)
     read()
     assert values(bound) == want
-    print("PASS", scenario, posts, "foreground untouched")
+    print("PASS", scenario, posts, "foreground untouched", flush=True)
 
 
 def inspect_gtk4():
@@ -206,8 +214,10 @@ def inspect_gtk4():
         child.wait(timeout=2)
 
 
-inspect_gtk4()
-for case in ("success", "stop", "drift", "restore", "noop"):
+if not PRACTICE:
+    inspect_gtk4()
+cases = ("success", "stop") if PRACTICE else ("success", "stop", "drift", "restore", "noop")
+for case in cases:
     def launch(title):
         child = subprocess.Popen([sys.executable, "-I", "/lab/view.py", title, case])
         for _ in range(80):
@@ -225,10 +235,10 @@ for case in ("success", "stop", "drift", "restore", "noop"):
         children.append(launch("Target"))
         children.append(launch("Decoy"))
         focus_decoy(children[1])
-        if case == "success":
+        if case == "success" and not PRACTICE:
             audit_inspection(*children)
         run(case, *children)
-        if case == "success":
+        if case == "success" and not PRACTICE:
             inspect(*children, close=True)
     finally:
         for proc in children:
