@@ -48,6 +48,21 @@ echo '{"type":"result","is_error":false,"result":"An answer containing <b>litera
     await page.goto(url);
     await page.fill('#prompt', 'Explain this error');
     assert.equal(new URL(page.url()).hash, '');
+    // Finish the review on the server, but hold its response until Stop.
+    const pending = Promise.withResolvers();
+    await page.route('**/review', async route => {
+      try {
+        pending.resolve([route, await route.fetch()]);
+      } catch (err) { pending.reject(err); }
+    }, { times: 1 });
+    await page.click('#review');
+    const [route, response] = await pending.promise;
+    assert.equal(response.status(), 200);
+    await Promise.all([page.waitForResponse('**/stop'), page.click('#stop')]);
+    await route.fulfill({ response });
+    await page.waitForSelector('#prompt');
+    assert.equal(await page.innerText('#notice'), 'Stopped.');
+    assert(!fs.existsSync(starts));
     await page.press('#prompt', 'Enter');
     await page.waitForSelector('#send');
     assert(!fs.existsSync(starts));
