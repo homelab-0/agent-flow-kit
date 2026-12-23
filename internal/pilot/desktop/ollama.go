@@ -145,12 +145,20 @@ func (m *LocalDraftModel) compose(ctx context.Context, request string) (string, 
 		return "", err
 	}
 	var note string
-	if json.Unmarshal([]byte(answer), &note) != nil || !validDraft(note) ||
-		strings.ContainsFunc(note, func(r rune) bool {
-			// Allow text/emoji presentation selectors. Review shows their escapes.
-			return !unicode.IsPrint(r) || r == utf8.RuneError || (invisibleDraftRune(r) && r != '\ufe0e' && r != '\ufe0f')
-		}) {
-		return "", errors.New("the model did not return a usable one-line note. Try a shorter request")
+	if json.Unmarshal([]byte(answer), &note) != nil {
+		return "", errAnswer
+	}
+	if len(note) > 512 {
+		return "", errors.New("the proposed note exceeds 512 bytes. Ask for a shorter note")
+	}
+	if strings.ContainsFunc(note, func(r rune) bool {
+		// Allow text/emoji presentation selectors. Review shows their escapes.
+		return !unicode.IsPrint(r) || r == utf8.RuneError || (invisibleDraftRune(r) && r != '\ufe0e' && r != '\ufe0f')
+	}) {
+		return "", errors.New("the proposed note contains an unsupported character. Ask for one line of plain text")
+	}
+	if !validDraft(note) {
+		return "", errors.New("the model returned no visible note")
 	}
 	return note, nil
 }

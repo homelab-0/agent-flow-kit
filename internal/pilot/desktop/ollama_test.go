@@ -100,6 +100,26 @@ func TestComposeRejectsInvalidText(t *testing.T) {
 	}
 }
 
+func TestComposeRejectionReason(t *testing.T) {
+	m, _ := NewLocalDraftModel("qwen3:8b")
+	for text, reason := range map[string]string{
+		"one\u00a0two":           "unsupported character",
+		"👩\u200d💻":               "unsupported character",
+		"\ufe0f":                 "no visible note",
+		strings.Repeat("界", 171): "exceeds 512 bytes",
+	} {
+		m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/show" {
+				return modelReply(installed), nil
+			}
+			return modelReply(noteReply(text)), nil
+		})
+		if note, err := m.compose(t.Context(), composeRequest); note != "" || err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("expected %q, got %v", reason, err)
+		}
+	}
+}
+
 func TestComposeVisibleText(t *testing.T) {
 	m, _ := NewLocalDraftModel("qwen3:8b")
 	for _, text := range []string{"Cafe\u0301", "提醒大家", "हिन्दी", "ありがとう", "🌱", "☕️"} {
