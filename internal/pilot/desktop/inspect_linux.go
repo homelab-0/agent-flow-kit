@@ -200,6 +200,18 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 	var result Controls
 	seen := map[object]bool{w.app: true, w.window: true}
 	parents := map[object]object{w.window: w.app}
+	// A nested panel can keep its immediate parent while an ancestor
+	// moves between windows. Follow only our bounded, cycle-checked path.
+	inScope := func(o object) bool {
+		for o != w.app {
+			want, ok := parents[o]
+			if !ok || ctx.Err() != nil || r.parent(ctx, o) != want {
+				return false
+			}
+			o = want
+		}
+		return true
+	}
 	var walk func(object, int) bool
 	walk = func(parent object, depth int) bool {
 		if depth > maxDepth || ctx.Err() != nil {
@@ -207,17 +219,20 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 		}
 		children, ok := r.children(ctx, parent)
 		// A container can move to another window during GetChildren.
-		if !ok || len(seen)+len(children) > maxNodes || r.parent(ctx, parent) != parents[parent] {
+		if !ok || len(seen)+len(children) > maxNodes || !inScope(parent) {
 			return false
 		}
 		for _, child := range children {
-			if ctx.Err() != nil || len(seen) >= maxNodes || seen[child] || child.owner != w.app.owner || r.parent(ctx, child) != parent {
+			if ctx.Err() != nil || len(seen) >= maxNodes || seen[child] || child.owner != w.app.owner {
 				return false
 			}
 			seen[child] = true
 			parents[child] = parent
+			if !inScope(child) {
+				return false
+			}
 			n, ok := r.describe(ctx, child)
-			if !ok {
+			if !ok || !inScope(child) {
 				return false
 			}
 			if !n.shown() {
@@ -239,7 +254,7 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 					counts = &result.Unconfirmed
 				}
 				ifaces, ok := r.interfaces(ctx, child)
-				if !ok {
+				if !ok || !inScope(child) {
 					return false
 				}
 				switch n.role {

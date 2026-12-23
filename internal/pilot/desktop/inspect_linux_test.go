@@ -121,6 +121,27 @@ func TestInspectRejectsMovingPanel(t *testing.T) {
 	}
 }
 
+func TestInspectRejectsMovingAncestor(t *testing.T) {
+	f, w, other := picker(t)
+	outer := f.add(w.window, "outer", panel, usable)
+	inner := f.add(outer, "inner", panel, usable)
+	push := f.add(inner, "foreign", button, usable&^showing)
+	f.onChildren = func(o object) {
+		if o == inner {
+			f.parents[outer] = other
+			f.nodes[push] = node{button, usable}
+		}
+	}
+	// Checking only at the end would miss this round trip.
+	f.onInterfaces = func() {
+		f.parents[outer] = w.window
+		f.nodes[push] = node{button, usable &^ showing}
+	}
+	if got, err := w.scan(t.Context(), f, "bus"); err == nil || got != (Controls{}) || len(f.queried) != 0 {
+		t.Fatal(got, err, f.queried)
+	}
+}
+
 func TestInspectRejectsChangedTargetsAndMalformedTrees(t *testing.T) {
 	for _, tc := range []string{"bus", "pid", "gone", "reparent", "cycle", "foreign", "duplicate", "too deep", "too wide", "after read", "removed leaf", "cancel"} {
 		t.Run(tc, func(t *testing.T) {
