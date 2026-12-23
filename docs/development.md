@@ -8,6 +8,7 @@ internal/cli/       command-line parsing
 internal/harness/   the agent CLI registry: manifests, discovery, versions, sign-in, install methods
 internal/router/    route selection, the benchmark catalog, pool probes, route rules
 internal/core/      the Go engine: explain, launch plans, pools, -p, conversations
+internal/pilot/     the browser companion and its separate desktop controller experiment
 internal/oneshot/   -p: reading each CLI's answer, classifying failures, failover
 internal/session/   one event stream from each CLI's output: text, steps, file changes
 internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
@@ -47,6 +48,22 @@ CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, m
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.
 
+## Pilot desktop controller
+
+`internal/pilot/desktop` runs a single authorized scratch task. The companion, host, MCP and HTTP server do not expose desktop actions. There is no user-facing desktop control switch yet.
+
+The controller works with a trusted adapter bound to one window and a single non-sensitive draft. The planner receives just a fresh observation ID and whether the draft is ready. It may propose filling an empty draft with the supplied text, then previewing it. Each action needs its own local approval. A changed target, an intervening edit or lost permission stops the task. After posting, a fresh revision must show the exact expected state. The receipt counts verified steps and flags an uncertain effect separately. Uncertain actions are never resent.
+
+`Task.Stop` revokes future posts even while planning or awaiting approval. A new run needs a new task. The adapter must acquire the target exclusively, supply stable process and object identities, enforce conditional posting at the native boundary and provide independent emergency stop before any integration with user apps. A delivered action cannot be recalled. The test adapter handles only disposable controls inside its sandbox.
+
+Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor, a private accessibility bus and two real GTK windows. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, GTK 3, AT-SPI, Python 3 and PyGObject, run:
+
+```sh
+bash internal/pilot/desktop/testdata/smoke.sh
+```
+
+Run the wrapper as a regular user. It builds a temporary Go driver with a scripted planner and test approvals, then starts the fixtures without access to the host desktop sockets, network or home. It checks the background draft, the preview, cancellation between steps, manual edits and a button that accepts the action without producing the requested effect. The foreground decoy must remain focused and untouched. The native test dependencies are not required to use AFK.
+
 ## Optional Hermes protocol check
 
 This Linux integration test uses an installed Hermes CLI and agentgateway, plus a simulated Chat Completions model. It needs a Python 3.11+ interpreter, user namespaces, `unshare` and `ip`. It runs with a temporary HOME and loopback-only networking. No subscription, GPU or cluster is needed. Use paths to installed binaries that can run offline. Tested with the Hermes v1.0.3 virtual environment entry point and agentgateway v1.8.1.
@@ -67,7 +84,8 @@ AFK started as a bash engine and lifecycle scripts, and the Go code was ported f
 - **Launch plans**: `internal/core/testdata/plans.json` holds the bash engine's plan for each case; `TestLaunchPlansMatchBash` compares them.
 - **Pool probe**: `TestProbePoolsMatchesBashProbe` rebuilds a home directory the bash probe was run against and asserts its figures.
 - **Benchmark sync**: `internal/bench/testdata/feeds` holds the leaderboard fixtures the bash sync's tests used, and `internal/bench` asserts the same scores. Run over the same base catalog and feeds, the two syncs write the same catalog apart from timestamps and the Artificial Analysis label.
-- **One-shot answers**: `internal/oneshot/testdata` holds what each CLI prints in JSON mode for an answer and for the failures `-p` reacts to.
+- **One-shot answers**: `internal/pilot/     the browser companion and its separate desktop controller experiment
+internal/oneshot/testdata` holds what each CLI prints in JSON mode for an answer and for the failures `-p` reacts to.
 
 ### Deliberate differences from the bash engine
 

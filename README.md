@@ -39,7 +39,7 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 - **Your CLIs, your logins.** AFK routes to whatever you have installed and signed in, and never hands a plan login to a gateway: gateway routes run with a separate config and the gateway's own key.
 - **One binary.** AFK is a single static Go binary with no runtime dependencies.
 
-**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
+**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request. **Stop** cancels an in-progress route review, even if the reply is already on its way. The [desktop controller](docs/development.md#pilot-desktop-controller) is under development and has no access to your apps from this panel.
 
 ## Install
 
