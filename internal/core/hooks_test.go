@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,6 +59,40 @@ func TestPrintFiresTheRunHooks(t *testing.T) {
 		if strings.Contains(e.Text, "fix the failing test") {
 			t.Errorf("the prompt reached a hook: %+v", e)
 		}
+	}
+}
+
+func TestPilotFailureKeepsProviderTextOutOfHooksAndSignals(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	const prompt = "private note for Sam"
+	for _, tc := range []struct{ failure, category string }{
+		{"401 authentication_failed", "auth"}, {"429 rate limit exceeded", "quota"},
+		{"529 overloaded", "transient"}, {"unknown model", "unavailable_models"},
+	} {
+		t.Run(tc.category, func(t *testing.T) {
+			c, _, signals := printCore(t, func([]string) ([]byte, []byte, int) {
+				return nil, []byte(tc.failure + " " + prompt), 3
+			})
+			log := &hookLog{}
+			c.Hooks = log
+			res, err := c.Print(t.Context(), PrintRequest{Where: "pilot", Prompt: prompt, Flags: engine.RouteFlags{Harness: "codex"}}, nil)
+			if err != nil || res.OK || !strings.Contains(res.Error, prompt) {
+				t.Fatal("expected a provider diagnostic for the caller", res, err)
+			}
+			if log.names() != "route.chosen run.start run.end run.failed" {
+				t.Fatal(log.names())
+			}
+			events, err := json.Marshal(log.evs)
+			if err != nil || strings.Contains(string(events), prompt) {
+				t.Error("hook received private text", err)
+			}
+			data, err := os.ReadFile(signals)
+			if err != nil || strings.Contains(string(data), prompt) || !strings.Contains(string(data), tc.category) {
+				t.Error("missing category or private diagnostic persisted", err)
+			}
+		})
 	}
 }
 

@@ -337,6 +337,9 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		Mark: func(kind oneshot.Kind, pool, model, reason string) {
 			switch kind {
 			case oneshot.KindModel:
+				if req.Where == "pilot" {
+					reason = "Pilot model unavailable"
+				}
 				var endpoint string
 				if cur.IsGateway() {
 					endpoint = cur.GatewayURL
@@ -350,7 +353,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 				if pool == router.MeteredPool && cur.PoolQuotaSource == router.SourceAPIKey {
 					pool = router.KeyedPool(cur.Harness)
 				}
-				_ = router.MarkPoolDegraded(signals, pool, reason, c.now())
+				mark := router.MarkPoolDegraded
+				if req.Where == "pilot" {
+					mark = router.MarkPoolDegradedPrivate
+				}
+				_ = mark(signals, pool, reason, c.now())
 			}
 		},
 		Note: note,
@@ -393,7 +400,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if last.Harness == "" {
 		last = first
 	}
-	fireEnd(fire, last, res, c.now().Sub(began), attended(req.Where))
+	// Providers can echo Pilot's input in diagnostics. Keep the outcome
+	// and route metadata for hooks, without copying that text into either
+	// the event message or its error field.
+	end := res
+	if req.Where == "pilot" {
+		end.Error, end.ErrorText = "", ""
+	}
+	fireEnd(fire, last, end, c.now().Sub(began), attended(req.Where))
 	return res, nil
 }
 

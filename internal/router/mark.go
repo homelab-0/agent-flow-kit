@@ -33,6 +33,16 @@ func PoolFailureKind(reason string) (kind string, ttl int64, used int) {
 // router sets the pool aside (afk_router_mark_pool_degraded). Other entries
 // in the file are kept as they are.
 func MarkPoolDegraded(path, pool, reason string, now time.Time) error {
+	return markPoolDegraded(path, pool, reason, now, false)
+}
+
+// MarkPoolDegradedPrivate preserves the cooldown and classification without
+// storing a provider diagnostic that may quote the request.
+func MarkPoolDegradedPrivate(path, pool, reason string, now time.Time) error {
+	return markPoolDegraded(path, pool, reason, now, true)
+}
+
+func markPoolDegraded(path, pool, reason string, now time.Time, private bool) error {
 	if pool == "" {
 		return nil
 	}
@@ -40,6 +50,9 @@ func MarkPoolDegraded(path, pool, reason string, now time.Time) error {
 		reason = "runtime_failure"
 	}
 	kind, ttl, used := PoolFailureKind(reason)
+	if private {
+		reason = "Pilot provider failure (" + kind + ")"
+	}
 	return updateSignals(path, func(doc map[string]any) {
 		pools, _ := doc["pools"].(map[string]any)
 		if pools == nil {
