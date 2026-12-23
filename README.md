@@ -41,6 +41,8 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 
 **[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
 
+On Linux Wayland, try [`afk pilot writer`](docs/guides/pilot.md#try-writer-on-linux) to watch a local model guide a real LibreOffice Writer window. Approve a note and Print Preview separately. The temporary document closes without saving. This experimental command requires a working Stop shortcut and additional desktop software.
+
 ## Install
 
 With the install script, on Linux and macOS:
@@ -273,6 +275,7 @@ afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk pilot inspect                      inspect one Linux window locally, read-only
 afk pilot stop-test                    test a global Stop shortcut on Linux, with confirmation
+afk pilot writer                       draft and preview in a temporary LibreOffice window (Linux Wayland)
 afk pilot [--print]                    open a desktop text companion, or print its one-time local link
 afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API, sign-ins from another machine
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
@@ -546,7 +549,7 @@ docs/               reference docs
 
 On Linux, [`afk pilot inspect`](docs/guides/pilot.md#inspect-a-linux-window) lists accessible windows and counts supported controls in one window you choose. [`afk pilot stop-test`](docs/guides/pilot.md#test-a-global-stop-shortcut) asks before testing a shortcut in a temporary desktop session. Neither command calls a model or controls your apps.
 
-Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux lab can use an [installed Ollama model](docs/development.md#try-the-local-planner) to fill and preview a disposable GTK draft on a private desktop. The browser panel cannot control your apps.
+Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) has a dedicated Writer adapter and a separate [GTK lab](docs/development.md#try-the-local-planner). The browser panel cannot control your apps.
 
 ```sh
 go vet ./...

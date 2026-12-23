@@ -62,7 +62,7 @@ On Linux, `afk pilot stop-test` runs a diagnostic with an inert task. A dedicate
 
 ## Pilot desktop controller
 
-`internal/pilot/desktop` runs a single authorized scratch task. The companion, host, MCP and HTTP server do not expose desktop actions. There is no user-facing desktop control switch yet.
+`internal/pilot/desktop` runs a single authorized scratch task. The [Writer command](guides/pilot.md#try-writer-on-linux) is the only user-facing desktop action path. The companion, host, MCP and HTTP server do not expose desktop actions.
 
 The controller works with a trusted adapter bound to one window and a single non-sensitive draft. The planner receives just a fresh observation ID and whether the draft is ready. It may propose filling an empty draft with the supplied text, then previewing it. Each action needs its own local approval. A changed target, an intervening edit or lost permission stops the task. After posting, the very next revision must be attributed to the approved step and show the exact expected state. The receipt counts verified steps and flags an uncertain effect separately. Uncertain actions are never resent.
 
@@ -75,6 +75,18 @@ bash internal/pilot/desktop/testdata/smoke.sh
 ```
 
 Run the wrapper as a regular user. It builds a temporary Go driver with a scripted planner and test approvals, then starts the fixtures without access to the host desktop sockets, network or home. It runs the built CLI against a background window with a populated password field and a decoy with an extra toggle. It closes the selected window before a second inspection to check rejection. The controller test checks the background draft, the preview, cancellation between steps, manual edits (including an edit and restore between observations) and a button that accepts the action without producing the requested effect. The foreground decoy must remain focused and untouched. The native test dependencies are not required to use AFK.
+
+### Test the Writer adapter
+
+`afk pilot writer` starts a private LibreOffice profile after a verified test press and an explicit terminal approval. The same shortcut remains armed through preview. Bubblewrap mounts the pinned Wayland socket, system software and required system configuration. The home directory, temporary files, session bus and network are isolated from the caller. The embedded Python UNO helper binds one new document, disables input before showing it and checks text transitions, undo history, document and frame identity and the current view. A private sequenced socket carries the approved edit and single-use receipt IDs. Model output cannot name a UNO method or supply text.
+
+On a system with the Writer prerequisites, Sway and dbus-daemon, run the optional offline integration test as a regular user.
+
+```sh
+AFK_TEST_WRITER=1 go test -race -count=1 -run '^TestWriterNative$' ./internal/pilot/desktop
+```
+
+The test starts a fresh headless compositor, private bus and real Writer windows. It simulates model replies, approvals and portal signals. It verifies a delayed approval, actual Print Preview, a denied preview and Stop during approval. It never binds a shortcut on your desktop. Physical keys and the user's portal need separate interactive verification.
 
 ### Try the local planner
 

@@ -76,6 +76,14 @@ func TestStop(ctx context.Context, ready chan<- string) error {
 func (t *Task) watchStop(parent context.Context, ready chan<- string) error {
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
+	return t.watchShortcut(ctx, ready, nil)
+}
+
+// A live session must see a test press before opening the app. Keep the
+// exact same portal binding armed until Stop, loss or session teardown.
+func (t *Task) watchShortcut(parent context.Context, ready chan<- string, tested chan<- struct{}) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	signals := stopSignals{make(chan *dbus.Signal, 32), cancel}
 	conn, err := connect(ctx, socket(os.Getenv("DBUS_SESSION_BUS_ADDRESS")), dbus.WithSignalHandler(signals))
 	if err != nil {
@@ -148,6 +156,10 @@ func (t *Task) watchStop(parent context.Context, ready chan<- string) error {
 		return errLost
 	}
 	_, err = s.wait(ctx, "")
+	if err == nil && tested != nil {
+		close(tested)
+		_, err = s.wait(ctx, "")
+	}
 	return err
 }
 

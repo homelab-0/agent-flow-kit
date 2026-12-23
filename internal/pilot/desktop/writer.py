@@ -1,0 +1,119 @@
+"""Embedded helper for Pilot's disposable Writer. Run only inside Bubblewrap."""
+import json
+import os
+import socket
+import subprocess
+import time
+
+import uno
+import unohelper
+from com.sun.star.util import XModifyListener
+
+
+class Changes(unohelper.Base, XModifyListener):
+    revision = 0
+    text = ""
+    closed = False
+
+    def modified(self, event):
+        # Writer also notifies while laying out an untouched document.
+        # Count content transitions, including an edit followed by undo.
+        current = event.Source.Text.String
+        if current != self.text:
+            self.revision += 1
+            self.text = current
+
+    def disposing(self, event):
+        self.closed = True
+
+
+def require(condition):
+    if not condition:
+        raise RuntimeError("Writer target changed")
+
+
+def connect():
+    # The UNO pipe is local to this private /tmp and network namespace.
+    pipe = "pipe,name=pilot;urp;"
+    office = subprocess.Popen([
+        "/usr/bin/soffice", "-env:UserInstallation=file:///tmp/profile",
+        "--nodefault", "--norestore", "--nologo", "--nofirststartwizard",
+        "--accept=" + pipe,
+    ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    local = uno.getComponentContext()
+    resolver = local.ServiceManager.createInstanceWithContext(
+        "com.sun.star.bridge.UnoUrlResolver", local)
+    for _ in range(200):
+        try:
+            return resolver.resolve("uno:" + pipe + "StarOffice.ComponentContext")
+        except Exception:
+            if office.poll() is not None:
+                raise
+            time.sleep(.05)
+    raise RuntimeError("Writer unavailable")
+
+
+def run(channel):
+    remote = connect()
+
+    def create(service):
+        return remote.ServiceManager.createInstanceWithContext(
+            "com.sun.star.frame." + service, remote)
+
+    desktop = create("Desktop")
+    hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+    hidden.Name, hidden.Value = "Hidden", True
+    doc = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (hidden,))
+    require(doc.supportsService("com.sun.star.text.TextDocument"))
+    frame = doc.CurrentController.Frame
+    window = frame.ContainerWindow
+    # Map the new window only after disabling user input. Never choose a
+    # document by foreground, title, accessibility label or file path.
+    window.setEnable(False)
+    window.setVisible(True)
+    changes = Changes()
+    doc.addModifyListener(changes)
+    note, view, receipt = "", "Default", b"empty"
+
+    def check():
+        controller = doc.CurrentController
+        require(controller.Frame == frame and frame.ContainerWindow == window
+                and frame.Controller == controller and controller.Model == doc
+                and window.isVisible() and not window.isEnabled() and not doc.URL
+                and controller.ViewControllerName == view and doc.Text.String == note
+                and doc.isModified() == bool(note) and changes.text == note
+                and len(doc.UndoManager.getAllUndoActionTitles()) == int(bool(note))
+                and not changes.closed and changes.revision == int(bool(note)))
+
+    while True:
+        packet = channel.recv(4096)
+        if not packet:
+            return
+        check()
+        if packet == b"observe":
+            channel.sendall(receipt)
+            continue
+        command = json.loads(packet)
+        step = command["action"]
+        token = command["id"].encode("ascii")
+        if step == "set_draft":
+            require(not note and command["text"])
+            note = command["text"]
+            doc.Text.String = note
+        elif step == "preview":
+            require(note and view == "Default")
+            result = create("DispatchHelper").executeDispatch(frame, ".uno:PrintPreview", "", 0, ())
+            require(result.State == 1)
+            view = "PrintPreview"
+        else:
+            raise RuntimeError("Invalid action")
+        # Print Preview replaces the controller. Verify the new view on
+        # the original document, including the exact text, before ack.
+        check()
+        receipt = step.encode("ascii") + b" " + token
+
+
+if __name__ == "__main__":
+    with socket.socket(fileno=3) as channel:
+        os.set_inheritable(channel.fileno(), False)
+        run(channel)
