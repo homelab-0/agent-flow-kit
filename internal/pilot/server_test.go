@@ -72,14 +72,14 @@ func TestLocalSession(t *testing.T) {
 	}
 	call(t, s, "/open", "once", "{}", 403)
 	call(t, s, "/review", "once", "{}", 403)
-	call(t, s, "/run", key, `{"id":"1"}`, 409)
-	for _, bad := range []string{`{"id":"a","pass":"--yolo"}`, `{}{}`, `{"text":"` + strings.Repeat("x", 65536) + `"}`} {
+	call(t, s, "/run", key, `{"id":1}`, 409)
+	for _, bad := range []string{`{"id":4,"pass":"--yolo"}`, `{}{}`, `{"text":"` + strings.Repeat("x", 65536) + `"}`} {
 		call(t, s, "/review", key, bad, 400)
 	}
-	call(t, s, "/review", key, `{"id":"1","text":" "}`, 422)
+	call(t, s, "/review", key, `{"id":1,"text":" "}`, 422)
 	approve := func() string {
-		v := call(t, s, "/review", key, `{"id":"2","local":true,"text":"reviewed"}`, 200)
-		return `{"id":"3","ticket":"` + v["ticket"].(string) + `","text":"changed"}`
+		v := call(t, s, "/review", key, `{"id":2,"local":true,"text":"reviewed"}`, 200)
+		return `{"id":3,"ticket":"` + v["ticket"].(string) + `","text":"changed"}`
 	}
 	old, newer := approve(), approve()
 	if ran != 0 {
@@ -94,7 +94,8 @@ func TestLocalSession(t *testing.T) {
 	s.expires = time.Now().Add(-time.Second)
 	call(t, s, "/run", key, stale, 409)
 	early := approve()
-	call(t, s, "/stop", key, `{"id":"3"}`, 204)
+	call(t, s, "/stop", key, `{"id":3}`, 204)
+	call(t, s, "/stop", key, `{"id":2}`, 204) // delayed stop for an earlier request
 	call(t, s, "/run", key, early, 409)
 	if ran != 1 {
 		t.Fatal("approval reused")
@@ -112,14 +113,14 @@ func TestStopAndConcurrency(t *testing.T) {
 	})
 	key := call(t, s, "/open", "once", "{}", 200)["key"].(string)
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- send(s, request(s, "/review", key, `{"id":"first","text":"test"}`)) }()
+	go func() { done <- send(s, request(s, "/review", key, `{"id":1,"text":"test"}`)) }()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
 		t.Fatal("review did not start")
 	}
-	call(t, s, "/review", key, `{"id":"second","text":"test"}`, 409)
-	call(t, s, "/stop", key, `{"id":"first"}`, 204)
+	call(t, s, "/review", key, `{"id":2,"text":"test"}`, 409)
+	call(t, s, "/stop", key, `{"id":1}`, 204)
 	select {
 	case w := <-done:
 		if w.Code != 409 || !strings.Contains(w.Body.String(), "Stopped.") {
@@ -180,5 +181,24 @@ func TestServeLifecycle(t *testing.T) {
 	})
 	if err != nil || ctx.Err() != nil {
 		t.Fatal(err, ctx.Err())
+	}
+}
+
+func TestLateStopPreservesAnswer(t *testing.T) {
+	s := newSession(nil)
+	key := call(t, s, "/open", "once", "{}", 200)["key"].(string)
+	s.ticket, s.expires = "approved", time.Now().Add(time.Minute)
+	s.offer.Run = func(ctx context.Context) (string, error) {
+		// The answer has arrived. Stop reaches the server while the runner
+		// finishes writing its receipt, before its result reaches the UI.
+		call(t, s, "/stop", key, `{"id":2}`, 204)
+		if ctx.Err() == nil {
+			t.Fatal("stop never reached the run")
+		}
+		return "completed", nil
+	}
+	got := call(t, s, "/run", key, `{"id":2,"ticket":"approved"}`, 200)
+	if got["answer"] != "completed" {
+		t.Fatal("completed result lost")
 	}
 }

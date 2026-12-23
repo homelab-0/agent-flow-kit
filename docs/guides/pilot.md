@@ -22,7 +22,7 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 ## Connection and troubleshooting
 
-Pilot ships inside the AFK binary. It starts a temporary local listener only when opened, independent of `afk host` and `web.enabled`. Its page has no access to the host settings or queue. The launch link works once for two minutes. Keep it private. The session expires after 30 minutes without a request. Reviews time out after one minute and runs after ten.
+Pilot ships inside the AFK binary. It starts a temporary local listener only when opened, independent of `afk host` and `web.enabled`. Its page has no access to the host settings or queue. The launch link works once for two minutes. Keep it private. The session expires after 30 minutes without a request. If Pilot cannot confirm a shutdown, use Quit again or stop the launching process. Reviews time out after one minute and runs after ten.
 
 - If the browser doesn't open, run `afk pilot --print` and paste the private link into a browser on this computer. Use the same option to choose a different browser for Float.
 - If a route is unavailable, check `afk harness` and `afk local engines`. Local only never falls back to a plan. Check the model before approving a new route.

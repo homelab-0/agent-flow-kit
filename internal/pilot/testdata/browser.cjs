@@ -79,10 +79,14 @@ echo '{"type":"result","is_error":false,"result":"An answer containing <b>litera
     await page.click('#send');
     for (let n = 0; n < 100 && fs.readFileSync(starts, 'utf8') === 'start\n'; n++) await delay(50);
     assert.equal(fs.readFileSync(starts, 'utf8'), 'start\nstart\n');
-    await page.click('#stop');
+    await page.keyboard.press('Escape');
     await page.waitForSelector('#prompt');
     assert.equal(await page.innerText('#notice'), 'Stopped.');
     assert.deepEqual(errors, []);
+    // A failed Quit must keep the session key for a second attempt.
+    await page.route('**/close', route => route.abort(), { times: 1 });
+    await page.click('#quit');
+    await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('confirm shutdown'));
     await page.click('#quit');
     const timeout = delay(10000, null, { ref: false });
     assert.deepEqual(await Promise.race([done, timeout]), [0, null]);

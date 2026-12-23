@@ -11,13 +11,15 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pip = window.documentPictureInPicture;
   let key = '', ticket = '', poses, floating, active, idleTimer, timer;
+  let sequence = 0;
   let phase = 'opening', since = performance.now(), looking = 0, direction = '', frame = '';
 
   async function post(path, data = {}, token = key) {
     const res = await fetch('/' + path, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify(data), cache: 'no-store', credentials: 'omit', redirect: 'error',
-      keepalive: path === 'close'
+      keepalive: path === 'close',
+      signal: path === 'close' || path === 'stop' ? AbortSignal.timeout(6000) : undefined
     });
     if (res.status === 204) return;
     const value = await res.json();
@@ -27,7 +29,6 @@
   }
 
   function finish(message) {
-    const token = key;
     key = '';
     clearTimeout(idleTimer);
     clearInterval(timer);
@@ -37,14 +38,29 @@
     $('ended').textContent = message;
     $('ended').hidden = false;
     ui.prompt.value = ui.answer.textContent = ui.message.textContent = '';
-    if (token) post('close', {}, token).catch(() => {});
   }
   function resetIdle() {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => finish('Session ended. Run afk pilot again to reconnect.'), 30 * 60000);
   }
-  const quit = () => finish('Pilot closed. You can close this tab.');
-  window.addEventListener('pagehide', quit);
+  async function quit() {
+    if (!key || ui.quit.disabled) return;
+    ui.quit.disabled = true;
+    try {
+      await post('close');
+      finish('Pilot closed. You can close this tab.');
+    } catch {
+      if (!key) return;
+      ui.quit.disabled = false;
+      ui.notice.textContent = 'Could not confirm shutdown. Choose Quit again or press Ctrl+C in the launching terminal.';
+      ui.notice.hidden = false;
+    }
+  }
+  window.addEventListener('pagehide', () => {
+    if (key) post('close').catch(() => {});
+    finish('Run afk pilot again to reconnect.');
+  });
+  ui.quit.disabled = true;
   ui.quit.onclick = quit;
 
   function pose(t) {
@@ -105,6 +121,7 @@
     ui.result.hidden = phase !== 'result';
     ui.stop.hidden = !active;
     ui.stop.disabled = false;
+    if (active) ui.stop.focus();
     ui.hint.textContent = composing ? 'Text only · No screen or microphone access' :
       phase === 'review' ? 'Checking routes · No task sent to a model yet' :
       phase === 'result' ? 'One answer · New requests start fresh' :
@@ -129,10 +146,10 @@
   };
 
   async function request(path) {
-    if (active || !key) return;
+    if (active || !key || ui.quit.disabled) return;
     const preview = path === 'review';
     if (preview && !ui.prompt.value.trim()) return;
-    const id = crypto.randomUUID();
+    const id = ++sequence;
     const data = preview ? { id, text: ui.prompt.value.trim(), local: ui.local.checked } : { id, ticket };
     active = id;
     ticket = '';
@@ -167,7 +184,7 @@
     } catch (err) {
       active = null;
       if (!key) return;
-      if (err instanceof TypeError) return finish('Lost contact with AFK. Run afk pilot again.');
+      if (err instanceof TypeError) return show('error', 'Lost contact with AFK. Check the terminal before retrying.');
       show(err.message === 'Stopped.' ? 'compose' : 'error', err.message);
     }
   }
@@ -185,7 +202,11 @@
     ui.stop.disabled = true;
     ui.state.textContent = 'Stopping…';
     try { await post('stop', { id }); }
-    catch { if (key) finish('Lost contact with Pilot. Check the terminal.'); }
+    catch {
+      if (active !== id || !key) return;
+      ui.stop.disabled = false;
+      ui.state.textContent = 'Stop unconfirmed. Try again.';
+    }
   };
   panel.addEventListener('keydown', e => {
     if (e.isComposing) return;
@@ -222,7 +243,7 @@
     document.title = 'Picture-in-Picture';
     try {
       const win = await pip.requestWindow({ width: 510, height: 370 });
-      if (!key) return win.close();
+      if (!key) { document.title = title; return win.close(); }
       floating = win;
       win.document.title = document.title;
       const css = win.document.createElement('link');
@@ -259,6 +280,7 @@
     }
     poses = welcome.poses;
     key = welcome.key;
+    ui.quit.disabled = false;
     ui.float.hidden = !pip;
     show('compose');
     timer = setInterval(paint, 100);

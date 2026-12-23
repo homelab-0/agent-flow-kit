@@ -39,7 +39,7 @@ type session struct {
 	mu              sync.Mutex
 	link, key       string
 	deadline        time.Time
-	active, stopped string
+	active, stopped uint64
 	cancel          context.CancelFunc
 	ticket          string
 	expires         time.Time
@@ -156,14 +156,14 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ID     string `json:"id"`
+		ID     uint64 `json:"id"`
 		Text   string `json:"text"`
 		Local  bool   `json:"local"`
 		Ticket string `json:"ticket"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || len(req.ID) > 80 {
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
 		problem(w, 400, "Invalid request. Try a shorter message.")
 		return
 	}
@@ -193,7 +193,9 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/stop":
 		// A second connection can deliver Stop before the run request.
-		s.stopped = req.ID
+		// IDs increase within this one browser session. A delayed Stop for
+		// an older request cannot overwrite a newer cancellation.
+		s.stopped = max(s.stopped, req.ID)
 		if s.cancel != nil && s.active == req.ID {
 			s.cancel()
 		}
@@ -206,7 +208,7 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if s.active != "" || req.ID == "" {
+	if s.active != 0 || req.ID == 0 {
 		s.mu.Unlock()
 		problem(w, 409, "Wait for the current request to finish.")
 		return
@@ -219,7 +221,7 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	offer := s.offer
 	s.offer, s.ticket = Offer{}, ""
-	if req.ID == s.stopped {
+	if req.ID <= s.stopped {
 		s.mu.Unlock()
 		problem(w, 409, "Stopped.")
 		return
@@ -245,8 +247,10 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer, err = offer.Run(ctx)
 	}
 	s.mu.Lock()
-	s.cancel, s.active = nil, ""
-	if ctx.Err() != nil {
+	s.cancel, s.active = nil, 0
+	// If a run finished before Stop reached us, deliver its answer.
+	// A cancelled preview, on the other hand, must never produce a ticket.
+	if ctx.Err() != nil && (preview || err != nil) {
 		err = ctx.Err()
 	}
 	cancel()

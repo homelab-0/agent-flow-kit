@@ -157,3 +157,37 @@ func TestPilotLocalEndpoint(t *testing.T) {
 		t.Fatal("changed destination accepted", err)
 	}
 }
+
+func TestPilotExcludesMeteredBeforeRanking(t *testing.T) {
+	rig, c := newStubCore(t)
+	flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
+	const task = "explain test failure"
+	first, _, err := c.PickRoute(t.Context(), flags, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := map[string]string{"claude": "ANTHROPIC_API_KEY", "codex": "OPENAI_API_KEY"}[first.Harness]
+	if key == "" {
+		t.Fatal(first.Harness)
+	}
+	original := c.Getenv
+	c.Getenv = func(name string) string {
+		switch name {
+		case key:
+			return "test"
+		case "AFK_ROUTER_ALLOW_METERED_API":
+			return "1"
+		}
+		return original(name)
+	}
+	offer, err := pilotReview(c)(t.Context(), task, false)
+	if err != nil || offer.Harness == first.Harness || offer.Cost != "Plan" {
+		t.Fatal(first.Harness, offer.Harness, offer.Cost, err)
+	}
+	if _, err := offer.Run(t.Context()); err != nil || len(rig.ran) != 1 {
+		t.Fatal(err)
+	}
+	if c.Getenv("AFK_ROUTER_ALLOW_METERED_API") != "1" {
+		t.Fatal("changed parent settings")
+	}
+}

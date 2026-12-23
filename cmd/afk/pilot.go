@@ -116,7 +116,20 @@ func openPilot(ctx context.Context) (string, error) {
 	}
 }
 
-func pilotReview(c *core.Core) pilot.Review {
+func pilotReview(parent *core.Core) pilot.Review {
+	// Apply the existing config override only to this Core. Both the
+	// review and the fresh launch decision must rank eligible routes
+	// without a metered model crowding out an available plan.
+	c := parent.In(parent.Cwd)
+	c.Getenv = func(name string) string {
+		if name == "AFK_ROUTER_ALLOW_METERED_API" {
+			return "off"
+		}
+		if parent.Getenv == nil {
+			return ""
+		}
+		return parent.Getenv(name)
+	}
 	return func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
 		flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
 		if local {
