@@ -73,7 +73,16 @@ def run(scenario, app, decoy):
                 observations += 1
                 if scenario == "drift" and observations == 3:
                     assert bound[1].set_text_contents("Manual edit")
-                print(json.dumps(read()), file=controller.stdin, flush=True)
+                # The no-op deadline can expire during this last round trip.
+                # Use an unbuffered pipe write so close cannot retry a late
+                # reply. Still require the driver's final receipt and exit.
+                reply = (json.dumps(read()) + "\n").encode()
+                try:
+                    if os.write(controller.stdin.fileno(), reply) != len(reply):
+                        raise RuntimeError("short observation write")
+                except BrokenPipeError:
+                    if scenario != "noop":
+                        raise
                 continue
             step = json.loads(msg)
             assert step["Before"] == read() and step["Draft"] == TEXT
