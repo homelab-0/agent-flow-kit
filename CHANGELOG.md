@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.43.0...v0.43.1) (2026-12-23)
+
+
+### Fixes
+
+* **pilot:** wait for Writer to switch controllers before verifying Print Preview ([#489](https://github.com/homelab-0/agent-flow-kit/issues/489)) ([6c7979b](https://github.com/homelab-0/agent-flow-kit/commit/6c7979b2e053e7b21cdbccd3e595b17e3c047999))
+
 ## [0.43.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.42.0...v0.43.0) (2026-12-23)
 
 
