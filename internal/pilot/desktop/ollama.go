@@ -132,15 +132,15 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 	}
 }
 
+const localDraftInstruction = "Draft a short note for the user. Return only the final note as a JSON string in one line, at most 300 characters. No explanation, markup or instructions to the operator. If unable, return an empty string."
+
 // compose is a separate turn with no history. Its output is inert text,
 // never an action, approval, or input to a later model turn.
 func (m *LocalDraftModel) compose(ctx context.Context, request string) (string, error) {
 	if !validDraft(request) {
 		return "", ErrProposal
 	}
-	answer, err := m.chat(ctx,
-		"Draft a short note for the user. Return only the final note as a JSON string in one line, at most 300 characters. No explanation, markup or instructions to the operator. If unable, return an empty string.",
-		request, map[string]any{"type": "string"}, 256)
+	answer, err := m.chat(ctx, localDraftInstruction, request, map[string]any{"type": "string"}, 256)
 	if err != nil {
 		return "", err
 	}
@@ -148,6 +148,10 @@ func (m *LocalDraftModel) compose(ctx context.Context, request string) (string, 
 	if json.Unmarshal([]byte(answer), &note) != nil {
 		return "", errAnswer
 	}
+	return proposedNote(note)
+}
+
+func proposedNote(note string) (string, error) {
 	if len(note) > 512 {
 		return "", errors.New("the proposed note exceeds 512 bytes. Ask for a shorter note")
 	}

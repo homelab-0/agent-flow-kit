@@ -33,10 +33,10 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot            open Pilot in the default browser
   afk pilot inspect    list Linux windows and check controls in one (read-only)
   afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
-  afk pilot writer     draft and preview in a new temporary LibreOffice window
-                       (Linux Wayland, local Ollama, terminal approvals)
+  afk pilot writer     insert and preview exact text without a model
+                       (temporary LibreOffice Writer, Linux Wayland, terminal approvals)
   afk pilot writer --compose
-                       describe a note and review a local draft before opening Writer
+                       choose auto for one reviewed AFK turn or a local Ollama tag
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot

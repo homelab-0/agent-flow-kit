@@ -9,19 +9,22 @@ import (
 	"math/big"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/desktop"
 	"golang.org/x/sys/unix"
 )
 
 type writerTerminal struct {
-	mu sync.Mutex
-	fd int
+	mu     sync.Mutex
+	fd     int
+	issued []string
 }
 
 func (t *writerTerminal) close() {
@@ -99,6 +102,24 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 	return "", false
 }
 
+// Never let the shortcut test code also authorize a send or opening Writer.
+func (t *writerTerminal) challenge() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for range 4 {
+		n, err := rand.Int(rand.Reader, big.NewInt(10000))
+		if err != nil {
+			return ""
+		}
+		code := fmt.Sprintf("%04d", n.Int64())
+		if !slices.Contains(t.issued, code) {
+			t.issued = append(t.issued, code)
+			return code
+		}
+	}
+	return ""
+}
+
 func (t *writerTerminal) confirm(ctx context.Context, message, word, answer string) bool {
 	if word == "insert" || word == "preview" {
 		if len(answer) != 4 {
@@ -107,11 +128,10 @@ func (t *writerTerminal) confirm(ctx context.Context, message, word, answer stri
 		message += "\nCheck the document. Type the code shown in Writer’s AFK Pilot bar to " + word + " or press Enter to cancel"
 	} else if word != "" {
 		// A delayed multiline paste cannot predict the next approval.
-		n, err := rand.Int(rand.Reader, big.NewInt(10000))
-		if err != nil {
+		answer = t.challenge()
+		if answer == "" {
 			return false
 		}
-		answer = fmt.Sprintf("%04d", n.Int64())
 		message += "\nType " + answer + " to " + word + " or press Enter to cancel"
 	}
 	line, ok := t.line(ctx, message)
@@ -135,37 +155,50 @@ func pilotWriter(_ io.Writer, errs io.Writer, compose bool) int {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	privacy := "Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt."
-	prompt := "Note to insert (one line)"
-	run := desktop.RunWriter
+	privacy := "Your exact text appears in Writer and terminal scrollback, never in a model prompt."
+	choice := "Press Enter for no model or quota, or type an installed Ollama tag (e.g. qwen3:8b) for local planning"
+	prompt := "Note to insert (one line, up to 512 bytes)"
 	if compose {
-		privacy = "Describe a non-sensitive note. With your approval, local Ollama drafts it before Writer opens.\nYour request and the proposed note appear in terminal scrollback."
+		privacy = "Your request and draft appear in terminal scrollback. Review the destination and prompt before sending.\n" +
+			"Auto checks availability online and can use a remote provider, gateway or plan allowance. An Ollama tag stays local."
+		choice = "Type auto for one AFK draft or an installed Ollama tag (e.g. qwen3:8b) for local drafting and planning"
 		prompt = "What should the note say? (one line, up to 512 bytes)"
-		run = desktop.ComposeWriter
 	}
 	if !tty.message(ctx, "Pilot · LibreOffice Writer · temporary document on Wayland\n"+
-		"A local Ollama model proposes two actions. You approve each one.\n"+
+		"Use non-sensitive text. You approve insertion and Print Preview separately.\n"+
 		privacy+"\n"+
 		"The document won't be saved or printed. Ctrl+C or Ctrl+Z cancels. Three-minute limit after input.") {
 		return 1
 	}
-	tag, ok := tty.line(ctx, "Installed Ollama model (for example qwen3:8b)")
-	if !ok || tag == "" {
+	tag, ok := tty.line(ctx, choice)
+	if !ok || compose && tag == "" {
 		return 1
 	}
-	model, err := desktop.NewLocalDraftModel(strings.TrimSpace(tag))
-	if err != nil {
-		tty.message(ctx, err.Error())
-		return 1
+	auto := compose && tag == "auto"
+	var model *desktop.LocalDraftModel
+	if !auto && tag != "" {
+		model, err = desktop.NewLocalDraftModel(strings.TrimSpace(tag))
+		if err != nil {
+			tty.message(ctx, err.Error())
+			return 1
+		}
 	}
 	text, ok := tty.line(ctx, prompt)
 	if !ok || text == "" {
 		return 1
 	}
-	result, err := run(ctx, model, text, desktop.WriterUI{
-		Message: tty.message,
-		Confirm: tty.confirm,
-	})
+	ui := desktop.WriterUI{Message: tty.message, Confirm: tty.confirm}
+	var result desktop.Receipt
+	switch {
+	case auto:
+		c := core.New()
+		c.NoTerminal = true
+		result, err = desktop.ComposeWriterAFK(ctx, pilotReview(c), text, ui)
+	case compose:
+		result, err = desktop.ComposeWriter(ctx, model, text, ui)
+	default:
+		result, err = desktop.RunWriter(ctx, model, text, ui)
+	}
 	report, finish := context.WithTimeout(context.Background(), 350*time.Millisecond)
 	defer finish()
 	if result.Unverified != "" {

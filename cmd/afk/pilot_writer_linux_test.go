@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +28,70 @@ func TestPilotWriterArgs(t *testing.T) {
 		if got := pilotCmd([]string{"writer", "--compose", arg}, io.Discard, io.Discard); got != 2 {
 			t.Fatal(arg, got)
 		}
+	}
+}
+
+// Two stub sign-ins, no live probes or Ollama. The same review function
+// the terminal uses must bind the chosen route even if the rankings change.
+func TestWriterBenchmarkReview(t *testing.T) {
+	rig, c := newStubCore(t)
+	c.NoTerminal = true
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
+	c.Installed = func(h string) bool { return h == "claude" || h == "codex" }
+	path := filepath.Join(c.Home, "benchmarks.json")
+	env := c.Getenv
+	c.Getenv = func(k string) string {
+		if k == "AFK_ROUTER_BENCHMARKS_FILE" {
+			return path
+		}
+		return env(k)
+	}
+	update := func(claude, codex float64) {
+		t.Helper()
+		cat := router.DefaultCatalog()
+		cat.Candidates = nil
+		for h, pool := range map[string]string{"claude": "anthropic-max", "codex": "openai-plus"} {
+			score := map[string]float64{"claude": claude, "codex": codex}[h]
+			cat.Candidates = append(cat.Candidates, router.Candidate{
+				ID: h, Harness: h, LaunchClass: h + "-native", Model: h + "-draft", EntitlementPool: pool,
+				Benchmarks: map[string]router.Benchmark{"coding_standard": {Score: &score}},
+			})
+		}
+		data, err := json.Marshal(cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const prompt = "Draft a short note.\nRequest: Happy birthday."
+	review := pilotReview(c)
+	update(95, 60)
+	first, err := review(t.Context(), prompt, false)
+	if err != nil || first.Harness != "claude" || first.Model != "claude-draft" || first.Cost != "Plan" {
+		t.Fatal(first, err)
+	}
+	update(60, 95)
+	if _, err := first.Run(t.Context()); err == nil || len(rig.ran) != 0 {
+		t.Fatal("silently switched the approved route", err)
+	}
+	second, err := review(t.Context(), prompt, false)
+	if err != nil || second.Harness != "codex" || second.Model != "codex-draft" || len(rig.ran) != 0 {
+		t.Fatal(second, err)
+	}
+	if err := router.MarkPoolDegraded(c.Getenv("AFK_ROUTER_SIGNALS_FILE"), "openai-plus", "quota exhausted", c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Run(t.Context()); err == nil || len(rig.ran) != 0 {
+		t.Fatal("used exhausted quota or switched route", err)
+	}
+	third, err := review(t.Context(), prompt, false)
+	if err != nil || third.Harness != "claude" || len(rig.ran) != 0 {
+		t.Fatal(third, err)
+	}
+	if answer, err := third.Run(t.Context()); err != nil || answer != "hello there" || len(rig.ran) != 1 || !slices.Contains(rig.ran[0], prompt) {
+		t.Fatal(answer, err, rig.ran)
 	}
 }
 
@@ -97,8 +165,11 @@ func testWriterJobControl(t *testing.T, mode string) {
 		}
 		text += string(buf[:n])
 	}
-	if strings.Contains(text, "never in the model prompt") != (mode == "exact") ||
-		strings.Contains(text, "With your approval, local Ollama drafts it") != (mode == "compose") {
+	if !strings.Contains(text, "installed Ollama tag") ||
+		strings.Contains(text, "never in a model prompt") != (mode == "exact") ||
+		strings.Contains(text, "Enter for no model or quota") != (mode == "exact") ||
+		strings.Contains(text, "auto for one AFK draft") != (mode == "compose") ||
+		strings.Contains(text, "remote provider, gateway or plan allowance") != (mode == "compose") {
 		t.Fatal("wrong disclosure", mode, text)
 	}
 	if _, err := unix.Write(master, []byte{26}); err != nil {
@@ -175,7 +246,7 @@ func TestWriterTerminal(t *testing.T) {
 	if got := <-answer; got != "fresh" {
 		t.Fatalf("accepted early input %q", got)
 	}
-	first := ask(ctx, "open")
+	first := ask(ctx, "test")
 	text := prompt()
 	_, after, ok := strings.Cut(text, "Type ")
 	if !ok || len(after) < 4 {
@@ -184,6 +255,16 @@ func TestWriterTerminal(t *testing.T) {
 	send(after[:4] + "\npreview\n")
 	if !<-first {
 		t.Fatal("missing first approval")
+	}
+	flushCheck()
+	sendApproval := ask(ctx, "send")
+	_, challenge, ok := strings.Cut(prompt(), "Type ")
+	if !ok || len(challenge) < 4 || challenge[:4] == after[:4] {
+		t.Fatal("missing fresh send challenge")
+	}
+	send(after[:4] + "\n")
+	if <-sendApproval {
+		t.Fatal("replayed the shortcut approval to send")
 	}
 	flushCheck()
 	visible := ask(ctx, "insert")
