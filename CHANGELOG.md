@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.38.0...v0.39.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** add an internal desktop task controller for isolated drafts ([#473](https://github.com/homelab-0/agent-flow-kit/issues/473)) ([a9d722b](https://github.com/homelab-0/agent-flow-kit/commit/a9d722b7e3d5debe26ce6afcae9830042862f947)), refs [#472](https://github.com/homelab-0/agent-flow-kit/issues/472)
+
+
+### Fixes
+
+* **pilot:** revoke a pending approval when Stop races a route review ([#475](https://github.com/homelab-0/agent-flow-kit/issues/475)) ([430a86f](https://github.com/homelab-0/agent-flow-kit/commit/430a86f0ec0f305a60ffdc915440635c2036bfa1)), refs [#474](https://github.com/homelab-0/agent-flow-kit/issues/474)
+
 ## [0.38.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.37.0...v0.38.0) (2026-12-23)
 
 
