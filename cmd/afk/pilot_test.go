@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -205,6 +208,64 @@ func TestPilotLocalEndpoint(t *testing.T) {
 	setConfig(t, c.Home, cfg(two.URL))
 	if _, err := offer.Run(t.Context()); err == nil || len(rig.ran) != 1 {
 		t.Fatal("changed destination accepted", err)
+	}
+}
+
+func TestPilotOllamaRemote(t *testing.T) {
+	// Only a loopback fixture is eligible. An ordinary-looking tag can
+	// point to a cloud service, including after the review was shown.
+	for _, when := range []string{"discovery", "after review", "before launch", "local"} {
+		t.Run(when, func(t *testing.T) {
+			var remote atomic.Bool
+			var shows atomic.Int32
+			remote.Store(when == "discovery")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/version":
+					io.WriteString(w, `{"version":"0.15.0"}`)
+				case "/api/tags", "/api/ps":
+					io.WriteString(w, `{"models":[{"name":"local-test"}]}`)
+				case "/api/show":
+					n := shows.Add(1)
+					if remote.Load() || when == "before launch" && n >= 3 {
+						io.WriteString(w, `{"capabilities":["completion","tools"],"remote_host":"https://example.invalid"}`)
+					} else {
+						io.WriteString(w, `{"capabilities":["completion","tools"]}`)
+					}
+				case "/v1/messages":
+					w.WriteHeader(400)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			rig, c := newStubCore(t)
+			c.Live = true
+			c.Installed = func(h string) bool { return h == "claude" }
+			if err := os.MkdirAll(filepath.Join(c.Home, ".config", "afk"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			setConfig(t, c.Home, "[route]\nzero_spend=true\n[local]\nengines=\"off\"\nurls=[\""+server.URL+"\"]\n")
+			offer, err := pilotTaskReview(c, "quick")(t.Context(), "Draft a private note", false)
+			if when == "discovery" {
+				if err == nil || shows.Load() == 0 || len(rig.ran) != 0 {
+					t.Fatal("remote tag was offered as local", offer, err)
+				}
+				return
+			}
+			if err != nil || offer.Cost != "Local" || offer.Model != "local-test" {
+				t.Fatal("local control failed", offer, err)
+			}
+			remote.Store(when == "after review")
+			_, err = offer.Run(t.Context())
+			if when == "local" {
+				if err != nil || len(rig.ran) != 1 {
+					t.Fatal("stable local tag failed", err)
+				}
+			} else if err == nil || len(rig.ran) != 0 {
+				t.Fatalf("remote tag received the prompt after %d probes", shows.Load())
+			}
+		})
 	}
 }
 

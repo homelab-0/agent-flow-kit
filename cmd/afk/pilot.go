@@ -423,7 +423,12 @@ func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text s
 			}
 			return ctx.Err()
 		},
-		BeforeStart: func(ctx context.Context) error { return pilotPlanCheck(ctx, c, pick) },
+		BeforeStart: func(ctx context.Context) error {
+			if pick.IsLocal() && pick.Engine == "ollama" && !router.ConfirmLocalOllama(ctx, pick.EngineURL, pick.Model) {
+				return errors.New("Pilot could not confirm that the reviewed Ollama tag still runs locally. No prompt sent.")
+			}
+			return pilotPlanCheck(ctx, c, pick)
+		},
 	}
 	// Force a fresh gateway listing and verify endpoint identity and price.
 	if pick.CanRestartEndpoint() {

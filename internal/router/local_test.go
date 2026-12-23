@@ -40,6 +40,71 @@ func fakeOllama(t *testing.T) *httptest.Server {
 	}))
 }
 
+func TestOllamaRemoteTagsStayOutOfLocalRoutes(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			io.WriteString(w, `{"models":[
+				{"name":"safe","size":123},{"name":"local-embed"},
+				{"name":"proxy","size":321},{"name":"alias"},{"name":"remote-embed"},
+				{"name":"tag","remote_model":"elsewhere"},{"name":"tag"},{"name":"running"},
+				{"name":"a:cloud"},{"name":"b:8b-cloud"},{"name":"malformed"},{"name":"error"}
+			]}`)
+		case "/api/ps":
+			io.WriteString(w, `{"models":[{"name":"safe"},{"name":"proxy"},{"name":"running","remote_host":"remote"}]}`)
+		case "/api/show":
+			var req struct{ Model string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+				return
+			}
+			switch req.Model {
+			case "proxy":
+				io.WriteString(w, `{"remote_model":"cloud","capabilities":["tools"]}`)
+			case "alias":
+				io.WriteString(w, `{"remote_host":"remote","REMOTE_HOST":"","capabilities":["tools"]}`)
+			case "malformed":
+				io.WriteString(w, `{"remote_model":false,"capabilities":["tools"]}`)
+			case "error":
+				io.WriteString(w, `{"error":"unavailable","capabilities":["tools"]}`)
+			case "local-embed":
+				io.WriteString(w, `{"capabilities":["embedding"]}`)
+			case "remote-embed":
+				io.WriteString(w, `{"remote_host":"remote","capabilities":["embedding"]}`)
+			default:
+				io.WriteString(w, `{"remote_host":"","remote_model":"","capabilities":["tools"]}`)
+			}
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer s.Close()
+	got := probeOllama(t.Context(), s.Client(), s.URL)
+	if got == nil || strings.Join(got.Models, ",") != "safe" || strings.Join(got.Loaded, ",") != "safe" ||
+		strings.Join(got.Embedding, ",") != "local-embed" || len(got.Sizes) != 1 || got.Sizes["safe"] != 123 {
+		t.Fatalf("unexpected local inventory: %+v", got)
+	}
+}
+
+func TestConfirmLocalOllamaNoRedirect(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("followed a redirect during final model check")
+		io.WriteString(w, `{"capabilities":["tools"]}`)
+	}))
+	defer target.Close()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.Method != "POST" || r.URL.Path != "/api/show" || string(b) != `{"model":"test"}` {
+			t.Error("unexpected final model check")
+		}
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer s.Close()
+	if ConfirmLocalOllama(t.Context(), s.URL, "test") {
+		t.Fatal("accepted a redirected model check")
+	}
+}
+
 // fakeOpenAI answers like an OpenAI-compatible engine; messages says
 // whether it has the Anthropic Messages API.
 func fakeOpenAI(t *testing.T, owner string, messages bool, models ...string) *httptest.Server {
