@@ -32,7 +32,7 @@ func TestPilotCommand(t *testing.T) {
 }
 
 func TestPilotStopTestRequiresConsent(t *testing.T) {
-	if webLock(tui.PilotStopTestKey, "Web UI", tui.ConfigEdit{}) == "" {
+	if webLock(tui.PilotStopTestKey, "Routing", tui.ConfigEdit{}) == "" {
 		t.Fatal("shortcut test exposed to web")
 	}
 	if pilotCmd([]string{"stop-test", "--print"}, io.Discard, io.Discard) != 2 {
@@ -299,7 +299,7 @@ func TestPilotSkipsMultipleUnverifiedPlans(t *testing.T) {
 }
 
 func TestPilotInspectPicker(t *testing.T) {
-	if webLock(tui.PilotInspectKey, "Web UI", tui.ConfigEdit{}) == "" {
+	if webLock(tui.PilotInspectKey, "Routing", tui.ConfigEdit{}) == "" {
 		t.Fatal("inspection exposed to web")
 	}
 	if pilotCmd([]string{"inspect", "--print"}, io.Discard, io.Discard) != 2 {

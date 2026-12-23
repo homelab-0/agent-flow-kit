@@ -34,6 +34,17 @@ type stopSignals struct {
 }
 
 func (s stopSignals) DeliverSignal(_, _ string, sig *dbus.Signal) {
+	// The name may be released after a Response but before the method
+	// returns. Revoke immediately on the reader, before any next request.
+	if sig.Sender == "org.freedesktop.DBus" && sig.Name == "org.freedesktop.DBus.NameOwnerChanged" && len(sig.Body) == 3 && sig.Body[0] == portalName {
+		s.cancel()
+		return
+	}
+	switch sig.Name {
+	case "org.freedesktop.portal.Request.Response", "org.freedesktop.portal.Session.Closed", globalKeys + "ShortcutsChanged", globalKeys + "Activated":
+	default:
+		return
+	}
 	select {
 	case s.queue <- sig:
 	default:
@@ -46,6 +57,12 @@ type stopSession struct {
 	owner, sender string
 	path          dbus.ObjectPath
 	events        <-chan *dbus.Signal
+}
+
+func endStopSession(ctx context.Context, session dbus.BusObject) {
+	// A no-reply send racing a closed transport can return a nil Done
+	// channel. Do not wait on it. Connection teardown also ends the session.
+	session.GoWithContext(ctx, "org.freedesktop.portal.Session.Close", dbus.FlagNoAutoStart|dbus.FlagNoReplyExpected, nil)
 }
 
 // TestStop runs a one-shot diagnostic with a fresh, inert task. The
@@ -72,7 +89,7 @@ func (t *Task) watchStop(parent context.Context, ready chan<- string) error {
 		// the connection also ends outstanding requests on cancellation.
 		t.Stop()
 		if closeSession != nil && ctx.Err() == nil {
-			closeSession.CallWithContext(ctx, "org.freedesktop.portal.Session.Close", dbus.FlagNoAutoStart|dbus.FlagNoReplyExpected)
+			endStopSession(ctx, closeSession)
 		}
 	}()
 	ctx = conn.Context()
@@ -85,13 +102,23 @@ func (t *Task) watchStop(parent context.Context, ready chan<- string) error {
 	if !ok || !strings.HasPrefix(owner, ":") {
 		return errPortal
 	}
-	if conn.AddMatchSignalContext(ctx, dbus.WithMatchSender(owner), dbus.WithMatchPathNamespace(portalPath)) != nil {
-		return errPortal
-	}
 	s := stopSession{conn: conn, owner: owner, events: signals.queue,
 		sender: strings.ReplaceAll(strings.TrimPrefix(conn.Names()[0], ":"), ".", "_")}
 	token := "afk_" + rand.Text()
 	s.path = dbus.ObjectPath(portalPath + "/session/" + s.sender + "/" + token)
+	for _, match := range []struct {
+		iface, member string
+		path          dbus.ObjectPath
+	}{
+		{"org.freedesktop.portal.Session", "Closed", s.path},
+		{"org.freedesktop.portal.GlobalShortcuts", "ShortcutsChanged", portalPath},
+		{"org.freedesktop.portal.GlobalShortcuts", "Activated", portalPath},
+	} {
+		if conn.AddMatchSignalContext(ctx, dbus.WithMatchSender(owner), dbus.WithMatchObjectPath(match.path),
+			dbus.WithMatchInterface(match.iface), dbus.WithMatchMember(match.member)) != nil {
+			return errPortal
+		}
+	}
 	res, err := s.request(ctx, "CreateSession", map[string]dbus.Variant{"session_handle_token": dbus.MakeVariant(token)})
 	if err != nil {
 		return err
@@ -143,6 +170,10 @@ func stopBinding(v dbus.Variant) (string, bool) {
 func (s stopSession) request(ctx context.Context, method string, options map[string]dbus.Variant, args ...any) (map[string]dbus.Variant, error) {
 	token := "afk_" + rand.Text()
 	path := dbus.ObjectPath(portalPath + "/request/" + s.sender + "/" + token)
+	if ctx.Err() != nil || s.conn.AddMatchSignalContext(ctx, dbus.WithMatchSender(s.owner), dbus.WithMatchObjectPath(path),
+		dbus.WithMatchInterface("org.freedesktop.portal.Request"), dbus.WithMatchMember("Response")) != nil {
+		return nil, errLost
+	}
 	options["handle_token"] = dbus.MakeVariant(token)
 	obj := s.conn.Object(s.owner, portalPath)
 	callCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -168,9 +199,6 @@ func (s stopSession) wait(ctx context.Context, request dbus.ObjectPath) (map[str
 			return nil, errLost
 		}
 		b := sig.Body
-		if sig.Sender == "org.freedesktop.DBus" && sig.Name == "org.freedesktop.DBus.NameOwnerChanged" && len(b) == 3 && b[0] == portalName {
-			return nil, errLost
-		}
 		if sig.Sender != s.owner {
 			continue
 		}
