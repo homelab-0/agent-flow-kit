@@ -25,6 +25,7 @@ var errWriter = errors.New("could not open isolated Writer. Check Bubblewrap, Li
 // visible Wayland application it requires access to the compositor.
 type writer struct {
 	fd     int
+	live   context.Context
 	target Target
 	last   Snapshot
 }
@@ -65,7 +66,7 @@ func openWriter(ctx context.Context, wayland *os.File) (*writer, func(), error) 
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap",
 		"--unshare-all", "--die-with-parent", "--new-session",
-		"--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin",
+		"--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/tmp/home",
 		"--ro-bind", "/etc/fonts", "/etc/fonts", "--ro-bind", "/etc/passwd", "/etc/passwd", "--ro-bind", "/etc/group", "/etc/group",
 		"--ro-bind-try", "/etc/libreoffice", "/etc/libreoffice",
@@ -83,12 +84,19 @@ func openWriter(ctx context.Context, wayland *os.File) (*writer, func(), error) 
 		unix.Close(fds[0])
 		return nil, nil, errWriter
 	}
+	live, exited := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		exited(ErrTarget)
+		close(done)
+	}()
 	closeApp := func() {
 		cancel()
 		unix.Close(fds[0])
-		_ = cmd.Wait()
+		<-done
 	}
-	w := &writer{fd: fds[0], target: Target{Process: rand.Text(), Window: "writer", Field: "body", Button: "print-preview"}}
+	w := &writer{fd: fds[0], live: live, target: Target{Process: rand.Text(), Window: "writer", Field: "body", Button: "print-preview"}}
 	w.last = Snapshot{Target: w.target, Eligible: true, Revision: 1}
 	start, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
@@ -103,11 +111,11 @@ func (w *writer) Observe(ctx context.Context) (Snapshot, error) {
 	if ctx.Err() != nil || unix.Send(w.fd, []byte("observe"), unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL) != nil {
 		return Snapshot{}, ErrTarget
 	}
-	want := "empty"
+	want := "empty\nDefault\n"
 	if w.last.Preview != "" {
-		want = string(Preview) + " " + w.last.AppliedID
+		want = string(Preview) + " " + w.last.AppliedID + "\nPrintPreview\n" + w.last.Preview
 	} else if w.last.Draft != "" {
-		want = string(SetDraft) + " " + w.last.AppliedID
+		want = string(SetDraft) + " " + w.last.AppliedID + "\nDefault\n" + w.last.Draft
 	}
 	buf := make([]byte, len(want)+1)
 	for ctx.Err() == nil {

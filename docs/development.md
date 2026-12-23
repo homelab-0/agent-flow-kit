@@ -86,7 +86,7 @@ On a system with the Writer prerequisites, Sway and dbus-daemon, run the optiona
 AFK_TEST_WRITER=1 go test -race -count=1 -run '^TestWriterNative$' ./internal/pilot/desktop
 ```
 
-The test starts a fresh headless compositor, private bus and real Writer windows. It simulates model replies, approvals and portal signals. It verifies a delayed approval, actual Print Preview, a denied preview and Stop during approval. It never binds a shortcut on your desktop. Physical keys and the user's portal need separate interactive verification.
+The test starts a fresh headless compositor, private bus and real Writer windows. It simulates model replies, approvals and portal signals. It verifies a delayed approval, actual Print Preview, a denied preview, Stop during approval and loss of the display. It checks window visibility and teardown using the private compositor's IPC socket. It never binds a shortcut on your desktop. Physical keys and the user's portal need separate interactive verification.
 
 ### Try the local planner
 

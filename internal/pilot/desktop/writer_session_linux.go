@@ -10,7 +10,7 @@ import (
 // WriterUI is the local terminal. Confirm must honor cancellation, accept
 // only a fresh answer, and never approve on timeout or EOF.
 type WriterUI struct {
-	Message func(string)
+	Message func(context.Context, string) bool
 	Confirm func(ctx context.Context, message, word string) bool
 }
 
@@ -65,7 +65,9 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		if trigger == "" {
 			trigger = "your assigned shortcut"
 		}
-		ui.Message("Press " + trigger + " once to test Stop. Writer is still closed.")
+		if !ui.Message(ctx, "Press "+trigger+" once to test Stop. Writer is still closed.") {
+			return result, ErrDenied
+		}
 	case <-ctx.Done():
 		return result, ctx.Err()
 	}
@@ -80,7 +82,9 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}
-	ui.Message("Return to this terminal for each approval. Writer will close without saving.")
+	if !ui.Message(ctx, "Return to this terminal for each approval. Writer will close without saving.") {
+		return result, ErrDenied
+	}
 	w, closeApp, err := openWriter(ctx, display)
 	if err != nil {
 		return result, err
@@ -105,7 +109,7 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 			return false
 		}
 	}
-	result, err = task.Run(ctx, w.target, note, w, plan, approve)
+	result, err = task.Run(w.live, w.target, note, w, plan, approve)
 	if err == ErrProposal {
 		select {
 		case err = <-failures:
@@ -113,7 +117,10 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		}
 	}
 	if err == nil {
-		ui.Confirm(ctx, "Print Preview verified. Press Enter to close the temporary document.", "")
+		ui.Confirm(w.live, "Print Preview verified. Press Enter to close the temporary document.", "")
+	}
+	if context.Cause(w.live) == ErrTarget {
+		return result, ErrTarget
 	}
 	return result, err
 }

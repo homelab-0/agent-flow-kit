@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 )
 
 // Never target the caller's desktop, even when explicitly enabled.
-func privateDisplay(t *testing.T) *os.File {
+func privateDisplay(t *testing.T) (string, context.CancelFunc) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
@@ -39,23 +40,60 @@ func privateDisplay(t *testing.T) *os.File {
 	t.Setenv("XDG_RUNTIME_DIR", dir)
 	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
 	for range 100 {
-		path, err := writerDisplay()
-		if err == nil {
-			t.Cleanup(func() { path.Close() })
-			return path
+		matches, _ := filepath.Glob(filepath.Join(dir, "sway-ipc.*.sock"))
+		if path, err := writerDisplay(); err == nil {
+			path.Close()
+			if len(matches) == 1 {
+				return matches[0], cancel
+			}
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
 	t.Fatal("no private Wayland display")
-	return nil
+	return "", nil
+}
+
+// Check the test compositor independently of UNO and Pilot receipts.
+func mappedWriters(ctx context.Context, sock string, want int) bool {
+	type node struct {
+		App      string `json:"app_id"`
+		Visible  bool
+		Nodes    []node
+		Floating []node `json:"floating_nodes"`
+	}
+	var count func(node) int
+	count = func(n node) int {
+		sum := 0
+		if n.Visible && n.App == "libreoffice-writer" {
+			sum++
+		}
+		for _, child := range append(n.Nodes, n.Floating...) {
+			sum += count(child)
+		}
+		return sum
+	}
+	for range 30 {
+		cmd := exec.CommandContext(ctx, "/usr/bin/swaymsg", "-s", sock, "-t", "get_tree", "-r")
+		cmd.Env = []string{"PATH=/usr/bin"}
+		data, err := cmd.Output()
+		var root node
+		if err != nil || json.Unmarshal(data, &root) != nil {
+			return false
+		}
+		if count(root) == want {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return false
 }
 
 func TestWriterNative(t *testing.T) {
 	if os.Getenv("AFK_TEST_WRITER") != "1" {
 		t.Skip("optional private Writer test")
 	}
-	privateDisplay(t)
-	for _, mode := range []string{"success", "stop", "deny"} {
+	sock, disconnect := privateDisplay(t)
+	for _, mode := range []string{"success", "stop", "deny", "loss"} {
 		t.Run(mode, func(t *testing.T) {
 			c, bound, _, _ := privatePortal(t, "activate")
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
@@ -80,7 +118,7 @@ func TestWriterNative(t *testing.T) {
 			var prompts []string
 			released := make(chan struct{})
 			ui := WriterUI{
-				Message: func(s string) {
+				Message: func(_ context.Context, s string) bool {
 					if strings.HasPrefix(s, "Press ") {
 						select {
 						case session = <-bound:
@@ -89,14 +127,24 @@ func TestWriterNative(t *testing.T) {
 							t.Error("no binding")
 						}
 					}
+					return true
 				},
 				Confirm: func(ctx context.Context, msg, word string) bool {
 					prompts = append(prompts, word)
+					if word != "test" && word != "open" && !mappedWriters(ctx, sock, 1) {
+						t.Error("expected one visible Writer window at", word)
+						return false
+					}
 					switch word {
 					case "insert":
 						// Let Writer finish laying out the blank page. Its
 						// delayed modify events must not count as edits.
 						time.Sleep(450 * time.Millisecond)
+						if mode == "loss" {
+							disconnect()
+							<-ctx.Done()
+							close(released)
+						}
 						return strings.Contains(msg, draft)
 					case "preview":
 						if mode == "stop" {
@@ -111,6 +159,20 @@ func TestWriterNative(t *testing.T) {
 				},
 			}
 			result, err := RunWriter(ctx, model, draft, ui)
+			if mode == "loss" {
+				select {
+				case <-released:
+				case <-ctx.Done():
+					t.Fatal("approval remained live after compositor loss")
+				}
+				if err != ErrTarget || result != (Receipt{}) || calls != 1 {
+					t.Fatal(result, err, calls)
+				}
+				return
+			}
+			if !mappedWriters(ctx, sock, 0) {
+				t.Fatal("Writer was not removed")
+			}
 			want, order := 2, "test open insert preview "
 			var failure error
 			if mode != "success" {
@@ -150,11 +212,11 @@ func TestWriterStopGate(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			ui := WriterUI{
-				Message: func(_ string) {
+				Message: func(context.Context, string) bool {
 					order = append(order, "bound")
 					if mode == "disconnect" {
 						c.Close()
-						return
+						return true
 					}
 					select {
 					case session := <-bound:
@@ -164,6 +226,7 @@ func TestWriterStopGate(t *testing.T) {
 					case <-ctx.Done():
 						t.Error("no binding")
 					}
+					return true
 				},
 				Confirm: func(_ context.Context, _, word string) bool {
 					order = append(order, word)
@@ -201,7 +264,8 @@ func TestWriterDisplay(t *testing.T) {
 }
 
 func TestWriterReceipt(t *testing.T) {
-	for _, reply := range []string{"empty", "set_draft other", "set_draft id extra", "preview id", "set_draft id"} {
+	want := "set_draft id\nDefault\n" + draft
+	for _, reply := range []string{"empty", "set_draft other", want + " extra", "preview id", "set_draft id", "set_draft id\nDefault\nwrong", "set_draft id\nPrintPreview\n" + draft, want} {
 		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -220,7 +284,7 @@ func TestWriterReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := w.Observe(t.Context())
-		if (err == nil) != (reply == "set_draft id") || err == nil && (got.Draft != draft || got.Revision != 2) {
+		if (err == nil) != (reply == want) || err == nil && (got.Draft != draft || got.Revision != 2) {
 			t.Fatal(reply, got, err)
 		}
 	}

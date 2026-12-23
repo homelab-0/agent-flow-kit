@@ -85,13 +85,22 @@ def run(channel):
                 and len(doc.UndoManager.getAllUndoActionTitles()) == int(bool(note))
                 and not changes.closed and changes.revision == int(bool(note)))
 
+    # Also notice disposal while the user is considering a prompt.
+    channel.settimeout(.25)
     while True:
-        packet = channel.recv(4096)
+        try:
+            packet = channel.recv(4096)
+        except TimeoutError:
+            check()
+            continue
         if not packet:
             return
         check()
         if packet == b"observe":
-            channel.sendall(receipt)
+            # The Go side compares both native properties independently
+            # with its expected state. Neither is passed to the model.
+            channel.sendall(b"\n".join((receipt, doc.CurrentController.ViewControllerName.encode(),
+                                        doc.Text.String.encode())))
             continue
         command = json.loads(packet)
         step = command["action"]

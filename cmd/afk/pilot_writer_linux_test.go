@@ -38,40 +38,106 @@ func TestWriterTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
-	r, w := io.Pipe()
-	defer r.Close()
-	defer w.Close()
-	tty := writerTerminal{fd: fd, out: w}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	tty := writerTerminal{fd: fd}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	send := func(line string) {
-		if _, err := unix.Write(master, []byte(line)); err != nil {
+		if n, err := unix.Write(master, []byte(line)); err != nil || n != len(line) {
+			t.Fatal(n, err)
+		}
+	}
+	flushCheck := func() {
+		var buf [1024]byte
+		n, err := unix.Read(fd, buf[:])
+		if err != unix.EAGAIN || n > 0 {
+			t.Fatal("text remained available to the shell", n, err)
+		}
+	}
+	prompt := func() string {
+		var buf [2048]byte
+		var text string
+		for !strings.Contains(text, " › ") {
+			if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 1000); n != 1 || err != nil {
+				t.Fatal("missing prompt", err)
+			}
+			n, err := unix.Read(master, buf[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			text += string(buf[:n])
+		}
+		// A PTY reader can run between the kernel write and the
+		// post-prompt input flush. Wait until that critical section ends.
+		time.Sleep(20 * time.Millisecond)
+		return text
+	}
+	flow := func(value int) {
+		if err := unix.IoctlSetInt(fd, unix.TCXONC, value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ask := func(word string) <-chan bool {
+	ask := func(ctx context.Context, word string) <-chan bool {
 		done := make(chan bool, 1)
 		go func() { done <- tty.confirm(ctx, "Review", word) }()
-		var buf [256]byte
-		n, err := r.Read(buf[:])
-		if err != nil || !strings.Contains(string(buf[:n]), word) {
-			t.Fatal("missing prompt", err)
-		}
 		return done
 	}
-	first := ask("insert")
-	send("insert\npreview\n")
+	// While output is suspended even a valid fixed answer sent before
+	// the prompt should be discarded. Use a plain line to isolate flushing.
+	flow(unix.TCOOFF)
+	answer := make(chan string, 1)
+	go func() { line, _ := tty.line(ctx, "Note"); answer <- line }()
+	time.Sleep(20 * time.Millisecond)
+	send("queued\n")
+	flow(unix.TCOON)
+	prompt()
+	send("fresh\n")
+	if got := <-answer; got != "fresh" {
+		t.Fatalf("accepted early input %q", got)
+	}
+	first := ask(ctx, "insert")
+	text := prompt()
+	_, after, ok := strings.Cut(text, "Type ")
+	if !ok || len(after) < 4 {
+		t.Fatal("missing approval challenge", text)
+	}
+	send(after[:4] + "\npreview\n")
 	if !<-first {
 		t.Fatal("missing first approval")
 	}
-	second := ask("preview")
-	send("\n")
+	flushCheck()
+	second := ask(ctx, "preview")
+	prompt()
+	send("preview\nREMAINDER\n")
 	if <-second {
-		t.Fatal("accepted queued preview")
+		t.Fatal("accepted a fixed approval")
 	}
-	last := ask("insert")
+	flushCheck()
+	long := ask(ctx, "preview")
+	prompt()
+	send(strings.Repeat("x", 1024) + "REMAINDER\n")
+	if <-long {
+		t.Fatal("accepted long input")
+	}
+	flushCheck()
+	last := ask(ctx, "insert")
+	prompt()
+	send("unfinished")
 	cancel()
 	if <-last {
 		t.Fatal("accepted after cancellation")
 	}
+	flushCheck()
+	flow(unix.TCOOFF)
+	short, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	select {
+	case ok := <-ask(short, "insert"):
+		if ok {
+			t.Fatal("approved with output held")
+		}
+	case <-time.After(500 * time.Millisecond):
+		flow(unix.TCOON)
+		t.Fatal("terminal write hung after cancellation")
+	}
+	flow(unix.TCOON)
 }

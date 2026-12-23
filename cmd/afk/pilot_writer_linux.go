@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"os/signal"
 	"strings"
@@ -18,9 +20,46 @@ import (
 )
 
 type writerTerminal struct {
-	mu  sync.Mutex
-	fd  int
-	out io.Writer
+	mu sync.Mutex
+	fd int
+}
+
+func (t *writerTerminal) close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// A cancelled prompt or long paste may have more lines queued. Do
+	// not return them to the calling shell.
+	_ = unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
+	unix.Close(t.fd)
+	t.fd = -1
+}
+
+// Use a dedicated nonblocking controlling tty in both directions. Output
+// can stall indefinitely under flow control, including during cleanup.
+func (t *writerTerminal) write(ctx context.Context, s string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	data := []byte(s)
+	for len(data) > 0 && ctx.Err() == nil && t.fd >= 0 {
+		n, err := unix.Write(t.fd, data)
+		if err == unix.EAGAIN || err == unix.EINTR {
+			if _, err := unix.Poll([]unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLOUT}}, 40); err != nil && err != unix.EINTR {
+				return false
+			}
+			continue
+		}
+		if err != nil || n <= 0 {
+			return false
+		}
+		data = data[n:]
+	}
+	return len(data) == 0
+}
+
+func (t *writerTerminal) message(ctx context.Context, s string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.write(ctx, s+"\n")
 }
 
 // An approval must come from the controlling terminal after its prompt.
@@ -35,7 +74,8 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 	if err != nil || attr.Lflag&unix.ICANON == 0 || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
 		return "", false
 	}
-	if _, err := fmt.Fprint(t.out, prompt+" › "); err != nil {
+	defer unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
+	if !t.write(ctx, prompt+" › ") || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
 		return "", false
 	}
 	var buf [1024]byte
@@ -60,45 +100,49 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 }
 
 func (t *writerTerminal) confirm(ctx context.Context, message, word string) bool {
+	answer := ""
 	if word != "" {
-		message += "\nType " + word + " to approve or press Enter to cancel"
+		// A delayed multiline paste cannot predict the next approval.
+		n, err := rand.Int(rand.Reader, big.NewInt(10000))
+		if err != nil {
+			return false
+		}
+		answer = fmt.Sprintf("%04d", n.Int64())
+		message += "\nType " + answer + " to " + word + " or press Enter to cancel"
 	}
 	line, ok := t.line(ctx, message)
-	return ok && line == word
+	return ok && line == answer
 }
 
-func pilotWriter(out, errs io.Writer) int {
+func pilotWriter(_ io.Writer, errs io.Writer) int {
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		fmt.Fprintln(errs, "Pilot Writer needs an interactive terminal for each approval.")
 		return 1
 	}
-	fd, err := unix.Open("/dev/tty", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open("/dev/tty", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		fmt.Fprintln(errs, "Pilot Writer needs a controlling terminal.")
 		return 1
 	}
-	tty := &writerTerminal{fd: fd, out: out}
-	defer func() {
-		tty.mu.Lock()
-		defer tty.mu.Unlock()
-		unix.Close(tty.fd)
-		tty.fd = -1
-	}()
+	tty := &writerTerminal{fd: fd}
+	defer tty.close()
 	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	fmt.Fprintln(out, "Pilot · LibreOffice Writer · temporary document on Wayland")
-	fmt.Fprintln(out, "A local Ollama model proposes two actions. You approve each one.")
-	fmt.Fprintln(out, "Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt.")
-	fmt.Fprintln(out, "The document won't be saved or printed. Ctrl+C cancels. Session limit after entering the note is three minutes.")
+	if !tty.message(ctx, "Pilot · LibreOffice Writer · temporary document on Wayland\n"+
+		"A local Ollama model proposes two actions. You approve each one.\n"+
+		"Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt.\n"+
+		"The document won't be saved or printed. Ctrl+C cancels. Session limit after entering the note is three minutes.") {
+		return 1
+	}
 	tag, ok := tty.line(ctx, "Installed Ollama model (for example qwen3:8b)")
 	if !ok || tag == "" {
 		return 1
 	}
 	model, err := desktop.NewLocalDraftModel(strings.TrimSpace(tag))
 	if err != nil {
-		fmt.Fprintln(errs, err)
+		tty.message(ctx, err.Error())
 		return 1
 	}
 	text, ok := tty.line(ctx, "Note to insert (one line)")
@@ -106,20 +150,23 @@ func pilotWriter(out, errs io.Writer) int {
 		return 1
 	}
 	result, err := desktop.RunWriter(ctx, model, text, desktop.WriterUI{
-		Message: func(message string) { fmt.Fprintln(out, message) },
+		Message: tty.message,
 		Confirm: tty.confirm,
 	})
+	report, finish := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer finish()
 	if result.Unverified != "" {
-		fmt.Fprintln(errs, "An action could not be verified. It was not retried.")
+		tty.message(report, "An action could not be verified. It was not retried.")
+		return 1
 	}
 	if errors.Is(err, desktop.ErrDenied) || errors.Is(err, context.Canceled) {
-		fmt.Fprintf(out, "Stopped · Verified %d of 2 actions.\n", result.Verified)
+		tty.message(report, fmt.Sprintf("Stopped · Verified %d of 2 actions.", result.Verified))
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(errs, "Pilot Writer stopped:", err)
+		tty.message(report, "Pilot Writer stopped: "+err.Error())
 		return 1
 	}
-	fmt.Fprintln(out, "Verified the draft and Print Preview. Temporary Writer session closed.")
+	tty.message(report, "Verified the draft and Print Preview. Temporary Writer session closed.")
 	return 0
 }
