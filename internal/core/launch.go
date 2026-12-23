@@ -246,17 +246,26 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	// starts (secrets.go).
 	for k, v := range c.mcpTokenRefs(h) {
 		if _, taken := refs[k]; !taken {
-			if refs == nil {
-				refs = map[string]string{}
+			// Answer mode disables the CLI's own MCP servers. Drop
+			// inherited token variables too, but never look up their
+			// values. A gateway's own credential remains in refs.
+			if ran != "answer" {
+				if refs == nil {
+					refs = map[string]string{}
+				}
+				refs[k] = v
 			}
-			refs[k] = v
 			if !slices.Contains(unset, k) {
 				unset = append(unset, k)
 			}
 		}
 	}
 	// AFK's own secrets stay out of the CLI's environment (secrets.go).
-	for _, n := range c.ownSecretVars(h) {
+	secretConsumer := h
+	if ran == "answer" {
+		secretConsumer = "" // No synced server needs a benchmark key.
+	}
+	for _, n := range c.ownSecretVars(secretConsumer) {
 		if !slices.Contains(unset, n) {
 			unset = append(unset, n)
 		}

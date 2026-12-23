@@ -274,3 +274,24 @@ func TestLocalBoardFillsEstimatesWithoutChangingCatalog(t *testing.T) {
 		t.Fatalf("local scores %+v, catalog %+v", bm, original)
 	}
 }
+
+func TestModelFailuresStayAtTheServingEndpoint(t *testing.T) {
+	const a, b = "http://127.0.0.1:11434", "http://127.0.0.1:11435"
+	const model = "sample"
+	probe := &Probe{
+		Harnesses:         map[string]HarnessState{"claude": {Installed: true}},
+		Pools:             map[string]Pool{LocalPool: localPool([]LocalEngine{{}})},
+		UnavailableModels: map[string]any{ModelSignalKey(model, a): true},
+		Local:             []LocalEngine{{Engine: "ollama", URL: a, Models: []string{model}}, {Engine: "ollama", URL: b, Models: []string{model}}},
+	}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	stage, risk, _ := TaskRoute("coding", "balanced")
+	in := Input{Stage: stage, Risk: risk, Surfaces: []string{"code"}, OnlyPool: LocalPool, OnlyEngineURL: a}
+	if !r.Select(in).IsFallback() {
+		t.Fatal("failed model was reused")
+	}
+	in.OnlyEngineURL = b
+	if rt := r.Select(in); rt.IsFallback() || rt.Model != model {
+		t.Fatal("healthy endpoint was excluded")
+	}
+}

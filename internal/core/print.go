@@ -337,7 +337,13 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		Mark: func(kind oneshot.Kind, pool, model, reason string) {
 			switch kind {
 			case oneshot.KindModel:
-				_ = router.MarkModelUnavailable(signals, model, reason, c.now())
+				var endpoint string
+				if cur.IsGateway() {
+					endpoint = cur.GatewayURL
+				} else if cur.IsLocal() {
+					endpoint = cur.EngineURL
+				}
+				_ = router.MarkModelUnavailable(signals, router.ModelSignalKey(model, endpoint), reason, c.now())
 			case oneshot.KindPool:
 				// A failure on a CLI's API key is that key's, not every
 				// pay-per-token route's.

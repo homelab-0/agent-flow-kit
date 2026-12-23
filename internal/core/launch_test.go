@@ -630,6 +630,14 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 	if err != nil || !slices.Contains(env, "AFK_MCP_GH_TOKEN=ghp-stored") {
 		t.Fatalf("env %v %v", env, err)
 	}
+	// Answer-only runs must neither fetch nor inherit the synced token.
+	answer, err := c.LaunchPlan(t.Context(), r, "print", "answer", nil, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := answer.EnvRef["AFK_MCP_GH_TOKEN"]; ok || !slices.Contains(answer.EnvUnset, "AFK_MCP_GH_TOKEN") {
+		t.Fatal("MCP credential available in answer mode")
+	}
 	// A CLI the server isn't for gets nothing.
 	if got := c.mcpTokenRefs("codex"); len(got) != 0 {
 		t.Errorf("codex refs %v", got)

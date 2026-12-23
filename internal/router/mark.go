@@ -2,6 +2,8 @@ package router
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -56,6 +58,17 @@ func MarkPoolDegraded(path, pool, reason string, now time.Time) error {
 		pools[pool] = entry
 		doc["pools"] = pools
 	})
+}
+
+// ModelSignalKey scopes failures of local and gateway models to their
+// serving endpoint. Its URL can contain credentials, so never store it
+// verbatim in the signals file. Native CLI marks retain their old keys.
+func ModelSignalKey(model, endpoint string) string {
+	if endpoint == "" || model == "" {
+		return model
+	}
+	digest := sha256.Sum256([]byte(endpoint))
+	return model + "@endpoint-" + hex.EncodeToString(digest[:16])
 }
 
 // MarkModelUnavailable sets one model aside for an hour, without touching
