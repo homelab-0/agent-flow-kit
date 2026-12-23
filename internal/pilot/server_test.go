@@ -166,8 +166,11 @@ func TestServeLifecycle(t *testing.T) {
 			if res.StatusCode == 204 {
 				return ""
 			}
+			// Read through EOF before /close. Otherwise the transport can
+			// speculatively dial a second connection while draining /open.
+			body, err := io.ReadAll(res.Body)
 			var data struct{ Key string }
-			if json.NewDecoder(res.Body).Decode(&data) != nil || data.Key == "" {
+			if err != nil || json.Unmarshal(body, &data) != nil || data.Key == "" {
 				t.Fatal(res.StatusCode)
 			}
 			return data.Key

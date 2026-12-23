@@ -65,8 +65,16 @@ func Serve(parent context.Context, review Review, open func(string) error) error
 	defer cancel()
 	link := rand.Text()
 	s := &session{addr: ln.Addr().String(), review: review, quit: cancel, link: link, deadline: time.Now().Add(linkLife)}
-	srv := http.Server{Handler: s, ReadTimeout: 10 * time.Second, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
-		MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	// A browser can preconnect without sending a request. Shutdown
+	// waits for these sockets too, so keep the loopback header wait short.
+	srv := http.Server{
+		Handler:           s,
+		ReadTimeout:       10 * time.Second,
+		ReadHeaderTimeout: 2 * time.Second,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	defer func() {
