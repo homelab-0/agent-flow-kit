@@ -12,9 +12,26 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
+## Try Writer on Linux
+
+Run `afk pilot writer` in an interactive Wayland terminal. This experiment opens **one new, temporary LibreOffice Writer document**. It can insert a short note and show Print Preview. It cannot edit an existing file, save the draft or send it to a printer. The browser companion cannot start Writer.
+
+You need a trusted local Ollama service at `127.0.0.1:11434` with an installed GGUF completion model supporting structured output, a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and user namespaces, LibreOffice Writer with GTK 3, and Python 3 with LibreOffice UNO bindings. The adapter expects `bwrap`, `soffice` and `python3` in `/usr/bin`. It never installs software or downloads models.
+
+1. Enter your installed model tag, for example `qwen3:8b`, and one non-sensitive line of up to 512 bytes. The note appears in your terminal scrollback and Writer. Ollama receives only a fixed goal and whether the note is already present. Each proposal uses one local model turn. There is no subscription fallback.
+2. Type the four digits shown to request a shortcut. Assign one if prompted. **Press it once to prove it works** while Writer is closed. The same shortcut now stops this run, even with another window focused. Your desktop may remember the assignment.
+3. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
+4. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
+
+Writer can report an open window even when your desktop has hidden it. Pilot cannot check whether you can see it. Bring the window into view to check the document and read each fresh code, or press Enter without a code to decline. Ctrl+C or Ctrl+Z in the terminal cancels the run.
+
+The session stops after three minutes at most once you enter the note, with up to two minutes for the task. Stop prevents future actions. An action already dispatched might finish before the window closes. Pilot never retries an uncertain edit.
+
+Writer gets a fresh profile in a private filesystem and network namespace. It connects to your compositor as a visible Wayland client and can take focus. Pilot does not capture your screen, inspect other windows, paste from your clipboard or simulate input. Use a trusted desktop, system packages and local model service. If the shortcut cannot be verified, no Writer window opens. See `afk pilot stop-test` below. A closed window, changed document or lost portal ends the task.
+
 ## Inspect a Linux window
 
-Run `afk pilot inspect` in a desktop terminal, or open **Config → Web UI → Inspect a Linux window** in `afk status`. This separate read-only tool helps you check what Pilot can recognize before desktop control is available.
+Run `afk pilot inspect` in a desktop terminal, or open **Config → Web UI → Inspect a Linux window** in `afk status`. This separate read-only tool checks what Pilot can recognize. Selecting a window here never grants control.
 
 1. Find the app in the list. Each row is a window. The process name and ID are hints, and **active** reflects what the app reported. Two windows can look alike because Pilot never asks for their titles. Press Enter without a number to cancel if unsure.
 2. Type the window number and press Enter. Pilot checks that window again and counts supported editable fields, buttons and toggles. A closed window or changed identity requires a new selection. Some apps, including GTK 4 apps, omit the enabled flag. Pilot lists these controls separately under **Enabled state unconfirmed**.
