@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.41.0...v0.42.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** exercise a local Ollama planner on isolated GTK windows ([#483](https://github.com/homelab-0/agent-flow-kit/issues/483)) ([cfeb1f3](https://github.com/homelab-0/agent-flow-kit/commit/cfeb1f3e7f3a2fceeb0cf747eef7fc11b9a49df7)), refs [#482](https://github.com/homelab-0/agent-flow-kit/issues/482)
+
 ## [0.41.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.40.0...v0.41.0) (2026-12-23)
 
 
