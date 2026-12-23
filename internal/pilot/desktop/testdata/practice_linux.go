@@ -79,6 +79,9 @@ func practice(model string, args []string) error {
 		}
 		start := time.Now()
 		action, err := planner.Suggest(ctx, state == "filled")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return err
 		}
@@ -92,6 +95,9 @@ func practice(model string, args []string) error {
 		return err
 	}
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	if turn != len(expected) {

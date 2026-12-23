@@ -42,6 +42,7 @@ func TestLocalModelBoundary(t *testing.T) {
 		`{"remote_model":"cloud",` + installed[1:],
 		`{"remote_host":"example.org",` + installed[1:],
 		`{"remote_host":"example.org","REMOTE_HOST":"",` + installed[1:],
+		`{"remote_host":"example.org","remote_hoſt":"",` + installed[1:],
 		`{"error":"unavailable",` + installed[1:],
 		"redirect",
 	} {
@@ -160,6 +161,7 @@ func TestLocalModelInvalidAnswer(t *testing.T) {
 		"remote model":      `{"remote_model":"other",` + complete[1:],
 		"duplicate content": strings.Replace(complete, `"content"`, `"Content":"\"stop\"","content"`, 1),
 		"duplicate tools":   strings.Replace(complete, `"role"`, `"tool_calls":[{}],"tool_calls":[],"role"`, 1),
+		"unicode tools":     strings.Replace(complete, `"role"`, `"tool_callſ":[{}],"tool_calls":[],"role"`, 1),
 		"deep":              `{"extra":` + strings.Repeat("[", 33) + strings.Repeat("]", 33) + "," + complete[1:],
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -197,7 +199,7 @@ func TestLocalModelCancellation(t *testing.T) {
 		}
 		return modelReply(complete), nil
 	})
-	if a, err := m.Suggest(ctx, false); a != "" || err == nil || ctx.Err() == nil {
+	if a, err := m.Suggest(ctx, false); a != "" || !errors.Is(err, context.Canceled) || ctx.Err() == nil {
 		t.Fatal(a, err)
 	}
 }

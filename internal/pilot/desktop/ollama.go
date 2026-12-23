@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const ollama = "http://127.0.0.1:11434"
@@ -87,8 +88,13 @@ func uniqueFields(dec *json.Decoder, depth int) bool {
 		if start == json.Delim('{') {
 			token, err := dec.Token()
 			key, ok := token.(string)
+			// Only ASCII protocol keys. Unicode case folding can otherwise
+			// give the decoder aliases such as long s in remote_host.
+			if err != nil || !ok || len(key) != utf8.RuneCountInString(key) {
+				return false
+			}
 			key = strings.ToLower(key)
-			if err != nil || !ok || seen[key] {
+			if seen[key] {
 				return false
 			}
 			seen[key] = true
@@ -117,7 +123,11 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 		Error        json.RawMessage
 	}
 	// Recheck before each turn. Never pull a missing model.
-	if m.post(ctx, "/api/show", map[string]string{"model": m.model}, &info) != nil ||
+	err := m.post(ctx, "/api/show", map[string]string{"model": m.model}, &info)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil ||
 		info.RemoteModel != "" || info.RemoteHost != "" || info.Error != nil || info.Details.Format != "gguf" ||
 		!slices.Contains(info.Capabilities, "completion") {
 		return "", errModel
@@ -147,7 +157,11 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 		}
 		Error json.RawMessage
 	}
-	if m.post(ctx, "/api/chat", request, &reply) != nil || ctx.Err() != nil || !reply.Done || reply.DoneReason != "stop" ||
+	err = m.post(ctx, "/api/chat", request, &reply)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil || !reply.Done || reply.DoneReason != "stop" ||
 		reply.RemoteHost != "" || reply.RemoteModel != "" ||
 		reply.Error != nil || reply.Model != m.model || reply.Message.Role != "assistant" || len(reply.Message.ToolCalls) != 0 {
 		return "", errAnswer
