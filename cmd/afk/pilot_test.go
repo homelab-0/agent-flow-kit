@@ -166,6 +166,10 @@ func TestPilotCost(t *testing.T) {
 	base.CostClass = "local"
 	base.LaunchClass = "claude-local"
 	base.EngineURL = "http://127.0.0.1:11434"
+	if _, err := pilotDestination(base, true); err == nil {
+		t.Fatal("unidentified engine offered as local")
+	}
+	base.Engine = "ollama"
 	if _, err := pilotDestination(base, true); err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +216,11 @@ func TestPilotLocalEndpoint(t *testing.T) {
 }
 
 func TestPilotOllamaRemote(t *testing.T) {
+	t.Run("native", func(t *testing.T) { testPilotOllamaRemote(t, false) })
+	t.Run("version outage", func(t *testing.T) { testPilotOllamaRemote(t, true) })
+}
+
+func testPilotOllamaRemote(t *testing.T, outage bool) {
 	// Only a loopback fixture is eligible. An ordinary-looking tag can
 	// point to a cloud service, including after the review was shown.
 	for _, when := range []string{"discovery", "after review", "before launch", "local"} {
@@ -222,7 +231,13 @@ func TestPilotOllamaRemote(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/version":
+					if outage {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					io.WriteString(w, `{"version":"0.15.0"}`)
+				case "/v1/models":
+					io.WriteString(w, `{"data":[{"id":"local-test","owned_by":"library"}]}`)
 				case "/api/tags", "/api/ps":
 					io.WriteString(w, `{"models":[{"name":"local-test"}]}`)
 				case "/api/show":

@@ -382,7 +382,7 @@ func pilotDestination(r engine.Route, local bool) (pilot.Offer, error) {
 	o := pilot.Offer{Harness: r.Harness, Model: r.Model, Effort: r.Effort}
 	switch {
 	case r.IsLocal():
-		if r.CostClass != "local" || !router.IsLoopbackURL(r.EngineURL) {
+		if r.Engine == "" || r.CostClass != "local" || !router.IsLoopbackURL(r.EngineURL) {
 			return pilot.Offer{}, blocked
 		}
 		o.Destination, o.Cost = "Local engine · "+r.EngineURL, "Local"

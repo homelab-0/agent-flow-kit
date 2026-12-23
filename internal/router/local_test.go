@@ -86,6 +86,48 @@ func TestOllamaRemoteTagsStayOutOfLocalRoutes(t *testing.T) {
 	}
 }
 
+func TestLocalInventoryDuringOllamaVersionOutage(t *testing.T) {
+	for _, tc := range []struct {
+		name, list, tags, show, want string
+	}{
+		{"cloud suffix", `{"id":"note:cloud","owned_by":"library"}`, `{"name":"note:cloud"}`, "", ""},
+		{"unknown owner", `{"id":"note:latest"}`, `{"name":"note:latest"}`, `"remote_host":"remote",`, ""},
+		{"incomplete metadata", `{"id":"note:latest","owned_by":"library"}`, "", "", ""},
+		{"conflicting metadata", `{"id":"note:latest","owned_by":"library","remote_model":"remote"}`, `{"name":"note:latest"}`, "", ""},
+		{"verified local", `{"id":"note:latest","owned_by":"library"}`, `{"name":"note:latest"}`, "", "note:latest"},
+		{"generic cloud suffix", `{"id":"note:8b-cloud"}`, "", "", ""},
+		{"other engine", `{"id":"note","owned_by":"vllm"}`, "", "", "note"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/version":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "/v1/models":
+					io.WriteString(w, `{"data":[`+tc.list+`]}`)
+				case "/api/tags", "/api/ps":
+					if tc.tags == "" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					io.WriteString(w, `{"models":[`+tc.tags+`]}`)
+				case "/api/show":
+					io.WriteString(w, `{`+tc.show+`"capabilities":["completion","tools"]}`)
+				case "/v1/messages":
+					w.WriteHeader(http.StatusBadRequest)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer s.Close()
+			got, _, _ := ProbeAt(t.Context(), s.Client(), s.URL)
+			if strings.Join(got.Models, ",") != tc.want || len(got.Embedding) > 0 || tc.want == "" && len(got.Loaded) > 0 {
+				t.Fatalf("unexpected models: %+v", got)
+			}
+		})
+	}
+}
+
 func TestConfirmLocalOllamaNoRedirect(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("followed a redirect during final model check")

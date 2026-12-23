@@ -249,6 +249,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	var list struct {
 		Data []struct {
+			ollamaLocation
 			ID      string `json:"id"`
 			OwnedBy string `json:"owned_by"`
 			// Status is a llama.cpp router's: loaded, loading, unloaded.
@@ -262,7 +263,17 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	le := &LocalEngine{URL: base, Models: []string{}, noMessages: !hasMessages(ctx, c, base)}
 	router, routerLoaded := false, []string{}
+	ollamaOwner := false
+	excluded := make(map[string]bool)
 	for _, m := range list.Data {
+		switch strings.ToLower(strings.TrimSpace(m.OwnedBy)) {
+		case "library", "ollama":
+			ollamaOwner = true
+		}
+		if m.remote(m.ID) {
+			excluded[m.ID] = true
+			continue
+		}
 		if le.Engine == "" {
 			le.Engine = engineFromOwner(m.OwnedBy)
 		}
@@ -285,6 +296,19 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	if le.Engine == "" {
 		le.Engine = engineFromProbe(ctx, c, base)
 	}
+	// Ollama's compatibility listing can outlive /api/version. Recover
+	// its identity from /api/tags and apply the same per-tag checks. A
+	// compatibility listing alone cannot clear an Ollama cloud warning.
+	if le.Engine == "" || ollamaOwner {
+		if ol := probeOllama(ctx, c, base); ol != nil {
+			ol.noMessages = le.noMessages
+			ol.excludeRemote(excluded)
+			return ol
+		}
+		if ollamaOwner {
+			return nil
+		}
+	}
 	sleep := vllmAwake
 	if le.Engine == "vllm" {
 		sleep = vllmSleepState(ctx, c, base)
@@ -306,6 +330,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		// One model per server, loaded before the server answers.
 		le.Loaded, le.LoadedRead = append([]string(nil), le.Models...), true
 	}
+	le.excludeRemote(excluded)
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
 	le.Loaded = chatOnly(le.Loaded, le.Models)
@@ -427,7 +452,7 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 			Size int64  `json:"size"`
 		} `json:"models"`
 	}
-	if !getJSON(ctx, c, base+"/api/tags", nil, &tags) {
+	if !getJSON(ctx, c, base+"/api/tags", nil, &tags) || tags.Models == nil {
 		return nil
 	}
 	excluded := make(map[string]bool)
@@ -489,16 +514,24 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		}
 	}()
 	wg.Wait()
+	le.excludeRemote(excluded)
+	sort.Strings(le.Models)
+	sort.Strings(le.Embedding)
+	le.Loaded = chatOnly(le.Loaded, le.Models)
+	return le
+}
+
+func (le *LocalEngine) excludeRemote(excluded map[string]bool) {
+	if len(excluded) == 0 {
+		return
+	}
 	for name := range excluded {
 		delete(le.Sizes, name)
 	}
 	skip := func(name string) bool { return excluded[name] }
 	le.Models = slices.DeleteFunc(le.Models, skip)
 	le.Embedding = slices.DeleteFunc(le.Embedding, skip)
-	sort.Strings(le.Models)
-	sort.Strings(le.Embedding)
-	le.Loaded = chatOnly(le.Loaded, le.Models)
-	return le
+	le.Loaded = slices.DeleteFunc(le.Loaded, skip)
 }
 
 // lmStudioModels sorts LM Studio's models by what its own API says they
