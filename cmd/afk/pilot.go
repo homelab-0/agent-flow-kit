@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -140,12 +141,25 @@ func pilotReview(parent *core.Core) pilot.Review {
 			return pilot.Offer{}, err
 		}
 		defer os.RemoveAll(dir)
-		pick, _, err := c.In(dir).PickRoute(ctx, flags, text)
+		picker := c.In(dir)
+		pick, _, err := picker.PickRoute(ctx, flags, text)
 		if err != nil {
 			if local {
 				return pilot.Offer{}, errors.New("No local model available. Check afk local engines and Claude Code, or turn off Local only to review other routes.")
 			}
 			return pilot.Offer{}, err
+		}
+		if why := pilotPlanCheck(ctx, picker, pick); why != nil {
+			// Leave ambiguous native plans out of this review while keeping
+			// other plans and separately configured endpoints eligible.
+			if local || ctx.Err() != nil || pick.EntitlementPool == "" {
+				return pilot.Offer{}, why
+			}
+			flags.Pools = &engine.PoolLimits{Avoid: []string{pick.EntitlementPool}}
+			pick, _, err = picker.PickRoute(ctx, flags, text)
+			if err != nil || pilotPlanCheck(ctx, picker, pick) != nil {
+				return pilot.Offer{}, why
+			}
 		}
 		offer, err := pilotDestination(pick, local)
 		if err != nil {
@@ -156,6 +170,42 @@ func pilotReview(parent *core.Core) pilot.Review {
 		}
 		return offer, nil
 	}
+}
+
+// A catalog price is insufficient when the native CLI may be pointed
+// elsewhere. Check both the preview and the final pre-spawn boundary.
+// Local and gateway routes have their own scrubbed environment.
+func pilotPlanCheck(ctx context.Context, c *core.Core, r engine.Route) error {
+	if r.IsLocal() || r.IsGateway() {
+		return nil
+	}
+	var names []string
+	switch r.Harness {
+	case "claude":
+		names = []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+	case "codex":
+		names = []string{"CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_BASE_URL"}
+	}
+	for _, name := range names {
+		if c.Getenv != nil && c.Getenv(name) != "" {
+			return fmt.Errorf("Pilot cannot verify the %s plan while %s is set. Check the provider settings or try Local only.", r.Harness, name)
+		}
+	}
+	if r.Harness == "codex" {
+		// A stale plan probe or unrecognized output could hide an API-key
+		// login. Ask the CLI itself, never the contents of its auth file.
+		var confirmed bool
+		if c.CodexLogin != nil {
+			confirmed = c.CodexLogin(ctx) == "chatgpt"
+		} else if c.Live {
+			mode, answered := harness.CodexLogin(ctx, c.Harness)
+			confirmed = answered && mode == "chatgpt"
+		}
+		if !confirmed {
+			return errors.New("Pilot could not confirm a ChatGPT plan. Check codex login status or try Local only.")
+		}
+	}
+	return ctx.Err()
 }
 
 func pilotDestination(r engine.Route, local bool) (pilot.Offer, error) {
@@ -207,7 +257,7 @@ func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text s
 			}
 			return ctx.Err()
 		},
-		BeforeStart: func(ctx context.Context) error { return ctx.Err() },
+		BeforeStart: func(ctx context.Context) error { return pilotPlanCheck(ctx, c, pick) },
 	}
 	// Force a fresh gateway listing and verify endpoint identity and price.
 	if pick.CanRestartEndpoint() {

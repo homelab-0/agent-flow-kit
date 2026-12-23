@@ -32,6 +32,7 @@ func TestPilotCommand(t *testing.T) {
 
 func TestPilotTask(t *testing.T) {
 	rig, c := newStubCore(t)
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
 	var dir string
 	run := c.Headless
 	c.Headless = func(ctx context.Context, argv, env []string, cwd string) ([]byte, []byte, int) {
@@ -70,6 +71,7 @@ func TestPilotTask(t *testing.T) {
 
 func TestPilotRouteChangeAndFailure(t *testing.T) {
 	rig, c := newStubCore(t)
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
 	flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
 	pick, _, err := c.PickRoute(t.Context(), flags, "hello")
 	if err != nil {
@@ -132,6 +134,7 @@ func TestPilotLocalEndpoint(t *testing.T) {
 	defer two.Close()
 	cfg := func(url string) string { return "[local]\nengines=\"off\"\nurls=[\"" + url + "\"]\n" }
 	rig, c := newStubCore(t)
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
 	if err := os.MkdirAll(filepath.Join(c.Home, ".config", "afk"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -160,13 +163,14 @@ func TestPilotLocalEndpoint(t *testing.T) {
 
 func TestPilotExcludesMeteredBeforeRanking(t *testing.T) {
 	rig, c := newStubCore(t)
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
 	flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
 	const task = "explain test failure"
 	first, _, err := c.PickRoute(t.Context(), flags, task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := map[string]string{"claude": "ANTHROPIC_API_KEY", "codex": "OPENAI_API_KEY"}[first.Harness]
+	key := map[string]string{"claude": "ANTHROPIC_API_KEY", "codex": "CODEX_API_KEY"}[first.Harness]
 	if key == "" {
 		t.Fatal(first.Harness)
 	}
@@ -189,5 +193,48 @@ func TestPilotExcludesMeteredBeforeRanking(t *testing.T) {
 	}
 	if c.Getenv("AFK_ROUTER_ALLOW_METERED_API") != "1" {
 		t.Fatal("changed parent settings")
+	}
+}
+
+func TestPilotRequiresVerifiedLogin(t *testing.T) {
+	for _, h := range []string{"codex", "claude"} {
+		t.Run(h, func(t *testing.T) {
+			rig, c := newStubCore(t)
+			c.Installed = func(name string) bool { return name == h }
+			login := "chatgpt"
+			c.CodexLogin = func(context.Context) string { return login }
+			override := ""
+			original := c.Getenv
+			c.Getenv = func(name string) string {
+				if name == override {
+					return "private-proxy"
+				}
+				return original(name)
+			}
+			review := pilotReview(c)
+			offer, err := review(t.Context(), "summarize a task", false)
+			if err != nil || offer.Harness != h {
+				t.Fatal(offer.Harness, err)
+			}
+			if h == "codex" {
+				login = ""
+			} else {
+				override = "ANTHROPIC_BASE_URL"
+			}
+			if _, err := offer.Run(t.Context()); err == nil || len(rig.ran) != 0 {
+				t.Fatal("unsafe launch", err)
+			}
+			if _, err := review(t.Context(), "summarize a task", false); err == nil || strings.Contains(err.Error(), "private-proxy") {
+				t.Fatal("unsafe preview")
+			}
+			if h == "codex" {
+				login = "apikey"
+			} else {
+				override = "ANTHROPIC_AUTH_TOKEN"
+			}
+			if _, err := review(t.Context(), "summarize a task", false); err == nil || len(rig.ran) != 0 {
+				t.Fatal("metered preview")
+			}
+		})
 	}
 }

@@ -264,6 +264,19 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	secretConsumer := h
 	if ran == "answer" {
 		secretConsumer = "" // No synced server needs a benchmark key.
+		// A synced server may instead read its bearer or stdio secrets
+		// directly from the parent environment. Keep the CLI's own login,
+		// home and executable lookup. BuildEnv copies gateway sources
+		// before removing them and applies the route's own values last.
+		for name := range c.mcpEnvVars(h) {
+			switch strings.ToUpper(name) {
+			case "HOME", "PATH", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME":
+				continue
+			}
+			if gatewayKeyVarOK(strings.ToUpper(name)) && !slices.Contains(unset, name) {
+				unset = append(unset, name)
+			}
+		}
 	}
 	for _, n := range c.ownSecretVars(secretConsumer) {
 		if !slices.Contains(unset, n) {
