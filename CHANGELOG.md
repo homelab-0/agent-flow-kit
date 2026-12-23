@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.37.0...v0.38.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** open a floating text companion with per-request route approval ([#470](https://github.com/homelab-0/agent-flow-kit/issues/470)) ([b3bf29a](https://github.com/homelab-0/agent-flow-kit/commit/b3bf29adba4064129db23c37807d1e092bc837dc)), refs [#469](https://github.com/homelab-0/agent-flow-kit/issues/469)
+
 ## [0.37.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.36.0...v0.37.0) (2026-12-21)
 
 
