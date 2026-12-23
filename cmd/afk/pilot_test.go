@@ -55,6 +55,12 @@ func TestPilotStopTestRequiresConsent(t *testing.T) {
 		if approved && !<-called {
 			t.Fatal("unbounded test")
 		}
+		if approved {
+			prompt := strings.Index(out.String(), "Press Ctrl+F12")
+			if prompt < 0 || prompt >= strings.Index(out.String(), "Stop received") {
+				t.Fatal("missing or late shortcut prompt", out.String())
+			}
+		}
 	}
 	var out strings.Builder
 	fail := func(context.Context, chan<- string) error { return context.Canceled }

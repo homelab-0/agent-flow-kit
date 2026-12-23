@@ -121,30 +121,31 @@ func pilotStopTest(in io.Reader, out io.Writer, run func(context.Context, chan<-
 	defer cancel()
 	fmt.Fprintln(out, "If prompted, choose a shortcut for Stop AFK Pilot. 90 seconds total. Ctrl+C cancels.")
 	ready := make(chan string, 1)
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, ready) }()
-	for {
-		select {
-		case trigger := <-ready:
-			if trigger != "" {
-				fmt.Fprintf(out, "Press %s to stop the test.\n", trigger)
-			} else {
-				fmt.Fprintln(out, "Press the shortcut assigned to Stop AFK Pilot.")
-			}
-		case err := <-done:
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return errors.New("test timed out without a verified Stop")
-			}
-			if ctx.Err() != nil {
-				return errors.New("test cancelled")
-			}
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(out, "Stop received. Test session closed. No active shortcut in Pilot.")
-			return nil
+	// Closing ready publishes the result after any queued instruction.
+	// Even an immediate activation must not overtake the prompt.
+	var result error
+	go func() {
+		result = run(ctx, ready)
+		close(ready)
+	}()
+	for trigger := range ready {
+		if trigger != "" {
+			fmt.Fprintf(out, "Press %s to stop the test.\n", trigger)
+		} else {
+			fmt.Fprintln(out, "Press the shortcut assigned to Stop AFK Pilot.")
 		}
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.New("test timed out without a verified Stop")
+	}
+	if ctx.Err() != nil {
+		return errors.New("test cancelled")
+	}
+	if result != nil {
+		return result
+	}
+	fmt.Fprintln(out, "Stop received. Test session closed. No active shortcut in Pilot.")
+	return nil
 }
 
 func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover func(context.Context) (desktop.Inventory, error)) error {
