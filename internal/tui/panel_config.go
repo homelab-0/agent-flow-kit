@@ -20,6 +20,8 @@ type cfgMeta struct {
 	group, label, desc string
 }
 
+const PilotInspectKey = "pilot.inspect"
+
 var cfgKnown = map[string]cfgMeta{
 	"serve.agent_gateway":              {"Gateways", "Agent inference gateway", "The named free gateway with openai-chat enabled for afk/agent. Agent keys never run a CLI."},
 	"serve.agent_model":                {"Gateways", "Agent inference model", "The exact upstream model for afk/agent. Changes affect all agent keys on the next request."},
@@ -53,6 +55,7 @@ var cfgKnown = map[string]cfgMeta{
 	"web.enabled":                      {"Web UI", "Serve the web UI", "On, afk host serves AFK's web UI on web.listen, on this computer only: your runs as they happen, their changes to apply or throw away, your plans' usage and limits, and your settings. A browser gets in only with a one-time link (afk web open, or Open below) and stays signed in for 30 days; afk web signout signs every browser out."},
 	"web.listen":                       {"Web UI", "Web UI address", "Where the web UI listens: an address on this computer only, such as 127.0.0.1:8485. Takes effect when afk host next starts."},
 	"web.control":                      {"Web UI", "What the web UI may do", "look shows everything and changes nothing. manage (the default) also applies or throws away a run's changes, stops runs, rates them and changes everyday settings. manage+start-runs can also start runs. Costly settings, trust, permissions, keys and secrets stay on this tab whatever you pick. Every change made in a browser is written to audit.ndjson."},
+	PilotInspectKey:                    {"Web UI", "Inspect a Linux window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
 	"pilot.open":                       {"Web UI", "Open AFK Pilot", "Ask for a text answer in a separate browser window. Use Float in supported browsers to keep Pilot above your desktop. No microphone or screen access."},
 	"web.open":                         {"Web UI", "Open the web UI", "Signs this computer's browser in with a one-time link and opens the web UI, starting afk host if it isn't running."},
 	"session.follow":                   {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},

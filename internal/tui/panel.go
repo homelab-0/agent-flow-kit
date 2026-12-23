@@ -797,6 +797,9 @@ func (p *Panel) key(k string) tea.Cmd {
 		p.cfgAskKey, p.cfgAsk, p.cfgAskDo, p.cfgAskYes = "", "", "", ""
 		if do != "" {
 			if k == "enter" || k == "y" {
+				if key == PilotInspectKey {
+					return p.run("pilot", "inspect")
+				}
 				return p.configSave(key, yes)
 			}
 			p.notice = "nothing was changed"

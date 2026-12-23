@@ -12,9 +12,21 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
+## Inspect a Linux window
+
+Run `afk pilot inspect` in a desktop terminal, or open **Config → Web UI → Inspect a Linux window** in `afk status`. This separate read-only tool helps you check what Pilot can recognize before desktop control is available.
+
+1. Find the app in the list. Each row is a window. The process name and ID are hints, and **active** reflects what the app reported. Two windows can look alike because Pilot never asks for their titles. Press Enter without a number to cancel if unsure.
+2. Type the window number and press Enter. Pilot checks that window again and counts supported editable fields, buttons and toggles. A closed window or changed identity requires a new selection.
+3. Read the results in your terminal. A zero means no matching controls were reported. It does not rule out controls you can see on screen. A shortcut portal marked **advertised** means the service reported a version. No shortcut has been registered or tested.
+
+Pilot uses the existing Linux accessibility bus (AT-SPI). It skips password roles, document trees, terminals and unfamiliar branches. It requests no labels or field values, takes no screenshots and sends no input. It makes no model call, keeps no inventory file and shares no results with the browser companion. Process hints can remain visible in your terminal history or scrollback.
+
+If the list is empty or partial, check that you are in the desktop session and that the app exposes accessibility information. Try a simple native app. Large, changing or unresponsive windows can exceed the inspection limits. The command will not start accessibility services, change permissions or fall back to screen capture. The text companion works independently on supported platforms.
+
 ## What can leave this machine?
 
-- Pilot takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
+- The browser companion takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
 - Review uses AFK's normal model, account and availability checks. It sends no task to a model. A plan route consumes subscription allowance when you send. A free remote route still shares text with its provider. A gateway sees text sent through it. Pilot refuses routes marked metered, extra usage or unknown cost, even when metered routing is enabled elsewhere.
 - Native Codex requires a confirmed ChatGPT sign-in. Pilot skips native Claude routes with custom endpoint, billing or cloud-provider overrides. Configure a separate gateway for a custom endpoint. Check the CLI’s own subscription and overage settings too. AFK can only check [what the harness reports](pools.md).
 - **Local only** limits the model endpoint to a loopback engine. Currently this needs Claude Code as the harness and an eligible [local engine](local-models.md). AFK uses separate local settings without the plan login. The switch stays on across requests in that window. Discovery and the CLI itself can still use the network.

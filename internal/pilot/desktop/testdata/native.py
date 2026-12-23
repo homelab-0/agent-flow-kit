@@ -1,6 +1,7 @@
 """Run only via smoke.sh in its private D-Bus and Wayland namespaces."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -47,6 +48,33 @@ def values(nodes):
     label = nodes[3].get_name()
     assert label == "Idle" or label.startswith("Previewed ")
     return Atspi.Text.get_text(nodes[1], 0, -1), "" if label == "Idle" else label[10:]
+
+
+def inspect(app, decoy, close=False):
+    with subprocess.Popen(["/afk", "pilot", "inspect"], text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        menu = ""
+        while not menu.endswith("› "):
+            ch = proc.stdout.read(1)
+            if not ch:
+                raise AssertionError(menu)
+            menu += ch
+        rows = {int(pid): n for n, pid in re.findall(r"^ *(\d+) +\S+ +PID (\d+)", menu, re.M)}
+        assert set(rows) == {app.pid, decoy.pid}, menu
+        if close:
+            app.terminate()
+            app.wait(timeout=2)
+        result, errors = proc.communicate(rows[app.pid] + "\n", timeout=8)
+        assert all(s not in menu + result + errors for s in ("Draft", "Preview", "Decoy", "Target", "PRIVATE"))
+        assert focused(decoy.pid)
+        if close:
+            assert proc.returncode == 1 and "window changed" in errors and "reported controls" not in result, (result, errors)
+            print("PASS closed window rejected")
+            return
+        assert proc.returncode == 0 and not errors, (result, errors)
+        assert re.search(r"Editable fields +1\b", result) and re.search(r"Buttons +1\b", result), result
+        assert re.search(r"Toggles +0\b", result), result
+        print("PASS background window inspected without password or decoy")
 
 
 def run(scenario, app, decoy):
@@ -129,7 +157,11 @@ for case in ("success", "stop", "drift", "restore", "noop"):
         children.append(launch("Target"))
         children.append(launch("Decoy"))
         subprocess.run(["swaymsg", '[title="^Decoy$"] focus'], check=True, stdout=subprocess.DEVNULL)
+        if case == "success":
+            inspect(*children)
         run(case, *children)
+        if case == "success":
+            inspect(*children, close=True)
     finally:
         for proc in children:
             proc.terminate()

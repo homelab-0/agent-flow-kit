@@ -29,6 +29,14 @@ if sys.argv[2] != "noop":
     button.connect("clicked", lambda _: label.set_text("Previewed " + draft.get_text()))
 for child in (draft, button, label):
     box.add(child)
+if sys.argv[2] == "success":
+    password = Gtk.Entry()
+    password.set_visibility(False)
+    password.set_text("PRIVATE value")
+    password.get_accessible().set_name("PRIVATE label")
+    box.add(password)
+    if sys.argv[1] == "Decoy":
+        box.add(Gtk.CheckButton(label="PRIVATE decoy"))
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
 Gtk.main()
