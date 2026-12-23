@@ -92,9 +92,9 @@ func TestWriterNative(t *testing.T) {
 	if os.Getenv("AFK_TEST_WRITER") != "1" {
 		t.Skip("optional private Writer test")
 	}
-	sock, disconnect := privateDisplay(t)
-	for _, mode := range []string{"success", "stop", "deny", "loss"} {
+	for _, mode := range []string{"success", "stop", "deny", "loss", "close"} {
 		t.Run(mode, func(t *testing.T) {
+			sock, disconnect := privateDisplay(t)
 			c, bound, _, _ := privatePortal(t, "activate")
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
@@ -136,6 +136,18 @@ func TestWriterNative(t *testing.T) {
 						return false
 					}
 					switch word {
+					case "":
+						if mode == "close" {
+							// Closing after observed success should dismiss
+							// the hold prompt without revoking the receipt.
+							disconnect()
+							select {
+							case <-ctx.Done():
+							case <-time.After(2 * time.Second):
+								t.Error("stale preview prompt")
+							}
+							return false
+						}
 					case "insert":
 						// Let Writer finish laying out the blank page. Its
 						// delayed modify events must not count as edits.
@@ -170,12 +182,12 @@ func TestWriterNative(t *testing.T) {
 				}
 				return
 			}
-			if !mappedWriters(ctx, sock, 0) {
+			if mode != "close" && !mappedWriters(ctx, sock, 0) {
 				t.Fatal("Writer was not removed")
 			}
 			want, order := 2, "test open insert preview "
 			var failure error
-			if mode != "success" {
+			if mode != "success" && mode != "close" {
 				want, order, failure = 1, "test open insert preview", ErrDenied
 				if mode == "stop" {
 					failure = context.Canceled

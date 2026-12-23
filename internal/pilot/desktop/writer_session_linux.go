@@ -117,9 +117,10 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		}
 	}
 	if err == nil {
+		// The final prompt keeps the verified preview visible. Closing
+		// Writer here cannot invalidate either completed action.
 		ui.Confirm(w.live, "Print Preview verified. Press Enter to close the temporary document.", "")
-	}
-	if context.Cause(w.live) == ErrTarget {
+	} else if context.Cause(w.live) == ErrTarget {
 		return result, ErrTarget
 	}
 	return result, err
