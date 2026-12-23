@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -269,5 +270,42 @@ func TestStopDuringStalledCallback(t *testing.T) {
 		if len(f.posts) != 0 {
 			t.Fatal(f.posts)
 		}
+	}
+}
+
+func TestDesktopTimeouts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := app()
+		f.post = func(*fixture, Step) error { return nil }
+		r, err := new(Task).Run(t.Context(), target, draft, f, next, allow)
+		if err != ErrUnverified || r != (Receipt{Unverified: SetDraft}) || len(f.posts) != 1 {
+			t.Fatalf("accepted a no-op or repeated it: %v %+v", err, r)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := app()
+		approve := func(ctx context.Context, _ Step) bool {
+			<-ctx.Done()
+			return true // Too late, even if approval arrives with expiry.
+		}
+		_, err := new(Task).Run(t.Context(), target, draft, f, next, approve)
+		if err != context.DeadlineExceeded || len(f.posts) != 0 {
+			t.Fatal("expired approval", err, f.posts)
+		}
+	})
+}
+
+func TestRevocationAtDispatch(t *testing.T) {
+	f := app()
+	task := new(Task)
+	step := Step{ID: "approved", Before: f.s, Action: SetDraft, Draft: draft}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := task.post(ctx, f, step); err != context.Canceled {
+		t.Fatal(err)
+	}
+	task.Stop()
+	if err := task.post(t.Context(), f, step); err != context.Canceled || len(f.posts) != 0 {
+		t.Fatal(err, f.posts)
 	}
 }

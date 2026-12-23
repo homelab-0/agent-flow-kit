@@ -56,7 +56,7 @@ The controller works with a trusted adapter bound to one window and a single non
 
 `Task.Stop` revokes future posts even while planning or awaiting approval. A new run needs a new task. The adapter must acquire the target exclusively, supply stable process and object identities, enforce conditional posting at the native boundary and provide independent emergency stop before any integration with user apps. A delivered action cannot be recalled. The test adapter handles only disposable controls inside its sandbox.
 
-Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor, a private accessibility bus and two real GTK windows. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, GTK 3, AT-SPI, Python 3 and PyGObject, run:
+Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor, a private accessibility bus and two real GTK windows. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, GTK 3, AT-SPI, Python 3 and PyGObject, use the following command.
 
 ```sh
 bash internal/pilot/desktop/testdata/smoke.sh
@@ -84,8 +84,7 @@ AFK started as a bash engine and lifecycle scripts, and the Go code was ported f
 - **Launch plans**: `internal/core/testdata/plans.json` holds the bash engine's plan for each case; `TestLaunchPlansMatchBash` compares them.
 - **Pool probe**: `TestProbePoolsMatchesBashProbe` rebuilds a home directory the bash probe was run against and asserts its figures.
 - **Benchmark sync**: `internal/bench/testdata/feeds` holds the leaderboard fixtures the bash sync's tests used, and `internal/bench` asserts the same scores. Run over the same base catalog and feeds, the two syncs write the same catalog apart from timestamps and the Artificial Analysis label.
-- **One-shot answers**: `internal/pilot/     the browser companion and its separate desktop controller experiment
-internal/oneshot/testdata` holds what each CLI prints in JSON mode for an answer and for the failures `-p` reacts to.
+- **One-shot answers**: `internal/oneshot/testdata` holds what each CLI prints in JSON mode for an answer and for the failures `-p` reacts to.
 
 ### Deliberate differences from the bash engine
 
