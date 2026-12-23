@@ -74,7 +74,11 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 		return "", false
 	}
 	attr, err := unix.IoctlGetTermios(t.fd, unix.TCGETS)
-	if err != nil || attr.Lflag&unix.ICANON == 0 || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+	if err != nil || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+		return "", false
+	}
+	if attr.Lflag&(unix.ICANON|unix.ISIG) != unix.ICANON|unix.ISIG || attr.Cc[unix.VINTR] != 3 || attr.Cc[unix.VSUSP] != 26 {
+		t.write(ctx, "Pilot needs a terminal with standard line input, Ctrl+C and Ctrl+Z.\n")
 		return "", false
 	}
 	defer unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
@@ -193,7 +197,9 @@ func pilotWriter(_ io.Writer, errs io.Writer, compose bool) int {
 	case auto:
 		c := core.New()
 		c.NoTerminal = true
-		result, err = desktop.ComposeWriterAFK(ctx, pilotReview(c), text, ui)
+		// Words in a short note (e.g. "security review") describe its
+		// subject. They must not turn drafting into a high-effort audit.
+		result, err = desktop.ComposeWriterAFK(ctx, pilotTaskReview(c, "quick"), text, ui)
 	case compose:
 		result, err = desktop.ComposeWriter(ctx, model, text, ui)
 	default:

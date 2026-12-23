@@ -65,11 +65,11 @@ func TestWriterBenchmarkReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const prompt = "Draft a short note.\nRequest: Happy birthday."
-	review := pilotReview(c)
+	const prompt = "Draft a short note.\nRequest: Thank the security team for the design review."
+	review := pilotTaskReview(c, "quick")
 	update(95, 60)
 	first, err := review(t.Context(), prompt, false)
-	if err != nil || first.Harness != "claude" || first.Model != "claude-draft" || first.Cost != "Plan" {
+	if err != nil || first.Harness != "claude" || first.Model != "claude-draft" || first.Cost != "Plan" || first.Effort == "high" {
 		t.Fatal(first, err)
 	}
 	update(60, 95)
@@ -92,6 +92,65 @@ func TestWriterBenchmarkReview(t *testing.T) {
 	}
 	if answer, err := third.Run(t.Context()); err != nil || answer != "hello there" || len(rig.ran) != 1 || !slices.Contains(rig.ran[0], prompt) {
 		t.Fatal(answer, err, rig.ran)
+	}
+}
+
+func TestPilotCancelProviderGroup(t *testing.T) {
+	for _, trap := range []string{"exit 0", ""} {
+		t.Run("interrupt-"+trap, func(t *testing.T) {
+			_, c := newStubCore(t)
+			c.NoTerminal, c.Headless = true, nil
+			c.Installed = func(h string) bool { return h == "claude" }
+			path := filepath.Join(c.Home, "bin", "claude")
+			version, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The provider may wrap a worker ignoring INT with no shared
+			// pipes. Neither a quick wrapper exit nor a stuck one may orphan it.
+			body := "#!/bin/sh\nif [ \"$1\" = --version ]; then\n" + string(version) + "\nexit 0\nfi\n" +
+				"trap '" + trap + "' INT\n" +
+				`(trap '' INT; sleep 1; echo late > "$0.late") </dev/null >/dev/null 2>&1 &
+echo ready > "$0.ready"
+wait
+`
+			if err := os.WriteFile(path, []byte(body), 0755); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			offer, err := pilotTaskReview(c, "quick")(ctx, "Draft a short note", false)
+			if err != nil || offer.Harness != "claude" {
+				t.Fatal(offer, err)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := offer.Run(ctx); done <- err }()
+			for {
+				if _, err := os.Stat(path + ".ready"); err == nil {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatal("provider did not start", err)
+				case <-ctx.Done():
+					t.Fatal("provider timed out")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("cancelled offer succeeded")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("provider did not stop")
+			}
+			time.Sleep(1100 * time.Millisecond)
+			if _, err := os.Stat(path + ".late"); !os.IsNotExist(err) {
+				t.Fatal("provider child kept working after Stop")
+			}
+		})
 	}
 }
 

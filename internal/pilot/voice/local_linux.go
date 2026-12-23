@@ -9,16 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
-	"syscall"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
 	"golang.org/x/sys/unix"
 )
 
 const (
 	startLimit      = 5 * time.Second
-	flushLimit      = time.Second
 	transcribeLimit = 2 * time.Minute
 )
 
@@ -66,7 +64,8 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 	cmd := exec.Command(r.Path, "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
 	cmd.Env = environment("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE")
 	cmd.Stdout = pcm
-	finished, err := run(rec, finish, cmd)
+	cmd.Dir = "/"
+	finished, err := procgroup.Run(rec, cmd, finish, 0)
 	switch {
 	case ctx.Err() != nil:
 		return Audio{}, ctx.Err()
@@ -81,6 +80,19 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 // Whisper runs whisper.cpp's whisper-cli once per transcript, on the CPU.
 type Whisper struct{ Path, Model, language string }
 
+// The helper runs from /. Prefix relative paths without cleaning them.
+// In link/../file the kernel resolves link before stepping up a directory.
+func fromCWD(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return cwd + "/" + path, nil
+}
+
 // NewWhisper checks an installed CLI and a local model. An empty path looks
 // for whisper-cli on PATH. Nothing is downloaded.
 func NewWhisper(path, model, lang string) (Whisper, error) {
@@ -92,19 +104,46 @@ func NewWhisper(path, model, lang string) (Whisper, error) {
 	}
 	path, err := exec.LookPath(path)
 	if err == nil {
-		path, err = filepath.Abs(path)
+		path, err = fromCWD(path)
 	}
 	if err != nil {
 		return Whisper{}, errors.New("whisper-cli not found. Install whisper.cpp yourself or pass --whisper with its path")
 	}
-	model, err = filepath.Abs(model)
+	model, err = fromCWD(model)
 	if err != nil {
 		return Whisper{}, err
 	}
-	if info, err := os.Stat(model); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+	f, err := openRegular(model)
+	if err != nil {
 		return Whisper{}, errors.New("the model is not a readable file. Pass --model with a whisper.cpp model you downloaded")
 	}
+	f.Close()
 	return Whisper{Path: path, Model: model, language: lang}, nil
+}
+
+// O_PATH pins the target without invoking a device driver or pairing with
+// a FIFO writer. Reopen only the verified inode, never the name.
+func openRegular(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size <= 0 {
+		return nil, errors.New("expected a nonempty regular file")
+	}
+	return os.Open(fmt.Sprintf("/proc/self/fd/%d", fd))
+}
+
+// ReadWAVFile validates a local regular file before reading any samples.
+func ReadWAVFile(path string) (Audio, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return Audio{}, errors.New("the WAV input must be a readable regular file")
+	}
+	defer f.Close()
+	return ReadWAV(f)
 }
 
 // Transcribe implements Transcriber. The audio is handed over in an
@@ -133,7 +172,8 @@ func (w Whisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	cmd.ExtraFiles = []*os.File{file}
 	out, logs := &capture{max: 64 << 10}, &tail{}
 	cmd.Stdout, cmd.Stderr = out, logs
-	_, err = run(limited, nil, cmd)
+	cmd.Dir = "/"
+	_, err = procgroup.Run(limited, cmd, nil, 0)
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
@@ -160,53 +200,6 @@ func environment(names ...string) []string {
 		}
 	}
 	return env
-}
-
-// run owns cmd's whole process group. Closing finish asks it to flush and
-// exit; ctx kills it. Nothing in the group outlives the call.
-func run(ctx context.Context, finish <-chan struct{}, cmd *exec.Cmd) (finished bool, err error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	// The kernel ties Pdeathsig to the thread that started the child, so
-	// keep that thread until the child is gone. This closes the microphone
-	// even when AFK itself is killed.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	cmd.Dir = "/"
-	cmd.WaitDelay = flushLimit
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := cmd.Start(); err != nil {
-		return false, err
-	}
-	pid := cmd.Process.Pid
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		// Leave the leader unreaped so its group ID can't be reused
-		// before the group is killed below.
-		for unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil) == unix.EINTR {
-		}
-	}()
-	var force <-chan time.Time
-wait:
-	for {
-		select {
-		case <-exited:
-			break wait
-		case <-ctx.Done():
-			break wait
-		case <-force:
-			break wait
-		case <-finish:
-			finish, finished = nil, true
-			_ = unix.Kill(-pid, unix.SIGINT)
-			force = time.After(flushLimit)
-		}
-	}
-	_ = unix.Kill(-pid, unix.SIGKILL)
-	<-exited
-	return finished, cmd.Wait()
 }
 
 // outcome omits program output and paths, which could carry private text.

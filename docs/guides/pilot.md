@@ -36,7 +36,9 @@ You need a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and us
 4. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
 5. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
 
-With `auto`, AFK ranks eligible routes using task benchmarks and available plan headroom. Discovery can use the network. The request goes to the reviewed CLI only after approval. Plans consume subscription allowance, free remote services still see the prompt and a gateway sees text sent through it. Pilot excludes metered and extra usage, checks the route again at launch and stops on a change or failure. Start a new run for a fresh review.
+With `auto`, AFK uses its **quick** task ranking for short notes. This favors lighter models and eligible free routes while considering benchmarks and plan headroom. The current quick ranking uses standard coding scores as a proxy. It has no dedicated writing-quality benchmark. Check the proposed effort and cost before you approve.
+
+Discovery can use the network. The request goes to the reviewed CLI only after approval. Plans consume subscription allowance, free remote services still see the prompt and a gateway sees text sent through it. Pilot excludes metered and extra usage, checks the route again at launch and stops on a change or failure. Start a new run for a fresh review. On Linux, Stop also interrupts the CLI’s process group. It cannot stop a process that detached from the group or recall work already accepted by a provider.
 
 Exact text with no model and `auto` both use fixed insert and preview steps. No model sees the document or gets a follow-up request. Even with an Ollama planner, neither your wording nor a generated note goes into planning prompts.
 

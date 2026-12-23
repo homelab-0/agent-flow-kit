@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,15 @@ func TestReadWAV(t *testing.T) {
 
 // The package must stay unable to open a connection of its own.
 func TestNoNetworkImports(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	// Inspect both voice and its only shared AFK dependency. The process
+	// helper itself must stay independent of configuration and routing.
+	checkOffline(t, ".", "github.com/homelab-0/agent-flow-kit/internal/procgroup")
+	checkOffline(t, "../../procgroup", "")
+}
+
+func checkOffline(t *testing.T, dir, allowed string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,14 +117,15 @@ func TestNoNetworkImports(t *testing.T) {
 		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), e.Name(), nil, parser.ImportsOnly)
+		file := filepath.Join(dir, e.Name())
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, i := range f.Imports {
 			path := strings.Trim(i.Path.Value, `"`)
-			if path == "net" || strings.HasPrefix(path, "net/") || strings.Contains(path, "agent-flow-kit") {
-				t.Error(e.Name(), "imports", path)
+			if path == "net" || strings.HasPrefix(path, "net/") || strings.Contains(path, "agent-flow-kit") && path != allowed {
+				t.Error(file, "imports", path)
 			}
 		}
 	}

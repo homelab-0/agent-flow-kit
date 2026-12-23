@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +22,9 @@ func voiceFixture(t *testing.T) (dir, model, wav string) {
 	dir = t.TempDir()
 	model, wav = filepath.Join(dir, "model.bin"), filepath.Join(dir, "in.wav")
 	write := func(path, body string, mode os.FileMode) {
+		if mode == 0755 {
+			body = strings.Replace(body, "#!/bin/sh\n", "#!/bin/sh\n[ \"$(ulimit -c)\" = 0 ] || exit 42\n", 1)
+		}
 		if err := os.WriteFile(path, []byte(body), mode); err != nil {
 			t.Fatal(err)
 		}
@@ -46,11 +50,33 @@ func TestPilotVoiceFile(t *testing.T) {
 	if _, err := os.Stat(dir + "/recorder"); err == nil {
 		t.Error("file input opened the recorder")
 	}
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if got := pilotCmd([]string{"voice", "--model", model, "--wav", wav}, closed, &errs); got != 1 || !strings.Contains(errs.String(), "could not write") {
+		t.Error("lost transcript reported as success", got, errs.String())
+	}
 	fifo := dir + "/fifo"
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	_, slave := writerPTY(t)
+	defer unix.Close(slave)
+	pty := "/proc/self/fd/" + strconv.Itoa(slave)
+	watch, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(watch)
+	for _, name := range []string{fifo, pty} {
+		if _, err := unix.InotifyAddWatch(watch, name, unix.IN_OPEN); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, args := range [][]string{
+		{"--wav", pty},
 		{"--wav", model}, {"--wav", fifo}, {"--wav", dir}, {"--wav", dir + "/none"}, {"--wav", wav, "--whisper", dir + "/none"},
 	} {
 		out.Reset()
@@ -59,6 +85,9 @@ func TestPilotVoiceFile(t *testing.T) {
 		if got != 1 || out.Len() > 0 || !strings.Contains(errs.String(), voiceFallback) {
 			t.Error(args, got, out.String(), errs.String())
 		}
+	}
+	if _, err := unix.Read(watch, make([]byte, 4096)); err != unix.EAGAIN {
+		t.Fatalf("unexpected open of a FIFO or terminal: %v", err)
 	}
 }
 
@@ -98,6 +127,9 @@ func TestPilotVoiceSession(t *testing.T) {
 		{name: "limit", consent: "code", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "decline", consent: "\n", want: "The microphone was not opened."},
 		{name: "prompt", consent: "\n", want: "The microphone was not opened."},
+		{name: "no-signals", want: "The microphone was not opened."},
+		{name: "remapped-interrupt", want: "The microphone was not opened."},
+		{name: "remapped-suspend", want: "The microphone was not opened."},
 		{name: "wrong answer", consent: "record\n", want: "The microphone was not opened."},
 		{name: "interrupt consent", consent: "\x03", want: "The microphone was not opened."},
 		{name: "interrupt", consent: "code", finish: "\x03", want: "The recording was discarded.", recorded: true},
@@ -116,6 +148,24 @@ func TestPilotVoiceSession(t *testing.T) {
 			master, fd := writerPTY(t)
 			slave := os.NewFile(uintptr(fd), "private-tty")
 			defer slave.Close()
+			unsupported := tc.consent == ""
+			if unsupported {
+				attr, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch tc.name {
+				case "no-signals":
+					attr.Lflag &^= unix.ISIG
+				case "remapped-interrupt":
+					attr.Cc[unix.VINTR] = 0
+				case "remapped-suspend":
+					attr.Cc[unix.VSUSP] = 0
+				}
+				if err := unix.IoctlSetTermios(fd, unix.TCSETS, attr); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPilotVoiceSession$")
@@ -147,7 +197,11 @@ func TestPilotVoiceSession(t *testing.T) {
 				until("or press Enter to cancel › ")
 				send("~/model.bin\n")
 			}
-			until("to record or press Enter to cancel › ")
+			if unsupported {
+				until("Pilot needs a terminal")
+			} else {
+				until("to record or press Enter to cancel › ")
+			}
 			if _, err := os.Stat(dir + "/recorder"); err == nil || strings.Contains(text, "MICROPHONE ON") {
 				t.Fatal("microphone opened before consent")
 			}
@@ -162,7 +216,7 @@ func TestPilotVoiceSession(t *testing.T) {
 				if !strings.Contains(text, "● MICROPHONE ON") {
 					t.Error("no recording signal", text)
 				}
-			} else {
+			} else if !unsupported {
 				send(tc.consent)
 			}
 			until(tc.want)

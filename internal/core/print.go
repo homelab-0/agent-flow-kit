@@ -630,7 +630,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	} else {
-		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
+		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line, req.Where == "pilot")
 	}
 	if rawLine != nil {
 		for _, l := range lred.Flush() {
@@ -661,13 +661,24 @@ const (
 	maxStderr = 64 << 10
 )
 
+func defaultHeadless(ctx context.Context, argv []string) (*exec.Cmd, func() error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
+	return cmd, cmd.Run
+}
+
 // execHeadless runs argv with stdin on /dev/null and its output captured.
 // Cancelling ctx (Ctrl-C) interrupts the CLI and waits a little for it.
 // line, when set, is given each line of its output as it is printed.
 // started is whether the CLI's process was started at all: false for a
 // binary that could not be run, or a run cancelled before it began.
-func execHeadless(ctx context.Context, argv, env []string, dir string, line func([]byte)) (out, errOut []byte, exit int, started bool) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+func execHeadless(ctx context.Context, argv, env []string, dir string, line func([]byte), pilot bool) (out, errOut []byte, exit int, started bool) {
+	command := defaultHeadless
+	if pilot {
+		command = pilotHeadless
+	}
+	cmd, run := command(ctx, argv)
 	cmd.Env, cmd.Dir = env, dir
 	var stdout, stderr capped
 	stdout.max, stderr.max = maxStdout, maxStderr
@@ -679,9 +690,7 @@ func execHeadless(ctx context.Context, argv, env []string, dir string, line func
 		cmd.Stdout = tee
 		defer tee.flush()
 	}
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := run()
 	if err == nil {
 		return stdout.Output(), stderr.Bytes(), 0, true
 	}

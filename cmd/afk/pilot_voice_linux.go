@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +20,7 @@ const voiceFallback = "To type instead, run afk pilot."
 
 func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	// Suspending AFK would leave the microphone open, so Ctrl+Z cancels too.
-	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGTSTP)
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGTSTP, syscall.SIGQUIT)
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
@@ -29,6 +28,14 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		fmt.Fprintf(errs, "afk pilot voice: %v.\n%s\n", err, voiceFallback)
 		return 1
 	}
+	// Voice runs as a standalone CLI. Suppress ordinary core files here
+	// and in both helpers. Privileged crash collectors can ignore this.
+	var original unix.Rlimit
+	if unix.Getrlimit(unix.RLIMIT_CORE, &original) != nil ||
+		unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Max: original.Max}) != nil {
+		return fail(errors.New("could not disable core files for voice"))
+	}
+	defer unix.Setrlimit(unix.RLIMIT_CORE, &original)
 	if o.wav != "" {
 		whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
 		if err != nil {
@@ -39,7 +46,9 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprintln(errs, "Local transcript. It may be wrong. Check it before use.")
-		fmt.Fprintln(out, text)
+		if _, err := fmt.Fprintln(out, text); err != nil {
+			return fail(errors.New("could not write the transcript"))
+		}
 		return 0
 	}
 	recorder, err := voice.FindRecorder()
@@ -66,7 +75,7 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 			if err != nil {
 				return fail(errors.New("enter an absolute model path"))
 			}
-			path = filepath.Join(home, rest)
+			path = home + "/" + rest // preserve symlink/.. traversal
 		}
 		o.model = path
 	}
@@ -74,33 +83,25 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	return voiceSession(ctx, tty, recorder, whisper)
+	return voiceSession(parent, ctx, tty, recorder, whisper)
 }
 
 // Opening a FIFO or device must not block or have side effects.
 func transcribeFile(ctx context.Context, t voice.Transcriber, path string) (string, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return "", errors.New("could not open the WAV file")
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("the WAV input must be a regular file")
-	}
-	audio, err := voice.ReadWAV(f)
+	audio, err := voice.ReadWAVFile(path)
 	if err != nil {
 		return "", err
 	}
 	return voice.Transcribe(ctx, t, audio)
 }
 
-func voiceSession(ctx context.Context, tty *writerTerminal, recorder voice.Recorder, whisper voice.Whisper) int {
+func voiceSession(ctx, prompt context.Context, tty *writerTerminal, recorder voice.Recorder, whisper voice.Whisper) int {
 	report := func(s string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 		defer cancel()
 		tty.message(ctx, s)
 	}
-	if !tty.confirm(ctx, fmt.Sprintf("Pilot · Voice · one recording, transcribed on this computer\n"+
+	if !tty.confirm(prompt, fmt.Sprintf("Pilot · Voice · one recording, transcribed on this computer\n"+
 		"Recorder     %q\nTranscriber  %q\nModel        %q\n"+
 		"The default microphone opens for up to %d seconds. AFK uploads and saves nothing.\n"+
 		"The transcript stays in terminal scrollback.",
@@ -113,8 +114,10 @@ func voiceSession(ctx context.Context, tty *writerTerminal, recorder voice.Recor
 		report(fmt.Sprintf("Recorded %.1f seconds. Transcribing on the CPU. Ctrl+C cancels.", audio.Duration().Seconds()))
 		var text string
 		if text, err = voice.Transcribe(ctx, whisper, audio); err == nil {
-			report("\nTranscript (may be wrong)\n  " + text + "\n\nNothing was sent or saved. Check the text, then copy what you want.")
-			return 0
+			if tty.message(ctx, "\nTranscript (may be wrong)\n  "+text+"\n\nNothing was sent or saved. Check the text, then copy what you want.") {
+				return 0
+			}
+			err = errors.New("could not display the transcript")
 		}
 	}
 	if errors.Is(err, context.Canceled) {

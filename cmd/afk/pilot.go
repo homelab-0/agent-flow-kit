@@ -274,6 +274,10 @@ func openPilot(ctx context.Context) (string, error) {
 }
 
 func pilotReview(parent *core.Core) pilot.Review {
+	return pilotTaskReview(parent, "")
+}
+
+func pilotTaskReview(parent *core.Core, task string) pilot.Review {
 	// Apply the existing config override only to this Core. Both the
 	// review and the fresh launch decision must rank eligible routes
 	// without a metered model crowding out an available plan.
@@ -288,7 +292,7 @@ func pilotReview(parent *core.Core) pilot.Review {
 		return parent.Getenv(name)
 	}
 	return func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
-		flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
+		flags := engine.RouteFlags{Task: task, Perm: "answer", NotYourPin: true}
 		if local {
 			flags.Pools = &engine.PoolLimits{Only: []string{router.LocalPool}}
 		}

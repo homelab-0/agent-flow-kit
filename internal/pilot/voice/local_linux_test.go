@@ -139,6 +139,33 @@ func model(t *testing.T, dir string) string {
 	return path
 }
 
+func TestWhisperPreservesParentAfterSymlink(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll("trusted/nested", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("trusted/nested", "link"); err != nil {
+		t.Fatal(err)
+	}
+	script(t, ".", "whisper", "echo wrong-executable")
+	script(t, "trusted", "whisper", `cat "$2"`)
+	for _, name := range []string{"model", "trusted/model"} {
+		if err := os.WriteFile(name, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, prefix := range []string{"link/../", dir + "/link/../"} {
+		w, err := NewWhisper(prefix+"whisper", prefix+"model", "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Transcribe(t.Context(), w, tone(time.Second)); err != nil || got != "trusted/model" {
+			t.Errorf("wrong executable or model: %q, %v", got, err)
+		}
+	}
+}
+
 func TestWhisper(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("OPENAI_API_KEY", "secret")
@@ -231,6 +258,14 @@ func TestUnavailable(t *testing.T) {
 	for _, bad := range []string{"", dir, fifo, filepath.Join(dir, "missing")} {
 		if _, err := NewWhisper("", bad, "en"); err == nil {
 			t.Error("accepted model", bad)
+		}
+	}
+	if err := os.Chmod(m, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Access(m, unix.R_OK); err == unix.EACCES {
+		if _, err := NewWhisper("", m, "en"); err == nil {
+			t.Error("accepted unreadable model")
 		}
 	}
 	for _, bad := range []string{"", "--help", "en us", "EN"} {

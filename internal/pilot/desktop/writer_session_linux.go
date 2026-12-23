@@ -82,8 +82,12 @@ func ComposeWriterAFK(parent context.Context, review pilot.Review, request strin
 		default:
 			return "", ErrDenied
 		}
-		send := fmt.Sprintf("Send one AFK request?\nHarness: %s\nModel: %s\nDestination: %s\nCost: %s\nExact prompt: %s",
-			quoteWriterText(offer.Harness), quoteWriterText(offer.Model), quoteWriterText(offer.Destination), cost, quoteWriterText(prompt))
+		effort := offer.Effort
+		if effort == "" {
+			effort = "harness default"
+		}
+		send := fmt.Sprintf("Send one AFK request?\nHarness: %s\nModel: %s\nEffort: %s\nDestination: %s\nCost: %s\nExact prompt: %s",
+			quoteWriterText(offer.Harness), quoteWriterText(offer.Model), quoteWriterText(effort), quoteWriterText(offer.Destination), cost, quoteWriterText(prompt))
 		if !ui.Confirm(ctx, send, "send", "") || !ui.Message(ctx, "Drafting once. Writer is still closed.") {
 			return "", ErrDenied
 		}

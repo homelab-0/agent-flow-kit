@@ -492,7 +492,7 @@ func TestWriterAFKApproval(t *testing.T) {
 					return pilot.Offer{}, private
 				}
 				return pilot.Offer{
-					Harness: "stub", Model: "model\x1b[2J", Destination: "stub.example", Cost: tc.cost,
+					Harness: "stub", Model: "model\x1b[2J", Effort: "high", Destination: "stub.example", Cost: tc.cost,
 					Run: func(ctx context.Context) (string, error) {
 						runs++
 						if strings.Join(approvals, " ") != "test send" {
@@ -535,7 +535,7 @@ func TestWriterAFKApproval(t *testing.T) {
 					case "test":
 						return true
 					case "send":
-						for _, want := range []string{"stub", "model\\x1b[2J", "stub.example", tc.cost, quoteWriterText(prompt)} {
+						for _, want := range []string{"stub", "model\\x1b[2J", `Effort: "high"`, "stub.example", tc.cost, quoteWriterText(prompt)} {
 							if !strings.Contains(msg, want) || strings.Contains(msg, "\x1b") {
 								t.Fatal("unsafe or incomplete review", msg)
 							}

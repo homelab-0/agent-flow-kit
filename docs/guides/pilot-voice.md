@@ -28,7 +28,7 @@ afk pilot voice
 2. Wait for **● RECORDING**, then speak. Press Enter to finish. Recording stops by itself after 30 seconds and what you said so far is transcribed.
 3. Read the transcript. Copy the parts you want.
 
-Ctrl+C or Ctrl+Z cancels at any point and discards the recording. Typing anything before Enter while recording discards it too. **○ Microphone off** appears once the recorder has exited.
+Ctrl+C or Ctrl+Z cancels at any point and discards the recording. Entering text and pressing Enter while recording also discards it. Typing without pressing Enter does not cancel automatic transcription at the time limit. **○ Microphone off** appears once the recorder has exited. Use a terminal with standard line input and signal keys.
 
 The recorder uses your default PipeWire source. Recording needs a real terminal for input and output, so the transcript can't be piped straight into another command.
 
@@ -52,9 +52,9 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 ## Privacy and limits
 
 - AFK opens no network connection for voice and calls no provider. It starts `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
-- Audio stays in memory. AFK passes it to whisper.cpp through an anonymous memory file, so no recording is written to disk by AFK. The system can still swap memory.
+- AFK passes audio to whisper.cpp through an anonymous memory file and sets the soft core file size limit to zero for the command and both helpers. AFK writes no recording to disk. System swap and privileged crash collectors can still retain memory.
 - AFK keeps no transcript or history. The text does stay in your terminal's scrollback.
-- Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this.
+- Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.
 - AFK asks whisper.cpp not to use a GPU (`--no-gpu`). Transcription stops after two minutes.
 - Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters, but it can't tell whether the words are right. Check names, numbers and commands before you use them.
 
