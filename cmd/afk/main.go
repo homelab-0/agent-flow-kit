@@ -151,6 +151,8 @@ func run(argv []string) int {
 			return runsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "race":
 			return raceCmd(argv[1:], os.Stdin, os.Stdout, os.Stderr)
+		case "pilot":
+			return pilotCmd(argv[1:], os.Stdout, os.Stderr)
 		case "autopilot":
 			return autopilotCmd(argv[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "bg":
@@ -1673,7 +1675,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // helpCommands are the commands afk help <command> and <command> ...
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
-	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "autopilot", "bg", "queue", "sessions", "resume", "attach", "logos",
+	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "pilot", "autopilot", "bg", "queue", "sessions", "resume", "attach", "logos",
 	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state", "local", "hermes"}
 
 // flatHelp are the commands whose subcommands have no help of their own:

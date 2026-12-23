@@ -1063,6 +1063,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	s.hostRows(st, add, v.Edit)
 	s.webRows(st, add, v.Edit)
+	add(pilotOpenKey, "text companion")
+	v.Edit[pilotOpenKey] = tui.ConfigEdit{Action: "open it", Confirm: "Open Pilot in your browser? Review each route before sending. Quit in Pilot to close it."}
 	add("session.follow", yes[st.SessionFollow])
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("runs.titles", yes[st.RunTitles])
@@ -1873,6 +1875,9 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	}
 	if key == hostServiceKey {
 		return s.setHostService(value)
+	}
+	if key == pilotOpenKey {
+		return openPilot(ctx)
 	}
 	if key == webOpenKey {
 		return s.openWeb(ctx)

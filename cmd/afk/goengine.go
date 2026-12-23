@@ -44,6 +44,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk keys [add|set|rotate|revoke]   AFK's own API keys, for afk serve
   afk serve [--listen host:port]     AFK as a model API for gateways
   afk host [start|stop|status ...]   AFK in the background: queued runs, usage readings
+  afk pilot [--print]                open a floating text companion in your browser
   afk web [open|status|signout]      the web UI, served by afk host
   afk secret [ls|set|rm|doctor ...]  AFK's secret store: keychain or vault
   afk acp [--mode edits]             AFK as an agent for an editor (ACP)

@@ -14,26 +14,27 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
+func stubLocalEndpoint() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.15.0"}`)
+		case "/api/tags", "/api/ps":
+			io.WriteString(w, `{"models":[{"name":"local-test","context_length":32768}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["completion","tools"]}`)
+		case "/v1/messages":
+			w.WriteHeader(400)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
 // Two independent engines advertise the same ID. Check the actual
 // launch environment and session arguments, not just the route label.
 func TestLocalEndpointRollover(t *testing.T) {
-	serve := func() *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/api/version":
-				io.WriteString(w, `{"version":"0.15.0"}`)
-			case "/api/tags", "/api/ps":
-				io.WriteString(w, `{"models":[{"name":"local-test","context_length":32768}]}`)
-			case "/api/show":
-				io.WriteString(w, `{"capabilities":["completion","tools"]}`)
-			case "/v1/messages":
-				w.WriteHeader(400)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-	}
-	one, two := serve(), serve()
+	one, two := stubLocalEndpoint(), stubLocalEndpoint()
 	defer one.Close()
 	defer two.Close()
 	cfg := func(urls ...string) string {

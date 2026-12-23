@@ -601,6 +601,16 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	toml := "[[server]]\nname = \"gh\"\nurl = \"https://mcp.example/gh\"\nbearer = \"afk:mcp.gh\"\nharnesses = [\"claude\"]\n"
+	toml += `
+[[server]]
+name="remote"
+url="https://mcp.example/remote"
+bearer="env:REMOTE_TOKEN"
+[[server]]
+name="tools"
+command=["tool"]
+env=["TOOL_SECRET","PATH","ANTHROPIC_AUTH_TOKEN"]
+`
 	if err := os.WriteFile(filepath.Join(dir, "mcp.toml"), []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +623,7 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(state, []byte(`{"managed":{"claude/gh":{"hash":"x"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(state, []byte(`{"managed":{"claude/gh":{"hash":"x"},"claude/remote":{"hash":"x"},"claude/tools":{"hash":"x"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p, err := c.LaunchPlan(context.Background(), r, "interactive", "", nil, "")
@@ -629,6 +639,24 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 	env, err := launch.ResolveRefs(context.Background(), []string{"PATH=/bin"}, p.EnvRef, c.Home)
 	if err != nil || !slices.Contains(env, "AFK_MCP_GH_TOKEN=ghp-stored") {
 		t.Fatalf("env %v %v", env, err)
+	}
+	// Answer-only runs must neither fetch nor inherit the synced token.
+	answer, err := c.LaunchPlan(t.Context(), r, "print", "answer", nil, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := answer.EnvRef["AFK_MCP_GH_TOKEN"]; ok || !slices.Contains(answer.EnvUnset, "AFK_MCP_GH_TOKEN") {
+		t.Fatal("MCP credential available in answer mode")
+	}
+	for _, name := range []string{"REMOTE_TOKEN", "TOOL_SECRET"} {
+		if !slices.Contains(answer.EnvUnset, name) || slices.Contains(p.EnvUnset, name) {
+			t.Error("wrong MCP environment handling for", name)
+		}
+	}
+	for _, name := range []string{"PATH", "ANTHROPIC_AUTH_TOKEN"} {
+		if slices.Contains(answer.EnvUnset, name) {
+			t.Error("removed CLI input", name)
+		}
 	}
 	// A CLI the server isn't for gets nothing.
 	if got := c.mcpTokenRefs("codex"); len(got) != 0 {

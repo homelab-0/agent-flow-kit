@@ -246,7 +246,7 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 		rows, confirm := map[string]string{}, map[string]string{}
 		for _, r := range v.Rows {
 			rows[r[0]] = r[1]
-			if e, ok := v.Edit[r[0]]; ok && e.Action != "" {
+			if e, ok := v.Edit[r[0]]; ok && e.Action != "" && strings.HasPrefix(r[0], "instructions") {
 				confirm[r[0]], token[r[0]] = e.Confirm, e.Token
 			}
 		}

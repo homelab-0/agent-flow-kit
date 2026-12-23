@@ -875,7 +875,11 @@ func (r *Router) Select(in Input) Route {
 				continue
 			}
 		}
-		if v := probe.UnavailableModels[c.Model]; v != nil && v != false {
+		endpoint := c.engineURL
+		if c.RequiresGateway {
+			endpoint = in.GatewayURL
+		}
+		if v := probe.UnavailableModels[ModelSignalKey(c.Model, endpoint)]; v != nil && v != false {
 			continue
 		}
 		// Reviewer floor: no free or local model reviews work that may

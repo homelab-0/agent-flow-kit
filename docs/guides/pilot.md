@@ -1,0 +1,30 @@
+# AFK Pilot
+
+Use Pilot to rewrite a paragraph, explain an error or summarize notes while you work in another app. Each request gets one text answer. You choose the text to share and see who would answer before you send it.
+
+## Try it
+
+1. Run `afk pilot` and keep the terminal open. You can also open **Config → Web UI → Open AFK Pilot** in `afk status`. A launch from the control panel runs independently of the terminal.
+2. Choose **Float** to keep Pilot above other windows. The button appears in browsers with [Document Picture-in-Picture](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API). Leave the original tab open. On tiling desktops, placement depends on your compositor’s picture-in-picture rules. Closing the floating window returns your work to that tab. The tab works on its own too.
+3. Paste a short error message and choose **Explain**, or type your own question. Enter reviews the route. Shift+Enter adds a line. Use up to 16 KiB of text.
+4. Check the message, destination, model and cost. **Edit** takes you back. **Try local** reviews a new route. **Send once** starts the approved task. A review expires after five minutes.
+5. **Copy** a useful answer. **New request** starts fresh. **Edit request** reuses your original text without including the answer.
+
+**Stop** or Escape cancels a pending review or run. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
+
+## What can leave this machine?
+
+- Pilot takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
+- Review uses AFK's normal model, account and availability checks. It sends no task to a model. A plan route consumes subscription allowance when you send. A free remote route still shares text with its provider. A gateway sees text sent through it. Pilot refuses routes marked metered, extra usage or unknown cost, even when metered routing is enabled elsewhere.
+- Native Codex requires a confirmed ChatGPT sign-in. Pilot skips native Claude routes with custom endpoint, billing or cloud-provider overrides. Configure a separate gateway for a custom endpoint. Check the CLI’s own subscription and overage settings too. AFK can only check [what the harness reports](pools.md).
+- **Local only** limits the model endpoint to a loopback engine. Currently this needs Claude Code as the harness and an eligible [local engine](local-models.md). AFK uses separate local settings without the plan login. The switch stays on across requests in that window. Discovery and the CLI itself can still use the network.
+- AFK starts the approved CLI in answer mode in an empty temporary folder, with tools, MCP and skills off. Only compatible CLIs and versions qualify. Each run rechecks the destination and cost. A changed route requires a new review. Failure never sends the same request to a second model.
+- Pilot uses your user-level AFK configuration. The folder you launched from supplies no project context or project rules. Use the [composer](route-card.md) for repository work. AFK records route and timing metadata in `afk runs` for launched tasks, without the prompt, answer or a resume ID. CLI and provider retention policies still apply.
+
+## Connection and troubleshooting
+
+Pilot ships inside the AFK binary. It starts a temporary local listener only when opened, independent of `afk host` and `web.enabled`. Its page has no access to the host settings or queue. The launch link works once for two minutes. Keep it private. The session expires after 30 minutes without a request. If Pilot cannot confirm a shutdown, use Quit again or stop the launching process. Reviews time out after one minute and runs after ten.
+
+- If the browser doesn't open, run `afk pilot --print` and paste the private link into a browser on this computer. Use the same option to choose a different browser for Float.
+- If a route is unavailable, check `afk harness` and `afk local engines`. Local only never falls back to a plan. Check the model before approving a new route.
+- Pilot is separate from [Autopilot](autopilot.md), which runs verified coding tasks in worktrees.

@@ -41,6 +41,8 @@ Tests run offline and never start a real agent CLI or contact a provider: CLIs a
 
 Linux CI also runs the compiled binary against two offline CLIs in a temporary Git checkout. It counts exact launches, checks that preview starts nothing, and compares the prediction with the live decision after three successes and three misses. Autopilot tests also verify the zero-start baseline, bounded retries, task history and consensus exclusions. Run it locally with `python3 cmd/afk/testdata/consensus_smoke.py /tmp/afk` after building the binary.
 
+The optional Pilot browser smoke test needs Linux, Chromium, Node 22+ and `playwright-core` on the development machine. Run `node internal/pilot/testdata/browser.cjs /tmp/afk`. Set `CHROME_BIN` if Chromium is outside `/usr/bin/chromium`. It exercises the embedded page, including Float where supported, in an isolated browser with a temporary fake CLI. End users need no Playwright packages.
+
 CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, macOS and Windows for every pull request, runs `staticcheck` and `govulncheck`, and builds and vets `cmd/afk` for Linux, macOS and Windows on amd64 and arm64. Most tests stand in for the vendor CLIs with shell stubs and check unix file modes, so on Windows CI runs only the packages that don't depend on either (the list is in the workflow) plus the worktree round trip. When you make a package's tests portable, add it to that list. Run `staticcheck ./...` before pushing; its settings are in `staticcheck.conf`.
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.

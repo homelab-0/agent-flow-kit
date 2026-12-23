@@ -246,17 +246,39 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	// starts (secrets.go).
 	for k, v := range c.mcpTokenRefs(h) {
 		if _, taken := refs[k]; !taken {
-			if refs == nil {
-				refs = map[string]string{}
+			// Answer mode disables the CLI's own MCP servers. Drop
+			// inherited token variables too, but never look up their
+			// values. A gateway's own credential remains in refs.
+			if ran != "answer" {
+				if refs == nil {
+					refs = map[string]string{}
+				}
+				refs[k] = v
 			}
-			refs[k] = v
 			if !slices.Contains(unset, k) {
 				unset = append(unset, k)
 			}
 		}
 	}
 	// AFK's own secrets stay out of the CLI's environment (secrets.go).
-	for _, n := range c.ownSecretVars(h) {
+	secretConsumer := h
+	if ran == "answer" {
+		secretConsumer = "" // No synced server needs a benchmark key.
+		// A synced server may instead read its bearer or stdio secrets
+		// directly from the parent environment. Keep the CLI's own login,
+		// home and executable lookup. BuildEnv copies gateway sources
+		// before removing them and applies the route's own values last.
+		for name := range c.mcpEnvVars(h) {
+			switch strings.ToUpper(name) {
+			case "HOME", "PATH", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME":
+				continue
+			}
+			if gatewayKeyVarOK(strings.ToUpper(name)) && !slices.Contains(unset, name) {
+				unset = append(unset, name)
+			}
+		}
+	}
+	for _, n := range c.ownSecretVars(secretConsumer) {
 		if !slices.Contains(unset, n) {
 			unset = append(unset, n)
 		}
