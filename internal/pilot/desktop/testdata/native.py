@@ -53,18 +53,15 @@ def run(scenario, app, decoy):
     bound = controls(app.pid)
     assert bound[1].get_name() == "Draft" and bound[2].get_name() == "Preview"
     assert focused(decoy.pid) and values(bound) == ("", "")
-    revision, previous = 0, None
+    applied = {}
     def read():
-        nonlocal revision, previous
         assert app.poll() is None and decoy.poll() is None
         assert controls(app.pid) == bound
         assert focused(decoy.pid) and values(controls(decoy.pid)) == ("", "")
         current = values(bound)
-        if current != previous:
-            revision += 1
-            previous = current
+        revision = int(bound[0].get_description())
         return dict(Target=dict(Process=str(app.pid), Window="frame", Field="entry", Button="preview"),
-                    Revision=revision, Eligible=True, Draft=current[0], Preview=current[1])
+                    Revision=revision, AppliedID=applied.get(revision, ""), Eligible=True, Draft=current[0], Preview=current[1])
 
     posts, observations = [], 0
     with subprocess.Popen(["/controller", scenario], text=True, stdin=subprocess.PIPE,
@@ -83,23 +80,29 @@ def run(scenario, app, decoy):
             posts.append(step["Action"])
             if posts == ["set_draft"]:
                 assert bound[1].set_text_contents(TEXT)
+                if scenario == "restore":
+                    assert bound[1].set_text_contents("Manual edit")
+                    assert bound[1].set_text_contents(TEXT)
             else:
                 assert posts == ["set_draft", "preview"]
                 button = bound[2]
                 assert button.get_n_actions() == 1 and button.get_action_name(0) == "click"
                 assert button.do_action(0)
+            # Only the immediately following revision can be ours. No
+            # other processes may interact with these sandbox windows.
+            applied[step["Before"]["Revision"] + 1] = step["ID"]
         else:
             raise AssertionError("controller terminated without a receipt")
         assert controller.wait(timeout=2) == 0
     want = {"success": (TEXT, TEXT), "noop": (TEXT, ""), "stop": (TEXT, ""),
-            "drift": ("Manual edit", "")}[scenario]
-    assert len(posts) == {"drift": 0, "stop": 1}.get(scenario, 2)
+            "drift": ("Manual edit", ""), "restore": (TEXT, "")}[scenario]
+    assert len(posts) == {"drift": 0, "stop": 1, "restore": 1}.get(scenario, 2)
     read()
     assert values(bound) == want
     print("PASS", scenario, posts, "foreground untouched")
 
 
-for case in ("success", "stop", "drift", "noop"):
+for case in ("success", "stop", "drift", "restore", "noop"):
     def launch(title):
         child = subprocess.Popen([sys.executable, "-I", "/lab/view.py", title, case])
         for _ in range(80):

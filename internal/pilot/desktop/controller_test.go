@@ -44,6 +44,7 @@ func (f *fixture) TryPost(_ context.Context, step Step) error {
 		return ErrTarget
 	}
 	f.s.Revision++
+	f.s.AppliedID = step.ID
 	switch step.Action {
 	case SetDraft:
 		f.s.Draft = step.Draft
@@ -172,6 +173,17 @@ func TestApprovalBoundToFreshObservation(t *testing.T) {
 
 func TestNoReplayAfterUncertainPost(t *testing.T) {
 	for name, post := range map[string]func(*fixture, Step) error{
+		"manual match": func(f *fixture, s Step) error {
+			f.s.Draft = s.Draft
+			f.s.Revision++
+			return nil
+		},
+		"edit restored before readback": func(f *fixture, s Step) error {
+			f.s.Draft = s.Draft
+			f.s.Revision += 3
+			f.s.AppliedID = s.ID
+			return nil
+		},
 		"lost ack":          func(f *fixture, s Step) error { f.s.Draft = s.Draft; return errors.New("details") },
 		"false ack":         func(f *fixture, s Step) error { f.s.Revision++; return nil },
 		"old revision":      func(f *fixture, s Step) error { f.s.Draft = s.Draft; return nil },
@@ -196,6 +208,7 @@ func TestDelayedReadbackDoesNotRepost(t *testing.T) {
 	f.read = func(f *fixture) error {
 		if f.seen == 4 {
 			f.s.Preview = draft
+			f.s.AppliedID = f.posts[0].ID
 			f.s.Revision++
 		}
 		return nil

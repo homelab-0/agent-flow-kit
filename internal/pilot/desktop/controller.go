@@ -36,10 +36,13 @@ type Target struct {
 
 // Snapshot is local. Eligible means the adapter still has permission, a
 // functioning stop path and unique, non-sensitive, disposable controls.
-// Revision changes on relevant edits, including edit-then-restore.
+// Revision increments once per relevant effect, including each manual
+// edit. AppliedID is the adapter's attribution of this revision to a
+// dispatched step, empty on manual or ambiguous changes.
 type Snapshot struct {
 	Target         Target
 	Revision       uint64
+	AppliedID      string
 	Eligible       bool
 	Draft, Preview string
 }
@@ -251,6 +254,8 @@ func verify(parent context.Context, a Adapter, step Step) (Snapshot, error) {
 	tick := time.NewTicker(40 * time.Millisecond)
 	defer tick.Stop()
 	want := step.Before
+	want.Revision++
+	want.AppliedID = step.ID
 	if step.Action == SetDraft {
 		want.Draft = step.Draft
 	} else {
@@ -265,8 +270,7 @@ func verify(parent context.Context, a Adapter, step Step) (Snapshot, error) {
 			return Snapshot{}, ErrUnverified
 		}
 		if next != step.Before {
-			want.Revision = next.Revision
-			if next == want && next.Revision > step.Before.Revision {
+			if next == want {
 				return next, nil
 			}
 			return Snapshot{}, ErrUnverified

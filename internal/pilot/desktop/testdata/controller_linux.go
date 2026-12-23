@@ -17,11 +17,19 @@ type device struct {
 	fd    int
 }
 
-func (d device) Observe(context.Context) (desktop.Snapshot, error) {
+func (d device) Observe(ctx context.Context) (desktop.Snapshot, error) {
 	fmt.Println("observe")
 	var s desktop.Snapshot
-	err := d.input.Decode(&s)
-	return s, err
+	// A cancelled observation ends this test process. No other read
+	// can use the decoder after cancellation.
+	done := make(chan error, 1)
+	go func() { done <- d.input.Decode(&s) }()
+	select {
+	case err := <-done:
+		return s, err
+	case <-ctx.Done():
+		return desktop.Snapshot{}, ctx.Err()
+	}
 }
 
 func (d device) TryPost(_ context.Context, s desktop.Step) error {
@@ -71,6 +79,8 @@ func main() {
 		want.Verified, failure = 1, context.Canceled
 	case "noop":
 		want.Verified, want.Unverified, failure = 1, desktop.Preview, desktop.ErrUnverified
+	case "restore":
+		want.Verified, want.Unverified, failure = 0, desktop.SetDraft, desktop.ErrUnverified
 	case "drift":
 		want.Verified, failure = 0, desktop.ErrTarget
 	case "success":
