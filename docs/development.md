@@ -48,6 +48,12 @@ CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, m
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.
 
+## Pilot voice
+
+Run `go test -race ./internal/pilot/voice` and `go test -race ./cmd/afk -run '^TestPilotVoice'` on Linux. Tests use synthetic PCM, fake child processes and private terminals. They require no microphone or model. Check consent, process cleanup, deadlines and redaction whenever changing a recorder or transcriber. Run `go test -race ./internal/tui -run '^TestPilotLocalConfirmation$'` for local launches.
+
+For a CPU comparison, follow the [file example](guides/pilot-voice.md#transcribe-a-file) with the whisper.cpp sample `samples/jfk.wav`. Use the same binary and clip for both models, time the whole command five times with each and compare the median and the actual words. Keep speech measurements separate from chat routing.
+
 ## Pilot desktop discovery
 
 `afk pilot inspect` uses the existing Go D-Bus dependency and local Unix sockets on Linux. Its two connections to AT-SPI are independent. Discovery lists top-level windows only, then disconnects while you choose. Inspection checks the bus ID, unique application owner, PID, root, window path, parent, role and visibility. It checks the window again at the end. Child references must remain with the same owner and report the expected parent. Each phase has five seconds. The control tree is limited to 256 objects including roots and 16 traversal levels. The picker marks partial results. Inspection discards its counts on failure.
@@ -80,7 +86,9 @@ Run the wrapper as a regular user. It builds a temporary Go driver with a script
 
 `afk pilot writer` starts a private LibreOffice profile after a verified test press and an explicit terminal approval. The same shortcut remains armed through preview. Bubblewrap mounts the pinned Wayland socket, system software and required system configuration. The home directory, temporary files, session bus and network are isolated from the caller. The embedded Python UNO helper binds one new document, disables input before showing it and checks text transitions, undo history, document and frame identity and the current view. A private sequenced socket carries the approved edit and single-use receipt IDs. The planner cannot name a UNO method or supply text.
 
-`--compose` adds one separate, approved local request after the Stop test and before the app opens. Its only accepted output is a bounded, printable single-line JSON string. The proposed note follows the same review and insertion path as supplied text. The planner receives neither the composition request nor the note. The private portal tests cover Stop during model validation and generation, and the native suite checks both modes through Print Preview.
+Pressing Enter for exact text skips routing and uses fixed steps. With `--compose`, `auto` calls `pilotReview` after the Stop test. AFK ranks eligible routes in an empty folder. The terminal shows the bound prompt, CLI, model, destination and cost before the send challenge. The approved offer calls `pilotRun` once in answer mode, with route and cost revalidation and failover disabled. No later desktop state goes back to the harness. A supplied Ollama tag keeps the direct loopback path, including local planning and, with `--compose`, a separate JSON string response. Both composition paths require a visible, printable line up to 512 bytes and a separate review before opening Writer.
+
+The private portal tests cover Stop during review and generation. Run `go test -race ./cmd/afk -run '^Test(Writer|PilotWriter)'` for the terminal tests and a temporary benchmark catalog with stub CLIs. The routing test changes the winning score and exhausts a plan between review and launch.
 
 On a system with the Writer prerequisites, Sway and dbus-daemon, run the optional offline integration test as a regular user.
 

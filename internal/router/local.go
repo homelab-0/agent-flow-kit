@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -248,6 +249,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	var list struct {
 		Data []struct {
+			ollamaLocation
 			ID      string `json:"id"`
 			OwnedBy string `json:"owned_by"`
 			// Status is a llama.cpp router's: loaded, loading, unloaded.
@@ -261,7 +263,17 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	le := &LocalEngine{URL: base, Models: []string{}, noMessages: !hasMessages(ctx, c, base)}
 	router, routerLoaded := false, []string{}
+	ollamaOwner := false
+	excluded := make(map[string]bool)
 	for _, m := range list.Data {
+		switch strings.ToLower(strings.TrimSpace(m.OwnedBy)) {
+		case "library", "ollama":
+			ollamaOwner = true
+		}
+		if m.remote(m.ID) {
+			excluded[m.ID] = true
+			continue
+		}
 		if le.Engine == "" {
 			le.Engine = engineFromOwner(m.OwnedBy)
 		}
@@ -284,6 +296,19 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	if le.Engine == "" {
 		le.Engine = engineFromProbe(ctx, c, base)
 	}
+	// Ollama's compatibility listing can outlive /api/version. Recover
+	// its identity from /api/tags and apply the same per-tag checks. A
+	// compatibility listing alone cannot clear an Ollama cloud warning.
+	if le.Engine == "" || ollamaOwner {
+		if ol := probeOllama(ctx, c, base); ol != nil {
+			ol.noMessages = le.noMessages
+			ol.excludeRemote(excluded)
+			return ol
+		}
+		if ollamaOwner {
+			return nil
+		}
+	}
 	sleep := vllmAwake
 	if le.Engine == "vllm" {
 		sleep = vllmSleepState(ctx, c, base)
@@ -305,6 +330,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		// One model per server, loaded before the server answers.
 		le.Loaded, le.LoadedRead = append([]string(nil), le.Models...), true
 	}
+	le.excludeRemote(excluded)
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
 	le.Loaded = chatOnly(le.Loaded, le.Models)
@@ -370,18 +396,70 @@ func hasMessages(ctx context.Context, c *http.Client, base string) bool {
 	return resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed
 }
 
+// A loopback Ollama daemon can proxy cloud models under ordinary tags.
+// Remember any nonempty or malformed remote evidence even when a later
+// duplicate or case alias tries to clear it.
+type ollamaRemoteField bool
+
+func (f *ollamaRemoteField) UnmarshalJSON(b []byte) error {
+	if string(b) != `""` {
+		*f = true
+	}
+	return nil
+}
+
+type ollamaLocation struct {
+	RemoteHost  ollamaRemoteField `json:"remote_host"`
+	RemoteModel ollamaRemoteField `json:"remote_model"`
+}
+
+func (l ollamaLocation) remote(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return bool(l.RemoteHost || l.RemoteModel) || strings.HasSuffix(name, ":cloud") || strings.HasSuffix(name, "-cloud")
+}
+
+func ollamaCapabilities(ctx context.Context, c *http.Client, base, name string) []string {
+	var show struct {
+		ollamaLocation
+		Capabilities []string        `json:"capabilities"`
+		Error        json.RawMessage `json:"error"`
+	}
+	body, _ := json.Marshal(map[string]string{"model": name})
+	if !getJSON(ctx, c, base+"/api/show", body, &show) || show.remote(name) || show.Error != nil {
+		return nil
+	}
+	return show.Capabilities
+}
+
+// ConfirmLocalOllama rechecks just the approved tag at the launch boundary.
+// No task text is sent and no redirects are followed.
+func ConfirmLocalOllama(ctx context.Context, base, name string) bool {
+	if !IsLoopbackURL(base) || !okModelName(name) {
+		return false
+	}
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	return contains(ollamaCapabilities(ctx, client, strings.TrimRight(base, "/"), name), "tools")
+}
+
 func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine {
 	le := &LocalEngine{Engine: "ollama", URL: base, Models: []string{}}
 	var tags struct {
 		Models []struct {
+			ollamaLocation
 			Name string `json:"name"`
 			Size int64  `json:"size"`
 		} `json:"models"`
 	}
-	if !getJSON(ctx, c, base+"/api/tags", nil, &tags) {
+	if !getJSON(ctx, c, base+"/api/tags", nil, &tags) || tags.Models == nil {
 		return nil
 	}
+	excluded := make(map[string]bool)
 	for _, m := range tags.Models {
+		if m.remote(m.Name) {
+			excluded[m.Name] = true
+		}
 		if okModelName(m.Name) && m.Size > 0 {
 			if le.Sizes == nil {
 				le.Sizes = map[string]int64{}
@@ -391,26 +469,24 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	seen := make(map[string]bool)
 	for _, m := range tags.Models {
-		if !okModelName(m.Name) {
+		if !okModelName(m.Name) || m.remote(m.Name) || seen[m.Name] {
 			continue
 		}
+		seen[m.Name] = true
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			var show struct {
-				Capabilities []string `json:"capabilities"`
-			}
-			body, _ := json.Marshal(map[string]string{"model": name})
-			if !getJSON(ctx, c, base+"/api/show", body, &show) {
-				return
-			}
+			caps := ollamaCapabilities(ctx, c, base, name)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
-			case contains(show.Capabilities, "tools"):
+			case caps == nil:
+				excluded[name] = true
+			case contains(caps, "tools"):
 				le.Models = append(le.Models, name)
-			case contains(show.Capabilities, "embedding"):
+			case contains(caps, "embedding"):
 				le.Embedding = append(le.Embedding, name)
 			}
 		}(m.Name)
@@ -420,6 +496,7 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		defer wg.Done()
 		var ps struct {
 			Models []struct {
+				ollamaLocation
 				Name string `json:"name"`
 			} `json:"models"`
 		}
@@ -428,16 +505,33 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 			le.State = map[bool]string{true: "loaded", false: "idle"}[len(ps.Models) > 0]
 			le.LoadedRead = true
 			for _, m := range ps.Models {
+				if m.remote(m.Name) {
+					excluded[m.Name] = true
+				}
 				le.Loaded = append(le.Loaded, m.Name)
 			}
 			mu.Unlock()
 		}
 	}()
 	wg.Wait()
+	le.excludeRemote(excluded)
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
 	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
+}
+
+func (le *LocalEngine) excludeRemote(excluded map[string]bool) {
+	if len(excluded) == 0 {
+		return
+	}
+	for name := range excluded {
+		delete(le.Sizes, name)
+	}
+	skip := func(name string) bool { return excluded[name] }
+	le.Models = slices.DeleteFunc(le.Models, skip)
+	le.Embedding = slices.DeleteFunc(le.Embedding, skip)
+	le.Loaded = slices.DeleteFunc(le.Loaded, skip)
 }
 
 // lmStudioModels sorts LM Studio's models by what its own API says they

@@ -22,6 +22,9 @@ type cfgMeta struct {
 
 const PilotInspectKey = "pilot.inspect"
 const PilotStopTestKey = "pilot.stop-test"
+const PilotVoiceKey = "pilot.voice"
+const PilotWriterKey = "pilot.writer"
+const PilotComposeKey = "pilot.compose"
 
 var cfgKnown = map[string]cfgMeta{
 	"serve.agent_gateway":              {"Gateways", "Agent inference gateway", "The named free gateway with openai-chat enabled for afk/agent. Agent keys never run a CLI."},
@@ -58,6 +61,9 @@ var cfgKnown = map[string]cfgMeta{
 	"web.control":                      {"Web UI", "What the web UI may do", "look shows everything and changes nothing. manage (the default) also applies or throws away a run's changes, stops runs, rates them and changes everyday settings. manage+start-runs can also start runs. Costly settings, trust, permissions, keys and secrets stay on this tab whatever you pick. Every change made in a browser is written to audit.ndjson."},
 	PilotInspectKey:                    {"Web UI", "Inspect a Linux window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
 	PilotStopTestKey:                   {"Web UI", "Test Pilot Stop", "Try one global shortcut in a Linux test session. The desktop may remember the binding. No app actions or model calls."},
+	PilotVoiceKey:                      {"Web UI", "Transcribe speech", "Record up to 30 seconds after approval. Needs pw-record, whisper-cli and a local English speech model. Review and copy the transcript yourself."},
+	PilotWriterKey:                     {"Web UI", "Insert a note in Writer", "Use a temporary LibreOffice document on Wayland. Press Enter at model selection to skip all model calls. Nothing is saved."},
+	PilotComposeKey:                    {"Web UI", "Draft a note for Writer", "Type auto for one reviewed AFK request or an Ollama tag for local drafting. Uses temporary LibreOffice on Wayland."},
 	"pilot.open":                       {"Web UI", "Open AFK Pilot", "Ask for a text answer in a separate browser window. Use Float in supported browsers to keep Pilot above your desktop. No microphone or screen access."},
 	"web.open":                         {"Web UI", "Open the web UI", "Signs this computer's browser in with a one-time link and opens the web UI, starting afk host if it isn't running."},
 	"session.follow":                   {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},

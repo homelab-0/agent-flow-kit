@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +28,129 @@ func TestPilotWriterArgs(t *testing.T) {
 		if got := pilotCmd([]string{"writer", "--compose", arg}, io.Discard, io.Discard); got != 2 {
 			t.Fatal(arg, got)
 		}
+	}
+}
+
+// Two stub sign-ins, no live probes or Ollama. The same review function
+// the terminal uses must bind the chosen route even if the rankings change.
+func TestWriterBenchmarkReview(t *testing.T) {
+	rig, c := newStubCore(t)
+	c.NoTerminal = true
+	c.CodexLogin = func(context.Context) string { return "chatgpt" }
+	c.Installed = func(h string) bool { return h == "claude" || h == "codex" }
+	path := filepath.Join(c.Home, "benchmarks.json")
+	env := c.Getenv
+	c.Getenv = func(k string) string {
+		if k == "AFK_ROUTER_BENCHMARKS_FILE" {
+			return path
+		}
+		return env(k)
+	}
+	update := func(claude, codex float64) {
+		t.Helper()
+		cat := router.DefaultCatalog()
+		cat.Candidates = nil
+		for h, pool := range map[string]string{"claude": "anthropic-max", "codex": "openai-plus"} {
+			score := map[string]float64{"claude": claude, "codex": codex}[h]
+			cat.Candidates = append(cat.Candidates, router.Candidate{
+				ID: h, Harness: h, LaunchClass: h + "-native", Model: h + "-draft", EntitlementPool: pool,
+				Benchmarks: map[string]router.Benchmark{"coding_standard": {Score: &score}},
+			})
+		}
+		data, err := json.Marshal(cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const prompt = "Draft a short note.\nRequest: Thank the security team for the design review."
+	review := pilotTaskReview(c, "quick")
+	update(95, 60)
+	first, err := review(t.Context(), prompt, false)
+	if err != nil || first.Harness != "claude" || first.Model != "claude-draft" || first.Cost != "Plan" || first.Effort == "high" {
+		t.Fatal(first, err)
+	}
+	update(60, 95)
+	if _, err := first.Run(t.Context()); err == nil || len(rig.ran) != 0 {
+		t.Fatal("silently switched the approved route", err)
+	}
+	second, err := review(t.Context(), prompt, false)
+	if err != nil || second.Harness != "codex" || second.Model != "codex-draft" || len(rig.ran) != 0 {
+		t.Fatal(second, err)
+	}
+	if err := router.MarkPoolDegraded(c.Getenv("AFK_ROUTER_SIGNALS_FILE"), "openai-plus", "quota exhausted", c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Run(t.Context()); err == nil || len(rig.ran) != 0 {
+		t.Fatal("used exhausted quota or switched route", err)
+	}
+	third, err := review(t.Context(), prompt, false)
+	if err != nil || third.Harness != "claude" || len(rig.ran) != 0 {
+		t.Fatal(third, err)
+	}
+	if answer, err := third.Run(t.Context()); err != nil || answer != "hello there" || len(rig.ran) != 1 || !slices.Contains(rig.ran[0], prompt) {
+		t.Fatal(answer, err, rig.ran)
+	}
+}
+
+func TestPilotCancelProviderGroup(t *testing.T) {
+	for _, trap := range []string{"exit 0", ""} {
+		t.Run("interrupt-"+trap, func(t *testing.T) {
+			_, c := newStubCore(t)
+			c.NoTerminal, c.Headless = true, nil
+			c.Installed = func(h string) bool { return h == "claude" }
+			path := filepath.Join(c.Home, "bin", "claude")
+			version, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The provider may wrap a worker ignoring INT with no shared
+			// pipes. Neither a quick wrapper exit nor a stuck one may orphan it.
+			body := "#!/bin/sh\nif [ \"$1\" = --version ]; then\n" + string(version) + "\nexit 0\nfi\n" +
+				"trap '" + trap + "' INT\n" +
+				`(trap '' INT; sleep 1; echo late > "$0.late") </dev/null >/dev/null 2>&1 &
+echo ready > "$0.ready"
+wait
+`
+			if err := os.WriteFile(path, []byte(body), 0755); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			offer, err := pilotTaskReview(c, "quick")(ctx, "Draft a short note", false)
+			if err != nil || offer.Harness != "claude" {
+				t.Fatal(offer, err)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := offer.Run(ctx); done <- err }()
+			for {
+				if _, err := os.Stat(path + ".ready"); err == nil {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatal("provider did not start", err)
+				case <-ctx.Done():
+					t.Fatal("provider timed out")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("cancelled offer succeeded")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("provider did not stop")
+			}
+			time.Sleep(1100 * time.Millisecond)
+			if _, err := os.Stat(path + ".late"); !os.IsNotExist(err) {
+				t.Fatal("provider child kept working after Stop")
+			}
+		})
 	}
 }
 
@@ -66,6 +193,36 @@ func TestWriterJobControl(t *testing.T) {
 	}
 }
 
+// The Go runtime can interrupt poll while preempting a test goroutine.
+// Keep the same overall deadline across interruptions and partial reads.
+func readPilotPTY(t *testing.T, fd int, text, want string, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var buf [4096]byte
+	for !strings.Contains(text, want) {
+		left := time.Until(deadline)
+		if left <= 0 {
+			t.Fatalf("missing %q in %q", want, text)
+		}
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(left.Milliseconds())+1)
+		if err == unix.EINTR {
+			continue
+		}
+		if n != 1 || err != nil {
+			t.Fatalf("missing %q in %q (poll %d, %v)", want, text, n, err)
+		}
+		n, err = unix.Read(fd, buf[:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n == 0 {
+			t.Fatalf("reading %q after %q (read %d, %v)", want, text, n, err)
+		}
+		text += string(buf[:n])
+	}
+	return text
+}
+
 func testWriterJobControl(t *testing.T, mode string) {
 	master, fd := writerPTY(t)
 	slave := os.NewFile(uintptr(fd), "private-tty")
@@ -85,20 +242,12 @@ func testWriterJobControl(t *testing.T, mode string) {
 			cmd.Wait()
 		}
 	}()
-	var text string
-	for !strings.Contains(text, " › ") {
-		var buf [1024]byte
-		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 3000); n != 1 || err != nil {
-			t.Fatal("no model prompt", err)
-		}
-		n, err := unix.Read(master, buf[:])
-		if err != nil {
-			t.Fatal(err)
-		}
-		text += string(buf[:n])
-	}
-	if strings.Contains(text, "never in the model prompt") != (mode == "exact") ||
-		strings.Contains(text, "With your approval, local Ollama drafts it") != (mode == "compose") {
+	text := readPilotPTY(t, master, "", " › ", 3*time.Second)
+	if !strings.Contains(text, "installed Ollama tag") ||
+		strings.Contains(text, "never in a model prompt") != (mode == "exact") ||
+		strings.Contains(text, "Enter for no model or quota") != (mode == "exact") ||
+		strings.Contains(text, "auto for one AFK draft") != (mode == "compose") ||
+		strings.Contains(text, "remote provider, gateway or plan allowance") != (mode == "compose") {
 		t.Fatal("wrong disclosure", mode, text)
 	}
 	if _, err := unix.Write(master, []byte{26}); err != nil {
@@ -129,18 +278,7 @@ func TestWriterTerminal(t *testing.T) {
 		}
 	}
 	prompt := func() string {
-		var buf [2048]byte
-		var text string
-		for !strings.Contains(text, " › ") {
-			if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 1000); n != 1 || err != nil {
-				t.Fatal("missing prompt", err)
-			}
-			n, err := unix.Read(master, buf[:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			text += string(buf[:n])
-		}
+		text := readPilotPTY(t, master, "", " › ", time.Second)
 		// A PTY reader can run between the kernel write and the
 		// post-prompt input flush. Wait until that critical section ends.
 		time.Sleep(20 * time.Millisecond)
@@ -175,7 +313,7 @@ func TestWriterTerminal(t *testing.T) {
 	if got := <-answer; got != "fresh" {
 		t.Fatalf("accepted early input %q", got)
 	}
-	first := ask(ctx, "open")
+	first := ask(ctx, "test")
 	text := prompt()
 	_, after, ok := strings.Cut(text, "Type ")
 	if !ok || len(after) < 4 {
@@ -184,6 +322,16 @@ func TestWriterTerminal(t *testing.T) {
 	send(after[:4] + "\npreview\n")
 	if !<-first {
 		t.Fatal("missing first approval")
+	}
+	flushCheck()
+	sendApproval := ask(ctx, "send")
+	_, challenge, ok := strings.Cut(prompt(), "Type ")
+	if !ok || len(challenge) < 4 || challenge[:4] == after[:4] {
+		t.Fatal("missing fresh send challenge")
+	}
+	send(after[:4] + "\n")
+	if <-sendApproval {
+		t.Fatal("replayed the shortcut approval to send")
 	}
 	flushCheck()
 	visible := ask(ctx, "insert")

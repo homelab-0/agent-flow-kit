@@ -130,7 +130,10 @@ var webGroups = []string{"Routing", "Route rules", "Conversations", "Context", "
 
 // webNever are settings the web UI never changes, whatever their group:
 // they cost money, widen what can reach AFK, or run things.
-var webNever = []string{"route.allow_metered", "route.zero_spend", "assist.allow_metered", "host.service", "host.serve", webOpenKey, pilotOpenKey, tui.PilotInspectKey, tui.PilotStopTestKey}
+var webNever = []string{
+	"route.allow_metered", "route.zero_spend", "assist.allow_metered", "host.service", "host.serve", webOpenKey,
+	pilotOpenKey, tui.PilotInspectKey, tui.PilotStopTestKey, tui.PilotVoiceKey, tui.PilotWriterKey, tui.PilotComposeKey,
+}
 
 // webLock says why the web UI leaves a row to the TUI ("" when it may
 // change it).

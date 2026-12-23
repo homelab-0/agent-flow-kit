@@ -33,18 +33,21 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot            open Pilot in the default browser
   afk pilot inspect    list Linux windows and check controls in one (read-only)
   afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
-  afk pilot writer     draft and preview in a new temporary LibreOffice window
-                       (Linux Wayland, local Ollama, terminal approvals)
+  afk pilot writer     insert and preview exact text without a model
+                       (temporary LibreOffice Writer, Linux Wayland, terminal approvals)
   afk pilot writer --compose
-                       describe a note and review a local draft before opening Writer
+                       choose auto for one reviewed AFK turn or a local Ollama tag
+  afk pilot voice      transcribe one short recording on this computer's CPU
+                       (Linux, your own whisper.cpp and model, asks first)
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot
 above other windows. Keep the original tab open. Review the model and
 cost before each send. Local only restricts the model to a local engine.
 One text answer per approval, in an empty folder with tools and MCP off.
-No screen or microphone access. Stop with Quit or Ctrl+C. Idle sessions
-expire after 30 minutes. No afk host or web.enabled setting is needed.
+The browser companion has no screen or microphone access. Stop with Quit
+or Ctrl+C. Idle sessions expire after 30 minutes. No afk host or
+web.enabled setting is needed.
 `
 
 func pilotCmd(args []string, out, errs io.Writer) int {
@@ -59,6 +62,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		case len(args) == 2 && args[1] == "--compose":
 			return pilotWriter(out, errs, true)
 		}
+	}
+	if len(args) > 0 && args[0] == "voice" {
+		return pilotVoice(args[1:], out, errs)
 	}
 	if len(args) == 1 && args[0] == "inspect" {
 		if err := inspectPilot(context.Background(), os.Stdin, out, desktop.Discover); err != nil {
@@ -268,6 +274,10 @@ func openPilot(ctx context.Context) (string, error) {
 }
 
 func pilotReview(parent *core.Core) pilot.Review {
+	return pilotTaskReview(parent, "")
+}
+
+func pilotTaskReview(parent *core.Core, task string) pilot.Review {
 	// Apply the existing config override only to this Core. Both the
 	// review and the fresh launch decision must rank eligible routes
 	// without a metered model crowding out an available plan.
@@ -282,7 +292,7 @@ func pilotReview(parent *core.Core) pilot.Review {
 		return parent.Getenv(name)
 	}
 	return func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
-		flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
+		flags := engine.RouteFlags{Task: task, Perm: "answer", NotYourPin: true}
 		if local {
 			flags.Pools = &engine.PoolLimits{Only: []string{router.LocalPool}}
 		}
@@ -372,7 +382,7 @@ func pilotDestination(r engine.Route, local bool) (pilot.Offer, error) {
 	o := pilot.Offer{Harness: r.Harness, Model: r.Model, Effort: r.Effort}
 	switch {
 	case r.IsLocal():
-		if r.CostClass != "local" || !router.IsLoopbackURL(r.EngineURL) {
+		if r.Engine == "" || r.CostClass != "local" || !router.IsLoopbackURL(r.EngineURL) {
 			return pilot.Offer{}, blocked
 		}
 		o.Destination, o.Cost = "Local engine · "+r.EngineURL, "Local"
@@ -413,7 +423,12 @@ func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text s
 			}
 			return ctx.Err()
 		},
-		BeforeStart: func(ctx context.Context) error { return pilotPlanCheck(ctx, c, pick) },
+		BeforeStart: func(ctx context.Context) error {
+			if pick.IsLocal() && pick.Engine == "ollama" && !router.ConfirmLocalOllama(ctx, pick.EngineURL, pick.Model) {
+				return errors.New("Pilot could not confirm that the reviewed Ollama tag still runs locally. No prompt sent.")
+			}
+			return pilotPlanCheck(ctx, c, pick)
+		},
 	}
 	// Force a fresh gateway listing and verify endpoint identity and price.
 	if pick.CanRestartEndpoint() {

@@ -2285,6 +2285,7 @@ func TestBenchTrialRedactedEndpoint(t *testing.T) {
 func TestPilotLocalConfirmation(t *testing.T) {
 	for _, tc := range []struct{ setting, command string }{
 		{PilotInspectKey, "pilot inspect"}, {PilotStopTestKey, "pilot stop-test"},
+		{PilotVoiceKey, "pilot voice"}, {PilotWriterKey, "pilot writer"}, {PilotComposeKey, "pilot writer --compose"},
 	} {
 		p := panelAt(t, TabConfig)
 		src := p.src.(*fakePanel)

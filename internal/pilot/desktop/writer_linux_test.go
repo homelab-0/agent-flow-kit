@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot"
 	"golang.org/x/sys/unix"
 )
 
@@ -102,7 +103,7 @@ func TestWriterNative(t *testing.T) {
 			t.Fatalf("Writer view checks: %v\n%s", err, out)
 		}
 	})
-	for _, mode := range []string{"success", "compose", "stop", "deny", "loss", "close"} {
+	for _, mode := range []string{"success", "compose", "exact", "auto", "stop", "deny", "loss", "close"} {
 		t.Run(mode, func(t *testing.T) {
 			sock, disconnect := privateDisplay(t)
 			c, bound, _, _ := privatePortal(t, "activate")
@@ -159,9 +160,13 @@ func TestWriterNative(t *testing.T) {
 				Confirm: func(ctx context.Context, msg, word, code string) bool {
 					prompts = append(prompts, word)
 					if word == "send" {
-						return !composed && strings.Contains(msg, composeRequest) && strings.Contains(msg, "qwen3:8b")
+						name := "qwen3:8b"
+						if mode == "auto" {
+							name = "stub-model"
+						}
+						return !composed && strings.Contains(msg, composeRequest) && strings.Contains(msg, name)
 					}
-					if word == "open" && mode == "compose" {
+					if word == "open" && (mode == "compose" || mode == "auto") {
 						return composed && strings.Contains(msg, draft) && !strings.Contains(msg, composeRequest)
 					}
 					if word != "test" && word != "open" && !mappedWriters(ctx, sock, 1) {
@@ -215,11 +220,35 @@ func TestWriterNative(t *testing.T) {
 					return true
 				},
 			}
-			run, input := RunWriter, draft
-			if mode == "compose" {
-				run, input = ComposeWriter, composeRequest
+			var result Receipt
+			var err error
+			wantCalls := 2
+			switch mode {
+			case "exact":
+				wantCalls = 0
+				result, err = RunWriter(ctx, nil, draft, ui)
+			case "auto":
+				wantCalls = 1
+				review := func(ctx context.Context, prompt string, local bool) (pilot.Offer, error) {
+					if local || !strings.Contains(prompt, composeRequest) || strings.Contains(prompt, draft) {
+						t.Fatal("unexpected prompt")
+					}
+					return pilot.Offer{Harness: "stub", Model: "stub-model", Destination: "stub · own sign-in", Cost: "Plan",
+						Run: func(ctx context.Context) (string, error) {
+							calls++
+							if strings.Join(prompts, " ") != "test send" || !mappedWriters(ctx, sock, 0) {
+								t.Fatal("drafting outside approval or after Writer opened")
+							}
+							composed = true
+							return draft, nil
+						}}, nil
+				}
+				result, err = ComposeWriterAFK(ctx, review, composeRequest, ui)
+			case "compose":
+				result, err = ComposeWriter(ctx, model, composeRequest, ui)
+			default:
+				result, err = RunWriter(ctx, model, draft, ui)
 			}
-			result, err := run(ctx, model, input, ui)
 			if mode == "loss" {
 				select {
 				case <-released:
@@ -236,9 +265,9 @@ func TestWriterNative(t *testing.T) {
 			}
 			want, order := 2, "test open insert preview "
 			var failure error
-			if mode == "compose" {
+			if mode == "compose" || mode == "auto" {
 				order = "test send open insert preview "
-			} else if mode != "success" && mode != "close" {
+			} else if mode != "success" && mode != "close" && mode != "exact" {
 				want, order, failure = 1, "test open insert preview", ErrDenied
 				if mode == "stop" {
 					failure = context.Canceled
@@ -249,7 +278,7 @@ func TestWriterNative(t *testing.T) {
 					}
 				}
 			}
-			if !errors.Is(err, failure) || result != (Receipt{Verified: want}) || calls != 2 || strings.Join(prompts, " ") != order || ctx.Err() != nil {
+			if !errors.Is(err, failure) || result != (Receipt{Verified: want}) || calls != wantCalls || strings.Join(prompts, " ") != order || ctx.Err() != nil {
 				t.Fatal(result, err, calls, prompts)
 			}
 		})
@@ -413,6 +442,127 @@ func TestComposeWriterGate(t *testing.T) {
 			}
 			if strings.HasPrefix(tc.mode, "stop-") && !errors.Is(err, context.Canceled) {
 				t.Fatal("shortcut failed to cancel", err)
+			}
+		})
+	}
+}
+
+func TestWriterAFKApproval(t *testing.T) {
+	stubWriterDisplay(t)
+	for _, tc := range []struct {
+		mode, cost, approvals string
+		reviews, runs         int
+	}{
+		{"no-press", "Plan", "test", 0, 0},
+		{"stop-review", "Plan", "test", 1, 0},
+		{"review-error", "Plan", "test", 1, 0},
+		{"metered", "Metered", "test", 1, 0},
+		{"decline", "Gateway plan", "test send", 1, 0},
+		{"stop-send", "Free", "test send", 1, 0},
+		{"stop-run", "Plan", "test send", 1, 1},
+		{"provider-error", "Free", "test send", 1, 1},
+		{"invisible", "Local", "test send", 1, 1},
+		{"multiline", "Plan", "test send", 1, 1},
+		{"reject-draft", "Plan", "test send open", 1, 1},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			c, bound, _, _ := privatePortal(t, "activate")
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			var session dbus.ObjectPath
+			press := func() {
+				if err := c.Emit(portalPath, globalKeys+"Activated", session, stopID, uint64(12), map[string]dbus.Variant{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var approvals []string
+			var reviews, runs int
+			const prompt = "Draft a short note. Return only the note in one line of plain text, at most 512 UTF-8 bytes. No commentary or markup.\nRequest: " + composeRequest
+			private := errors.New("private provider detail\x1b[2J")
+			review := func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
+				reviews++
+				if local || text != prompt || strings.Join(approvals, " ") != "test" {
+					t.Fatal("unexpected review", text, approvals)
+				}
+				switch tc.mode {
+				case "stop-review":
+					press()
+					<-ctx.Done()
+				case "review-error":
+					return pilot.Offer{}, private
+				}
+				return pilot.Offer{
+					Harness: "stub", Model: "model\x1b[2J", Effort: "high", Destination: "stub.example", Cost: tc.cost,
+					Run: func(ctx context.Context) (string, error) {
+						runs++
+						if strings.Join(approvals, " ") != "test send" {
+							t.Fatal("unapproved generation")
+						}
+						switch tc.mode {
+						case "stop-run":
+							press()
+							<-ctx.Done()
+						case "provider-error":
+							return "", private
+						case "invisible":
+							return "\u3164", nil
+						case "multiline":
+							return "private\nsecond line", nil
+						}
+						return draft, nil
+					},
+				}, nil
+			}
+			ui := WriterUI{
+				Message: func(_ context.Context, msg string) bool {
+					if strings.HasPrefix(msg, "Press ") {
+						select {
+						case session = <-bound:
+							if tc.mode == "no-press" {
+								cancel()
+							} else {
+								press()
+							}
+						case <-ctx.Done():
+							t.Fatal("no binding")
+						}
+					}
+					return true
+				},
+				Confirm: func(ctx context.Context, msg, word, code string) bool {
+					approvals = append(approvals, word)
+					switch word {
+					case "test":
+						return true
+					case "send":
+						for _, want := range []string{"stub", "model\\x1b[2J", `Effort: "high"`, "stub.example", tc.cost, quoteWriterText(prompt)} {
+							if !strings.Contains(msg, want) || strings.Contains(msg, "\x1b") {
+								t.Fatal("unsafe or incomplete review", msg)
+							}
+						}
+						if (tc.cost == "Plan" || tc.cost == "Gateway plan") && !strings.Contains(msg, "subscription allowance") {
+							t.Fatal("missing quota disclosure")
+						}
+						if tc.mode == "stop-send" {
+							press()
+							<-ctx.Done()
+						}
+						return tc.mode != "decline"
+					case "open":
+						if !strings.Contains(msg, draft) || strings.Contains(msg, composeRequest) {
+							t.Fatal("incorrect draft review")
+						}
+					}
+					return false
+				},
+			}
+			r, err := ComposeWriterAFK(ctx, review, composeRequest, ui)
+			if err == nil || strings.Contains(err.Error(), "private") || r != (Receipt{}) || reviews != tc.reviews ||
+				runs != tc.runs || strings.Join(approvals, " ") != tc.approvals || ctx.Err() == context.DeadlineExceeded {
+				t.Fatal(r, err, reviews, runs, approvals, ctx.Err())
+			}
+			if strings.HasPrefix(tc.mode, "stop-") && !errors.Is(err, context.Canceled) {
+				t.Fatal("Stop failed", err)
 			}
 		})
 	}

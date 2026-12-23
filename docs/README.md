@@ -13,6 +13,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 
 - [The composer and the route card](guides/route-card.md): typing a task and running it inside AFK, conversations, the route card, the keys, the Why panel, the receipt
 - [AFK Pilot](guides/pilot.md) opens a floating browser companion for one reviewed text answer at a time
+- [Pilot voice](guides/pilot-voice.md) transcribes a short clip on a Linux CPU without using plan quota
 - [The control panel](guides/control-panel.md): the Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs, and `afk status`
 - [Skills](guides/skills.md): one copy of every skill, synced into each CLI, with drift you decide on
 - [MCP servers](guides/mcp.md): one list of MCP servers, written into each CLI in its own format, with a tools/list test

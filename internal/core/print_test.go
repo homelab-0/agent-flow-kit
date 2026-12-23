@@ -178,7 +178,7 @@ func TestExecHeadlessHandsOverLinesAsTheyArePrinted(t *testing.T) {
 	var lines []string
 	stdout, _, exit, _ := execHeadless(context.Background(), []string{"/bin/sh", "-c", `printf 'one\ntwo\n\nlast'`}, nil, "", func(b []byte) {
 		lines = append(lines, string(b))
-	})
+	}, false)
 	if exit != 0 || string(stdout) != "one\ntwo\n\nlast" || strings.Join(lines, "|") != "one|two|last" {
 		t.Errorf("exit %d stdout %q lines %v", exit, stdout, lines)
 	}
@@ -222,15 +222,15 @@ func TestExecHeadlessSaysWhetherTheCLIStarted(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell")
 	}
-	if _, _, exit, started := execHeadless(context.Background(), []string{"/bin/sh", "-c", "exit 3"}, nil, "", nil); exit != 3 || !started {
+	if _, _, exit, started := execHeadless(context.Background(), []string{"/bin/sh", "-c", "exit 3"}, nil, "", nil, false); exit != 3 || !started {
 		t.Errorf("a CLI that ran and failed: exit %d, started %v", exit, started)
 	}
-	if _, _, exit, started := execHeadless(context.Background(), []string{filepath.Join(t.TempDir(), "no-such-cli")}, nil, "", nil); exit != 127 || started {
+	if _, _, exit, started := execHeadless(context.Background(), []string{filepath.Join(t.TempDir(), "no-such-cli")}, nil, "", nil, false); exit != 127 || started {
 		t.Errorf("a binary that isn't there: exit %d, started %v", exit, started)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, exit, started := execHeadless(ctx, []string{"/bin/sh", "-c", "exit 0"}, nil, "", nil); exit != 127 || started {
+	if _, _, exit, started := execHeadless(ctx, []string{"/bin/sh", "-c", "exit 0"}, nil, "", nil, false); exit != 127 || started {
 		t.Errorf("a run cancelled before it began: exit %d, started %v", exit, started)
 	}
 }

@@ -12,22 +12,35 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
+## Speak a note on Linux
+
+Run [`afk pilot voice`](pilot-voice.md) or choose **Config → Web UI → Transcribe speech** in `afk status`. Give the path to your local whisper.cpp model, review the recording prompt and type the code. Speak after **RECORDING** appears and press Enter to finish. Review the words and copy only the part you want to use.
+
+Voice and Writer run in your terminal. Neither the browser nor the host can launch them. The audio stays local. A gateway can receive text only if you copy it into a separate request and approve that destination. A spoken “yes” never approves an action.
+
 ## Try Writer on Linux
+
+In `afk status`, open **Config → Web UI** and choose **Insert a note in Writer** or **Draft a note for Writer**. You can also start either mode directly from the terminal.
 
 Use an interactive Wayland terminal. This experiment opens **one new, temporary LibreOffice Writer document**. It can insert a short note and show Print Preview. It cannot edit an existing file, save the draft or send it to a printer. The browser companion cannot start Writer.
 
-- **Describe a note** with `afk pilot writer --compose`. Try “Write a friendly reminder about Friday’s design review at 10 AM.” Pilot asks before sending this request to your local model. You can reject its draft before Writer opens.
-- **Supply the exact text** with `afk pilot writer`. Your note stays out of model prompts.
+- **Supply the exact text** with `afk pilot writer`. Press Enter at the model prompt. This skips model discovery and uses no model or plan quota.
+- **Describe a note** with `afk pilot writer --compose`. Type `auto` to review one AFK draft request. Try “Write a friendly reminder about Friday’s design review at 10 AM.” You can reject the draft before Writer opens.
+- **Use local Ollama** by typing an installed tag such as `qwen3:8b` at either model prompt. This opts into two local planning turns. Each gets a fixed goal and whether the note is present. With `--compose`, one separate local turn drafts the note first. Only this explicit tag workflow requires trusted Ollama at `127.0.0.1:11434` with a GGUF completion model supporting structured output. It has no AFK or remote fallback.
 
-You need a trusted local Ollama service at `127.0.0.1:11434` with an installed GGUF completion model supporting structured output, a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and user namespaces, LibreOffice Writer with GTK 3, and Python 3 with LibreOffice UNO bindings. The adapter expects `bwrap`, `soffice` and `python3` in `/usr/bin`. It never installs software or downloads models.
+You need a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and user namespaces, LibreOffice Writer with GTK 3, and Python 3 with LibreOffice UNO bindings. The adapter expects `bwrap`, `soffice` and `python3` in `/usr/bin`. It never installs software or downloads models.
 
-1. Enter your installed model tag, for example `qwen3:8b`, and one non-sensitive line of up to 512 bytes. Your input and any generated text appear in terminal scrollback.
+1. Choose a mode above and enter one non-sensitive line of up to 512 bytes. Your input and any generated text appear in terminal scrollback.
 2. Type the four digits shown to request a shortcut. Assign one if prompted. **Press it once to prove it works** while Writer is closed. The same shortcut now stops this run, even with another window focused. Your desktop may remember the assignment.
-3. With `--compose`, check the model and request, then enter the terminal code to send it once. Review the draft for accuracy. Press Enter to discard it. The model service may retain your request. Stop cannot recall a request already sent.
+3. With `--compose`, check the destination, model, cost and complete prompt, then enter the terminal code to send it once. Review the draft for accuracy. Press Enter to discard it. The CLI and service may retain your request. Stop cannot recall a request already sent.
 4. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
 5. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
 
-A complete run uses two local planning turns. Each gets a fixed goal and whether the note is already present. Composition adds one separate local turn. Neither the request nor the model’s proposed wording goes into later planning prompts. There is no subscription fallback.
+With `auto`, AFK uses its **quick** task ranking for short notes. This favors lighter models and eligible free routes while considering benchmarks and plan headroom. The current quick ranking uses standard coding scores as a proxy. It has no dedicated writing-quality benchmark. Check the proposed effort and cost before you approve.
+
+Discovery can use the network. The request goes to the reviewed CLI only after approval. Plans consume subscription allowance, free remote services still see the prompt and a gateway sees text sent through it. Pilot excludes metered and extra usage, checks the route again at launch and stops on a change or failure. Start a new run for a fresh review. On Linux, Stop also interrupts the CLI’s process group. It cannot stop a process that detached from the group or recall work already accepted by a provider.
+
+Exact text with no model and `auto` both use fixed insert and preview steps. No model sees the document or gets a follow-up request. Even with an Ollama planner, neither your wording nor a generated note goes into planning prompts.
 
 Pilot rejects blank or invisible-only notes. In quoted approvals you may see an escape such as `\ufe0f` for an emoji presentation selector. This makes hidden characters visible for review. Writer receives the approved text unchanged.
 
@@ -35,7 +48,7 @@ Writer can report an open window even when your desktop has hidden it. Pilot can
 
 The session stops after three minutes at most once you enter the note, with up to two minutes for the task. Stop prevents future actions. An action already dispatched might finish before the window closes. Pilot never retries an uncertain edit.
 
-Writer gets a fresh profile in a private filesystem and network namespace. It connects to your compositor as a visible Wayland client and can take focus. Pilot does not capture your screen, inspect other windows, paste from your clipboard or simulate input. Use a trusted desktop, system packages and local model service. If the shortcut cannot be verified, no Writer window opens. See `afk pilot stop-test` below. A closed window, changed document or lost portal ends the task.
+Writer gets a fresh profile in a private filesystem and network namespace. It connects to your compositor as a visible Wayland client and can take focus. Pilot does not capture your screen, inspect other windows, paste from your clipboard or simulate input. Use a trusted desktop and system packages. If the shortcut cannot be verified, no Writer window opens. See `afk pilot stop-test` below. A closed window, changed document or lost portal ends the task.
 
 ## Inspect a Linux window
 
@@ -63,10 +76,11 @@ This needs a running Linux desktop portal supporting GlobalShortcuts. Some compo
 
 - The browser companion takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
 - Review uses AFK's normal model, account and availability checks. It sends no task to a model. A plan route consumes subscription allowance when you send. A free remote route still shares text with its provider. A gateway sees text sent through it. Pilot refuses routes marked metered, extra usage or unknown cost, even when metered routing is enabled elsewhere.
+- Pilot requires an identifiable local engine. A loopback address alone cannot establish that inference stays on this computer. For Ollama, Pilot checks the selected tag again just before starting the CLI. A missing response, remote model or loss of tool support stops the send. This relies on a trusted daemon and a stable tag after that last check. See [local models](local-models.md).
 - Native Codex requires a confirmed ChatGPT sign-in. Pilot skips native Claude routes with custom endpoint, billing or cloud-provider overrides. Configure a separate gateway for a custom endpoint. Check the CLI’s own subscription and overage settings too. AFK can only check [what the harness reports](pools.md).
 - **Local only** limits the model endpoint to a loopback engine. Currently this needs Claude Code as the harness and an eligible [local engine](local-models.md). AFK uses separate local settings without the plan login. The switch stays on across requests in that window. Discovery and the CLI itself can still use the network.
 - AFK starts the approved CLI in answer mode in an empty temporary folder, with tools, MCP and skills off. Only compatible CLIs and versions qualify. Each run rechecks the destination and cost. A changed route requires a new review. Failure never sends the same request to a second model.
-- Pilot uses your user-level AFK configuration. The folder you launched from supplies no project context or project rules. Use the [composer](route-card.md) for repository work. AFK records route and timing metadata in `afk runs` for launched tasks, without the prompt, answer or a resume ID. CLI and provider retention policies still apply.
+- Pilot uses your user-level AFK configuration. The folder you launched from supplies no project context or project rules. Use the [composer](route-card.md) for repository work. AFK records route and timing metadata in `afk runs` for launched tasks, without the prompt, answer or a resume ID. Configured run hooks can receive route and outcome metadata. Pilot omits provider diagnostics from hooks and saved routing signals because they may repeat private text. CLI and provider retention policies still apply.
 
 ## Connection and troubleshooting
 

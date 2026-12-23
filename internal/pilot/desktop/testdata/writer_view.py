@@ -15,19 +15,45 @@ class ViewTest(unittest.TestCase):
         self.addCleanup(sleeper.stop)
         self.current = PropertyMock()
         self.doc = type("Document", (), {"CurrentController": self.current})()
-        self.preview = SimpleNamespace(ViewControllerName="PrintPreview")
+        self.frame = object()
+        self.preview = SimpleNamespace(ViewControllerName="PrintPreview", Frame=self.frame)
 
     def test_wait_for_replacement(self):
         # The outgoing controller may be disposed. Never query its view.
         old = object()
         self.current.side_effect = [old, old, self.preview]
-        wait_for_preview(self.doc, old)
+        wait_for_preview(self.doc, old, self.frame)
         self.assertEqual(self.current.call_count, 3)
+
+    def test_frame_attaches_after_view_change(self):
+        self.preview.Frame = None
+        self.current.return_value = self.preview
+        self.sleep.side_effect = lambda _: setattr(self.preview, "Frame", self.frame)
+        wait_for_preview(self.doc, object(), self.frame)
+        self.sleep.assert_called_once_with(.025)
+
+    def test_wrong_frame_or_controller_change_is_final(self):
+        self.current.return_value = self.preview
+        with self.assertRaisesRegex(RuntimeError, "target changed"):
+            wait_for_preview(self.doc, object(), object())
+        self.sleep.assert_not_called()
+        pending = SimpleNamespace(ViewControllerName="PrintPreview", Frame=None)
+        self.current.side_effect = [pending, self.preview]
+        with self.assertRaisesRegex(RuntimeError, "target changed"):
+            wait_for_preview(self.doc, object(), self.frame)
+        self.sleep.assert_called_once_with(.025)
+
+    def test_absent_frame_times_out(self):
+        self.preview.Frame = None
+        self.current.return_value = self.preview
+        with self.assertRaisesRegex(RuntimeError, "preview unavailable"):
+            wait_for_preview(self.doc, object(), self.frame)
+        self.assertEqual(self.sleep.call_count, 20)
 
     def test_preview_during_last_interval(self):
         old = object()
         self.current.side_effect = lambda: self.preview if self.sleep.call_count == 20 else old
-        wait_for_preview(self.doc, old)
+        wait_for_preview(self.doc, old, self.frame)
         self.assertEqual(self.current.call_count, 21)
         self.assertEqual(self.sleep.call_count, 20)
         self.sleep.assert_called_with(.025)
@@ -36,14 +62,14 @@ class ViewTest(unittest.TestCase):
         old = SimpleNamespace(ViewControllerName="Default")
         self.current.return_value = old
         with self.assertRaisesRegex(RuntimeError, "preview unavailable"):
-            wait_for_preview(self.doc, old)
+            wait_for_preview(self.doc, old, self.frame)
         self.assertEqual(self.current.call_count, 21)
         self.assertEqual(self.sleep.call_count, 20)
 
     def test_wrong_replacement_is_final(self):
         self.current.side_effect = [SimpleNamespace(ViewControllerName="Default"), self.preview]
         with self.assertRaisesRegex(RuntimeError, "target changed"):
-            wait_for_preview(self.doc, object())
+            wait_for_preview(self.doc, object(), self.frame)
         self.assertEqual(self.current.call_count, 1)
         self.sleep.assert_not_called()
 

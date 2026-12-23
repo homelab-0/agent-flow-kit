@@ -24,7 +24,8 @@ Each time it routes, AFK asks these addresses on this machine what they serve:
 It works out which engine answers (from Ollama's own API, the `owned_by` of the models an OpenAI-compatible server lists, or the endpoints only one engine has) and keeps the models that can run Claude Code:
 
 - The engine must have the Anthropic Messages API (`/v1/messages`). AFK checks with an empty request, which such an engine refuses as malformed and any other answers with "not found"; nothing is generated. Ollama has it from 0.14, llama.cpp's `llama-server`, vLLM and LM Studio in their current releases, and KoboldCpp, Xinference, Docker Model Runner, Lemonade and Strata have it too. An engine without it (TabbyAPI and LMDeploy today) gets no routes. It still shows on the Usage tab's Gateways & local models view as "no API · needs a gateway": put a gateway that speaks the Messages API in front of it and add that [gateway](gateways.md).
-- Ollama says which models can call tools, and only those are kept (Claude Code needs tools). LM Studio says which models are embeddings, and those are left out. On other engines, models whose names say embedding, reranker, speech or TTS are left out.
+- AFK keeps Ollama chat models that can call tools. It excludes tags marked `:cloud` or `-cloud` and models that report a remote host or model in the tag list, model details or running models. An Ollama daemon on this computer can still forward requests. Use a trusted daemon and keep the tag stable during a run.
+- LM Studio says which models are embeddings, and those are left out. On other engines, models whose names say embedding, reranker, speech or TTS are left out.
 
 An engine on another port goes in `local.urls`. Only addresses on this machine are probed (`localhost`, `127.0.0.1`, `::1`); an engine on another machine is a [gateway](gateways.md).
 

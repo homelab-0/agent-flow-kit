@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot"
 )
 
 // WriterUI is the local terminal. Confirm must honor cancellation, accept
@@ -33,23 +35,82 @@ func quoteWriterText(s string) string {
 	return out.String()
 }
 
-// RunWriter owns the portal and the private app for a single interactive run.
-// No existing window, saved grant, automatic approval or remote model option.
+// RunWriter inserts supplied text. A nil model uses fixed steps without
+// a model call. Only an explicit Ollama tag opts into local planning.
 func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI) (Receipt, error) {
-	return runWriter(parent, model, note, ui, false)
+	return runWriter(parent, model, note, ui, nil)
 }
 
-// ComposeWriter offers one local composition turn after a verified Stop
-// press and a separate send approval. The original request stays out of Writer.
+// ComposeWriter keeps both drafting and planning on the explicit local model.
 func ComposeWriter(parent context.Context, model *LocalDraftModel, request string, ui WriterUI) (Receipt, error) {
-	return runWriter(parent, model, request, ui, true)
+	if model == nil {
+		return Receipt{}, ErrDenied
+	}
+	return runWriter(parent, model, request, ui, func(ctx context.Context) (string, error) {
+		send := fmt.Sprintf("Send once to local Ollama (%s at %s)? No plan quota.\nSystem: %s\nRequest: %s",
+			model.model, ollama, quoteWriterText(localDraftInstruction), quoteWriterText(request))
+		if !ui.Confirm(ctx, send, "send", "") || !ui.Message(ctx, "Drafting locally. Writer is still closed.") {
+			return "", ErrDenied
+		}
+		return model.compose(ctx, request)
+	})
 }
 
-func runWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI, compose bool) (result Receipt, err error) {
+// ComposeWriterAFK uses Pilot's reviewed, single-attempt answer path. The
+// offer and its bound prompt never reach the desktop controller.
+func ComposeWriterAFK(parent context.Context, review pilot.Review, request string, ui WriterUI) (Receipt, error) {
+	if review == nil {
+		return Receipt{}, ErrDenied
+	}
+	return runWriter(parent, nil, request, ui, func(ctx context.Context) (string, error) {
+		prompt := "Draft a short note. Return only the note in one line of plain text, at most 512 UTF-8 bytes. No commentary or markup.\nRequest: " + request
+		offer, err := review(ctx, prompt, false)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil || offer.Run == nil || offer.Harness == "" || offer.Model == "" || offer.Destination == "" {
+			return "", errors.New("could not review an eligible AFK route. Check afk harness or try an installed Ollama tag")
+		}
+		var cost string
+		switch offer.Cost {
+		case "Plan", "Gateway plan":
+			cost = offer.Cost + " (uses subscription allowance)"
+		case "Free":
+			cost = "Free (shares text with a remote service)"
+		case "Local":
+			cost = "Local (no plan quota)"
+		default:
+			return "", ErrDenied
+		}
+		effort := offer.Effort
+		if effort == "" {
+			effort = "harness default"
+		}
+		send := fmt.Sprintf("Send one AFK request?\nHarness: %s\nModel: %s\nEffort: %s\nDestination: %s\nCost: %s\nExact prompt: %s",
+			quoteWriterText(offer.Harness), quoteWriterText(offer.Model), quoteWriterText(effort), quoteWriterText(offer.Destination), cost, quoteWriterText(prompt))
+		if !ui.Confirm(ctx, send, "send", "") || !ui.Message(ctx, "Drafting once. Writer is still closed.") {
+			return "", ErrDenied
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		answer, err := offer.Run(ctx)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil {
+			// Provider errors may contain the request, credentials or controls.
+			return "", errors.New("AFK could not complete the reviewed route. No retry. Start again to review a new route")
+		}
+		return proposedNote(answer)
+	})
+}
+
+func runWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI, compose func(context.Context) (string, error)) (result Receipt, err error) {
 	if !validDraft(note) {
 		return result, errors.New("enter one non-empty line of plain text up to 512 bytes")
 	}
-	if model == nil || ui.Message == nil || ui.Confirm == nil {
+	if ui.Message == nil || ui.Confirm == nil {
 		return result, ErrDenied
 	}
 	display, err := writerDisplay()
@@ -108,19 +169,15 @@ func runWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		return result, ctx.Err()
 	}
 	open := "Stop verified. Press it again anytime to end the session."
-	if compose {
-		send := fmt.Sprintf("%s\nSend this request once to local Ollama (%s)?\n%s", open, model.model, quoteWriterText(note))
-		if !ui.Confirm(ctx, send, "send", "") {
+	if compose != nil {
+		if ctx.Err() != nil || !ui.Message(ctx, open) {
 			return result, ErrDenied
 		}
-		if !ui.Message(ctx, "Drafting locally. Writer is still closed.") {
-			return result, ErrDenied
-		}
-		note, err = model.compose(ctx, note)
+		note, err = compose(ctx)
 		if err != nil {
 			return result, err
 		}
-		open = fmt.Sprintf("Proposed note from %s (review for accuracy)\n%s", model.model, quoteWriterText(note))
+		open = "Proposed note (review for accuracy)\n" + quoteWriterText(note)
 	}
 	if !ui.Confirm(ctx, open+"\nOpen a new temporary Writer window?", "open", "") {
 		return result, ErrDenied
@@ -139,6 +196,13 @@ func runWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 
 	failures := make(chan error, 1)
 	plan := func(ctx context.Context, v View) (Proposal, error) {
+		if model == nil {
+			action := SetDraft
+			if v.DraftReady {
+				action = Preview
+			}
+			return Proposal{ID: v.ID, Action: action}, nil
+		}
 		a, err := model.Suggest(ctx, v.DraftReady)
 		if err != nil {
 			failures <- err

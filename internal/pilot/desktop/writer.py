@@ -34,17 +34,27 @@ def require(condition):
         raise RuntimeError("Writer target changed")
 
 
-def wait_for_preview(doc, previous):
+def wait_for_preview(doc, previous, frame):
     # Dispatch can succeed while the outgoing controller still reports
     # Default or throws on property access. Wait only for its replacement
     # on the original document. Never redispatch or retry a wrong view.
     # Check immediately and after each of twenty 25 ms intervals.
+    preview = None
     for attempt in range(21):
         if attempt:
             time.sleep(.025)
         current = doc.CurrentController
+        if preview is not None:
+            require(current == preview)
         if current != previous:
             require(current is not None and current.ViewControllerName == "PrintPreview")
+            # The replacement may be published before its frame is attached.
+            # Wait only for this same controller, never for a different frame.
+            preview = current
+            attached = current.Frame
+            if attached is None:
+                continue
+            require(attached == frame)
             return
     raise RuntimeError("Writer preview unavailable")
 
@@ -153,7 +163,7 @@ def run(channel):
             previous = doc.CurrentController
             result = create("DispatchHelper").executeDispatch(frame, ".uno:PrintPreview", "", 0, ())
             require(result.State == 1)
-            wait_for_preview(doc, previous)
+            wait_for_preview(doc, previous, frame)
             view = "PrintPreview"
         else:
             raise RuntimeError("Invalid action")

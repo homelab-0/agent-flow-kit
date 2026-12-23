@@ -337,6 +337,9 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		Mark: func(kind oneshot.Kind, pool, model, reason string) {
 			switch kind {
 			case oneshot.KindModel:
+				if req.Where == "pilot" {
+					reason = "Pilot model unavailable"
+				}
 				var endpoint string
 				if cur.IsGateway() {
 					endpoint = cur.GatewayURL
@@ -350,7 +353,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 				if pool == router.MeteredPool && cur.PoolQuotaSource == router.SourceAPIKey {
 					pool = router.KeyedPool(cur.Harness)
 				}
-				_ = router.MarkPoolDegraded(signals, pool, reason, c.now())
+				mark := router.MarkPoolDegraded
+				if req.Where == "pilot" {
+					mark = router.MarkPoolDegradedPrivate
+				}
+				_ = mark(signals, pool, reason, c.now())
 			}
 		},
 		Note: note,
@@ -393,7 +400,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if last.Harness == "" {
 		last = first
 	}
-	fireEnd(fire, last, res, c.now().Sub(began), attended(req.Where))
+	// Providers can echo Pilot's input in diagnostics. Keep the outcome
+	// and route metadata for hooks, without copying that text into either
+	// the event message or its error field.
+	end := res
+	if req.Where == "pilot" {
+		end.Error, end.ErrorText = "", ""
+	}
+	fireEnd(fire, last, end, c.now().Sub(began), attended(req.Where))
 	return res, nil
 }
 
@@ -630,7 +644,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	} else {
-		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
+		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line, req.Where == "pilot")
 	}
 	if rawLine != nil {
 		for _, l := range lred.Flush() {
@@ -661,13 +675,24 @@ const (
 	maxStderr = 64 << 10
 )
 
+func defaultHeadless(ctx context.Context, argv []string) (*exec.Cmd, func() error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
+	return cmd, cmd.Run
+}
+
 // execHeadless runs argv with stdin on /dev/null and its output captured.
 // Cancelling ctx (Ctrl-C) interrupts the CLI and waits a little for it.
 // line, when set, is given each line of its output as it is printed.
 // started is whether the CLI's process was started at all: false for a
 // binary that could not be run, or a run cancelled before it began.
-func execHeadless(ctx context.Context, argv, env []string, dir string, line func([]byte)) (out, errOut []byte, exit int, started bool) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+func execHeadless(ctx context.Context, argv, env []string, dir string, line func([]byte), pilot bool) (out, errOut []byte, exit int, started bool) {
+	command := defaultHeadless
+	if pilot {
+		command = pilotHeadless
+	}
+	cmd, run := command(ctx, argv)
 	cmd.Env, cmd.Dir = env, dir
 	var stdout, stderr capped
 	stdout.max, stderr.max = maxStdout, maxStderr
@@ -679,9 +704,7 @@ func execHeadless(ctx context.Context, argv, env []string, dir string, line func
 		cmd.Stdout = tee
 		defer tee.flush()
 	}
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := run()
 	if err == nil {
 		return stdout.Output(), stderr.Bytes(), 0, true
 	}

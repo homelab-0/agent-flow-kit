@@ -797,11 +797,17 @@ func (p *Panel) key(k string) tea.Cmd {
 		p.cfgAskKey, p.cfgAsk, p.cfgAskDo, p.cfgAskYes = "", "", "", ""
 		if do != "" {
 			if k == "enter" || k == "y" {
-				if key == PilotInspectKey {
+				switch key {
+				case PilotInspectKey:
 					return p.run("pilot", "inspect")
-				}
-				if key == PilotStopTestKey {
+				case PilotStopTestKey:
 					return p.run("pilot", "stop-test")
+				case PilotVoiceKey:
+					return p.run("pilot", "voice")
+				case PilotWriterKey:
+					return p.run("pilot", "writer")
+				case PilotComposeKey:
+					return p.run("pilot", "writer", "--compose")
 				}
 				return p.configSave(key, yes)
 			}
