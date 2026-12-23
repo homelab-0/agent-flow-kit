@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.42.0...v0.43.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** control a temporary LibreOffice Writer window with local approvals ([#487](https://github.com/homelab-0/agent-flow-kit/issues/487)) ([2f1bc49](https://github.com/homelab-0/agent-flow-kit/commit/2f1bc4967fdf84bf1810a7a2b9df08407696447e)), refs [#486](https://github.com/homelab-0/agent-flow-kit/issues/486)
+
 ## [0.42.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.41.0...v0.42.0) (2026-12-23)
 
 
