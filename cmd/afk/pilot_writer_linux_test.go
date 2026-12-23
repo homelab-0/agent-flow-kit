@@ -134,6 +134,36 @@ func TestWriterJobControl(t *testing.T) {
 	}
 }
 
+// The Go runtime can interrupt poll while preempting a test goroutine.
+// Keep the same overall deadline across interruptions and partial reads.
+func readPilotPTY(t *testing.T, fd int, text, want string, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var buf [4096]byte
+	for !strings.Contains(text, want) {
+		left := time.Until(deadline)
+		if left <= 0 {
+			t.Fatalf("missing %q in %q", want, text)
+		}
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(left.Milliseconds())+1)
+		if err == unix.EINTR {
+			continue
+		}
+		if n != 1 || err != nil {
+			t.Fatalf("missing %q in %q (poll %d, %v)", want, text, n, err)
+		}
+		n, err = unix.Read(fd, buf[:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n == 0 {
+			t.Fatalf("reading %q after %q (read %d, %v)", want, text, n, err)
+		}
+		text += string(buf[:n])
+	}
+	return text
+}
+
 func testWriterJobControl(t *testing.T, mode string) {
 	master, fd := writerPTY(t)
 	slave := os.NewFile(uintptr(fd), "private-tty")
@@ -153,18 +183,7 @@ func testWriterJobControl(t *testing.T, mode string) {
 			cmd.Wait()
 		}
 	}()
-	var text string
-	for !strings.Contains(text, " › ") {
-		var buf [1024]byte
-		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 3000); n != 1 || err != nil {
-			t.Fatal("no model prompt", err)
-		}
-		n, err := unix.Read(master, buf[:])
-		if err != nil {
-			t.Fatal(err)
-		}
-		text += string(buf[:n])
-	}
+	text := readPilotPTY(t, master, "", " › ", 3*time.Second)
 	if !strings.Contains(text, "installed Ollama tag") ||
 		strings.Contains(text, "never in a model prompt") != (mode == "exact") ||
 		strings.Contains(text, "Enter for no model or quota") != (mode == "exact") ||
@@ -200,18 +219,7 @@ func TestWriterTerminal(t *testing.T) {
 		}
 	}
 	prompt := func() string {
-		var buf [2048]byte
-		var text string
-		for !strings.Contains(text, " › ") {
-			if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 1000); n != 1 || err != nil {
-				t.Fatal("missing prompt", err)
-			}
-			n, err := unix.Read(master, buf[:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			text += string(buf[:n])
-		}
+		text := readPilotPTY(t, master, "", " › ", time.Second)
 		// A PTY reader can run between the kernel write and the
 		// post-prompt input flush. Wait until that critical section ends.
 		time.Sleep(20 * time.Millisecond)

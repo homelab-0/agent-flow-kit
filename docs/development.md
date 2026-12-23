@@ -48,6 +48,12 @@ CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, m
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.
 
+## Pilot voice
+
+Run `go test -race ./internal/pilot/voice` and `go test -race ./cmd/afk -run '^TestPilotVoice'` on Linux. Tests use synthetic PCM, fake child processes and private terminals. They require no microphone or model. Check consent, process cleanup, deadlines and redaction whenever changing a recorder or transcriber. Run `go test -race ./internal/tui -run '^TestPilotLocalConfirmation$'` for local launches.
+
+For a CPU comparison, follow the [file example](guides/pilot-voice.md#transcribe-a-file) with the whisper.cpp sample `samples/jfk.wav`. Use the same binary and clip for both models, time the whole command five times with each and compare the median and the actual words. Keep speech measurements separate from chat routing.
+
 ## Pilot desktop discovery
 
 `afk pilot inspect` uses the existing Go D-Bus dependency and local Unix sockets on Linux. Its two connections to AT-SPI are independent. Discovery lists top-level windows only, then disconnects while you choose. Inspection checks the bus ID, unique application owner, PID, root, window path, parent, role and visibility. It checks the window again at the end. Child references must remain with the same owner and report the expected parent. Each phase has five seconds. The control tree is limited to 256 objects including roots and 16 traversal levels. The picker marks partial results. Inspection discards its counts on failure.

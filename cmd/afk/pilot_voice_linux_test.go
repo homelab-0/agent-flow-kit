@@ -78,7 +78,16 @@ func TestPilotVoiceNeedsTerminal(t *testing.T) {
 
 func TestPilotVoiceSession(t *testing.T) {
 	if model := os.Getenv("AFK_PRIVATE_VOICE_MODEL"); model != "" {
-		os.Exit(pilotCmd([]string{"voice", "--model", model}, os.Stdout, os.Stderr))
+		args := []string{"voice", "--model", model}
+		if os.Getenv("AFK_PRIVATE_VOICE_PROMPT") == "1" {
+			// TestMain resets HOME, so point it back at the fixture.
+			t.Setenv("HOME", filepath.Dir(model))
+			args = []string{"voice"}
+		}
+		if pilotCmd(args, os.Stdout, os.Stderr) != 0 {
+			t.Fail()
+		}
+		return
 	}
 	const speak = "RECORDING · speak now. Enter finishes, Ctrl+C discards › "
 	for _, tc := range []struct {
@@ -88,6 +97,7 @@ func TestPilotVoiceSession(t *testing.T) {
 		{name: "finish", consent: "code", finish: "\n", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "limit", consent: "code", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "decline", consent: "\n", want: "The microphone was not opened."},
+		{name: "prompt", consent: "\n", want: "The microphone was not opened."},
 		{name: "wrong answer", consent: "record\n", want: "The microphone was not opened."},
 		{name: "interrupt consent", consent: "\x03", want: "The microphone was not opened."},
 		{name: "interrupt", consent: "code", finish: "\x03", want: "The recording was discarded.", recorded: true},
@@ -111,6 +121,9 @@ func TestPilotVoiceSession(t *testing.T) {
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPilotVoiceSession$")
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 			cmd.Env = []string{"AFK_PRIVATE_VOICE_MODEL=" + model, "PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GORACE=atexit_sleep_ms=0"}
+			if tc.name == "prompt" {
+				cmd.Env = append(cmd.Env, "AFK_PRIVATE_VOICE_PROMPT=1")
+			}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -122,27 +135,17 @@ func TestPilotVoiceSession(t *testing.T) {
 			var text string
 			until := func(want string) {
 				t.Helper()
-				for !strings.Contains(text, want) {
-					var buf [4096]byte
-					n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 8000)
-					if err == unix.EINTR {
-						continue // the runtime's own preemption signal
-					}
-					if n != 1 || err != nil {
-						t.Fatalf("no %q in %q (%v)", want, text, err)
-					}
-					n, err = unix.Read(master, buf[:])
-					if err != nil {
-						t.Fatal(err, text)
-					}
-					text += string(buf[:n])
-				}
+				text = readPilotPTY(t, master, text, want, 8*time.Second)
 				time.Sleep(30 * time.Millisecond) // let the post-prompt flush end
 			}
 			send := func(s string) {
 				if _, err := unix.Write(master, []byte(s)); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.name == "prompt" {
+				until("or press Enter to cancel › ")
+				send("~/model.bin\n")
 			}
 			until("to record or press Enter to cancel › ")
 			if _, err := os.Stat(dir + "/recorder"); err == nil || strings.Contains(text, "MICROPHONE ON") {

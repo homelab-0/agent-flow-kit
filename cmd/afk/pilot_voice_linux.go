@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,11 +29,11 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		fmt.Fprintf(errs, "afk pilot voice: %v.\n%s\n", err, voiceFallback)
 		return 1
 	}
-	whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
-	if err != nil {
-		return fail(err)
-	}
 	if o.wav != "" {
+		whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
+		if err != nil {
+			return fail(err)
+		}
 		text, err := transcribeFile(ctx, whisper, o.wav)
 		if err != nil {
 			return fail(err)
@@ -54,6 +56,24 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	}
 	tty := &writerTerminal{fd: fd}
 	defer tty.close()
+	if o.model == "" {
+		path, ok := tty.line(ctx, "Pilot · Voice · English on this CPU · microphone off\nRequires whisper-cli on PATH. Enter a trusted whisper.cpp model path (e.g. ~/models/ggml-tiny.en-q5_1.bin) or press Enter to cancel")
+		if !ok || path == "" {
+			return 0
+		}
+		if rest, found := strings.CutPrefix(path, "~/"); found {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fail(errors.New("enter an absolute model path"))
+			}
+			path = filepath.Join(home, rest)
+		}
+		o.model = path
+	}
+	whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
+	if err != nil {
+		return fail(err)
+	}
 	return voiceSession(ctx, tty, recorder, whisper)
 }
 

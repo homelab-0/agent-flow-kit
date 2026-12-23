@@ -31,6 +31,14 @@ func TestPilotCommand(t *testing.T) {
 	}
 }
 
+func TestPilotLocalActionsBlockedOnWeb(t *testing.T) {
+	for _, key := range []string{tui.PilotVoiceKey, tui.PilotWriterKey, tui.PilotComposeKey} {
+		if webLock(key, "Routing", tui.ConfigEdit{}) == "" {
+			t.Errorf("%s available through host", key)
+		}
+	}
+}
+
 func TestPilotStopTestRequiresConsent(t *testing.T) {
 	if webLock(tui.PilotStopTestKey, "Routing", tui.ConfigEdit{}) == "" {
 		t.Fatal("shortcut test exposed to web")

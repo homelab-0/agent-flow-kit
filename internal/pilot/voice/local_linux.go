@@ -52,11 +52,13 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 	defer cancel(nil)
 	starting := time.AfterFunc(startLimit, func() { cancel(errNoAudio) })
 	defer starting.Stop()
-	var limit *time.Timer
+	// PipeWire may open the device before it delivers the first samples.
+	// Include startup and any final flush in the advertised wall-clock cap.
+	limit := time.AfterFunc(r.limit, func() { cancel(errLimit) })
+	defer limit.Stop()
 	pcm := &capture{max: int(r.limit * bytesPerSec / time.Second)}
 	pcm.first = func() {
 		starting.Stop()
-		limit = time.AfterFunc(r.limit, func() { cancel(errLimit) })
 		started()
 	}
 	pcm.full = func() { cancel(errLimit) }
@@ -65,13 +67,10 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 	cmd.Env = environment("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE")
 	cmd.Stdout = pcm
 	finished, err := run(rec, finish, cmd)
-	if limit != nil {
-		limit.Stop()
-	}
 	switch {
 	case ctx.Err() != nil:
 		return Audio{}, ctx.Err()
-	case context.Cause(rec) == errNoAudio:
+	case context.Cause(rec) == errNoAudio || context.Cause(rec) == errLimit && pcm.buf.Len() == 0:
 		return Audio{}, errNoAudio
 	case !finished && context.Cause(rec) != errLimit:
 		return Audio{}, fmt.Errorf("pw-record stopped early (%s). Voice needs a microphone and a PipeWire version with pw-record --raw", outcome(err))

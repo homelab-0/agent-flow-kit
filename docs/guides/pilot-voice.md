@@ -12,15 +12,19 @@ Voice is optional. The rest of Pilot works without any of the software below, an
 
 AFK doesn't install or download any of these.
 
-`ggml-base.en.bin` is one small model to start with. The [whisper.cpp model list](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md) gives its size as 142 MiB. It handles English only. For another language, pick a model without `.en` in its name and pass `--language`. AFK hasn't measured the accuracy or speed of any model, so try one on your own voice and hardware.
+For English, try [`ggml-tiny.en-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1) first. For another language, pick a multilingual model without `.en` in its name and pass `--language`.
+
+In a CPU smoke test on a Ryzen 9 9950X3D with whisper.cpp v1.9.6, Tiny (31 MiB) took a median 0.25 seconds and Base (`ggml-base.en-q5_1.bin`, 57 MiB) took 0.49 seconds. Both returned the same words with different punctuation. These are five runs per model of the file command below on the same [11-second English sample](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/samples). One clip cannot predict accuracy on your voice. Compare names, numbers and missed words on a representative clip before choosing.
+
+AFK currently uses the speech model you select. Text benchmark scores say nothing about transcription accuracy. No audio is routed to a gateway and there is no online fallback. If you want help rewriting a transcript, copy the reviewed text into Pilot and check the proposed text route before sending.
 
 ## Record
 
 ```sh
-afk pilot voice --model ~/models/ggml-base.en.bin
+afk pilot voice
 ```
 
-1. Check the recorder, transcriber and model shown. Type the four digits to open the microphone. Press Enter instead to cancel. The code is new each time.
+1. Enter the path to the model, for example `~/models/ggml-tiny.en-q5_1.bin`. You can skip this question with `afk pilot voice --model ~/models/ggml-tiny.en-q5_1.bin`. Check the recorder, transcriber and model shown. Type the four digits to open the microphone. Press Enter instead to cancel. The code is new each time.
 2. Wait for **● RECORDING**, then speak. Press Enter to finish. Recording stops by itself after 30 seconds and what you said so far is transcribed.
 3. Read the transcript. Copy the parts you want.
 
@@ -31,7 +35,7 @@ The recorder uses your default PipeWire source. Recording needs a real terminal 
 ## Transcribe a file
 
 ```sh
-afk pilot voice --model ~/models/ggml-base.en.bin --wav note.wav
+afk pilot voice --model ~/models/ggml-tiny.en-q5_1.bin --wav note.wav
 ```
 
 This never opens the microphone and asks for no code. The file must be a 16 kHz mono 16-bit PCM WAV of up to 30 seconds. The transcript goes to standard output and everything else to standard error, which suits scripts and comparisons between models.
@@ -40,7 +44,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 
 | Option | Meaning |
 | --- | --- |
-| `--model FILE` | whisper.cpp model, required |
+| `--model FILE` | whisper.cpp model, required when passing options |
 | `--whisper FILE` | whisper.cpp CLI, default `whisper-cli` on `PATH` |
 | `--language CODE` | spoken language such as `en` or `de`, or `auto`. Default `en` |
 | `--wav FILE` | transcribe this file instead of recording |

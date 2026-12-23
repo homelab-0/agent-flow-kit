@@ -120,7 +120,8 @@ func TestRecord(t *testing.T) {
 
 func TestRecordNoAudio(t *testing.T) {
 	dir := t.TempDir()
-	r := Recorder{Path: script(t, dir, "pw-record", "echo $$ > "+dir+"/pids; exec sleep 60\n"), limit: time.Second}
+	// A late first sample must not extend the recording window.
+	r := Recorder{Path: script(t, dir, "pw-record", "echo $$ > "+dir+"/pids; sleep 2; printf late; exec sleep 60\n"), limit: time.Second}
 	_, err := r.Record(t.Context(), nil, func() { t.Error("started without audio") })
 	if !errors.Is(err, errNoAudio) {
 		t.Error(err)

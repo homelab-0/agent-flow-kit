@@ -36,6 +36,8 @@ func TestTranscribeChecksText(t *testing.T) {
 		{raw: "می\u200cخواهم", want: "می\u200cخواهم"},
 		{raw: " [BLANK_AUDIO]\n", blank: true},
 		{raw: " ... \u200d", blank: true},
+		{raw: "\u3164\uffa0", blank: true},
+		{raw: "a\u034f\U000e0100b", want: "ab"},
 		{raw: "", blank: true},
 		{raw: "bad \xff"},
 		{raw: strings.Repeat("a", maxTranscript+1)},

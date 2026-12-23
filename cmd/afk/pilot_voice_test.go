@@ -9,7 +9,8 @@ import (
 
 func TestPilotVoiceArgs(t *testing.T) {
 	for _, args := range [][]string{
-		{}, {"--yes"}, {"--model"}, {"--model", ""}, {"--model", "m", "extra"}, {"--wav", "a.wav"}, {"--model", "m", "--send"},
+		{"--yes"}, {"--model"}, {"--model", ""}, {"--model", "m", "extra"}, {"--wav", "a.wav"}, {"--model", "m", "--send"},
+		{"--model", "m", "--wav="}, {"--model", "m", "--whisper", ""}, {"--language", "en"},
 	} {
 		var errs bytes.Buffer
 		if got := pilotCmd(append([]string{"voice"}, args...), io.Discard, &errs); got != 2 || !strings.Contains(errs.String(), "--model FILE") {

@@ -57,7 +57,7 @@ func clean(raw string) (string, error) {
 			return ' '
 		case r == '\u200c' || r == '\u200d':
 			return r // joiners are part of ordinary spelling in some scripts
-		case unicode.Is(unicode.C, r):
+		case unicode.In(r, unicode.C, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1 // terminal controls, direction overrides, hidden tags
 		}
 		words = words || unicode.IsLetter(r) || unicode.IsNumber(r)

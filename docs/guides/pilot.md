@@ -12,7 +12,15 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
+## Speak a note on Linux
+
+Run [`afk pilot voice`](pilot-voice.md) or choose **Config → Web UI → Transcribe speech** in `afk status`. Give the path to your local whisper.cpp model, review the recording prompt and type the code. Speak after **RECORDING** appears and press Enter to finish. Review the words and copy only the part you want to use.
+
+Voice and Writer run in your terminal. Neither the browser nor the host can launch them. The audio stays local. A gateway can receive text only if you copy it into a separate request and approve that destination. A spoken “yes” never approves an action.
+
 ## Try Writer on Linux
+
+In `afk status`, open **Config → Web UI** and choose **Insert a note in Writer** or **Draft a note for Writer**. You can also start either mode directly from the terminal.
 
 Use an interactive Wayland terminal. This experiment opens **one new, temporary LibreOffice Writer document**. It can insert a short note and show Print Preview. It cannot edit an existing file, save the draft or send it to a printer. The browser companion cannot start Writer.
 

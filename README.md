@@ -41,6 +41,8 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 
 **[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
 
+On Linux, [`afk pilot voice`](docs/guides/pilot-voice.md) transcribes up to 30 seconds on your CPU with whisper.cpp and a local speech model. Recording requires PipeWire and a fresh code. Review the text yourself and copy only what you want to use. Voice uses no plan quota.
+
 On Linux Wayland, [`afk pilot writer`](docs/guides/pilot.md#try-writer-on-linux) inserts your exact words in a temporary LibreOffice Writer window without a model or plan quota. To draft a note, run `afk pilot writer --compose` and type `auto` to review AFK’s pick, cost and exact prompt before one send. A plan uses subscription allowance. An explicit Ollama tag keeps drafting and planning local. Approve the edit and Print Preview separately. The document closes without saving. This experiment requires a working Stop shortcut and additional desktop software.
 
 ## Install
