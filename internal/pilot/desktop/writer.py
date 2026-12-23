@@ -38,12 +38,14 @@ def wait_for_preview(doc, previous):
     # Dispatch can succeed while the outgoing controller still reports
     # Default or throws on property access. Wait only for its replacement
     # on the original document. Never redispatch or retry a wrong view.
-    for _ in range(20):
+    # Check immediately and after each of twenty 25 ms intervals.
+    for attempt in range(21):
+        if attempt:
+            time.sleep(.025)
         current = doc.CurrentController
         if current != previous:
             require(current is not None and current.ViewControllerName == "PrintPreview")
             return
-        time.sleep(.025)
     raise RuntimeError("Writer preview unavailable")
 
 

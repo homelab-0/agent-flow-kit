@@ -298,16 +298,41 @@ func TestWriterDisplay(t *testing.T) {
 }
 
 func TestWriterReceipt(t *testing.T) {
-	want := "set_draft id\nDefault\n" + draft
-	for _, reply := range []string{"empty", "set_draft other", want + " extra", "preview id", "set_draft id", "set_draft id\nDefault\nwrong", "set_draft id\nPrintPreview\n" + draft, want} {
+	for _, action := range []Action{SetDraft, Preview} {
+		t.Run(string(action), func(t *testing.T) { testWriterReceipt(t, action) })
+	}
+}
+
+func testWriterReceipt(t *testing.T, action Action) {
+	before := app().s
+	view, otherView, otherAction := "Default", "PrintPreview", Preview
+	stale := "empty\nDefault\n"
+	if action == Preview {
+		before.Draft, before.Revision, before.AppliedID = draft, 2, "edit"
+		view, otherView, otherAction = otherView, view, SetDraft
+		stale = "set_draft edit\nDefault\n" + draft
+	}
+	want := before
+	want.Draft, want.AppliedID, want.Revision = draft, "id", before.Revision+1
+	if action == Preview {
+		want.Preview = draft
+	}
+	header := string(action) + " id\n"
+	body := view + "\n" + draft
+	exact := header + body
+	for _, reply := range []string{
+		stale, string(otherAction) + " id\n" + body, string(action) + " other\n" + body,
+		header + otherView + "\n" + draft, header + view + "\nwrong",
+		header, exact[:len(exact)-1], exact + " extra", exact,
+	} {
 		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer unix.Close(fds[0])
 		defer unix.Close(fds[1])
-		w := writer{fd: fds[0], last: app().s}
-		step := Step{ID: "id", Before: w.last, Draft: draft, Action: SetDraft}
+		w := writer{fd: fds[0], last: before}
+		step := Step{ID: "id", Before: before, Draft: draft, Action: action}
 		if err := w.TryPost(t.Context(), step); err != nil {
 			t.Fatal(err)
 		}
@@ -318,8 +343,12 @@ func TestWriterReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := w.Observe(t.Context())
-		if (err == nil) != (reply == want) || err == nil && (got.Draft != draft || got.Revision != 2) {
-			t.Fatal(reply, got, err)
+		if reply == exact {
+			if err != nil || got != want {
+				t.Fatalf("valid receipt %q: got %+v, %v", reply, got, err)
+			}
+		} else if err != ErrTarget {
+			t.Fatalf("invalid receipt %q: got %+v, %v", reply, got, err)
 		}
 	}
 }
