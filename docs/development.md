@@ -8,6 +8,7 @@ internal/cli/       command-line parsing
 internal/harness/   the agent CLI registry: manifests, discovery, versions, sign-in, install methods
 internal/router/    route selection, the benchmark catalog, pool probes, route rules
 internal/core/      the Go engine: explain, launch plans, pools, -p, conversations
+internal/pilot/     the browser companion and its separate desktop controller experiment
 internal/oneshot/   -p: reading each CLI's answer, classifying failures, failover
 internal/session/   one event stream from each CLI's output: text, steps, file changes
 internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
@@ -46,6 +47,22 @@ The optional Pilot browser smoke test needs Linux, Chromium, Node 22+ and `playw
 CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, macOS and Windows for every pull request, runs `staticcheck` and `govulncheck`, and builds and vets `cmd/afk` for Linux, macOS and Windows on amd64 and arm64. Most tests stand in for the vendor CLIs with shell stubs and check unix file modes, so on Windows CI runs only the packages that don't depend on either (the list is in the workflow) plus the worktree round trip. When you make a package's tests portable, add it to that list. Run `staticcheck ./...` before pushing; its settings are in `staticcheck.conf`.
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.
+
+## Pilot desktop controller
+
+`internal/pilot/desktop` runs a single authorized scratch task. The companion, host, MCP and HTTP server do not expose desktop actions. There is no user-facing desktop control switch yet.
+
+The controller works with a trusted adapter bound to one window and a single non-sensitive draft. The planner receives just a fresh observation ID and whether the draft is ready. It may propose filling an empty draft with the supplied text, then previewing it. Each action needs its own local approval. A changed target, an intervening edit or lost permission stops the task. After posting, the very next revision must be attributed to the approved step and show the exact expected state. The receipt counts verified steps and flags an uncertain effect separately. Uncertain actions are never resent.
+
+`Task.Stop` revokes future posts even while planning or awaiting approval. A new run needs a new task. The adapter must acquire the target exclusively, supply stable process and object identities, enforce conditional posting at the native boundary and provide independent emergency stop before any integration with user apps. A delivered action cannot be recalled. The test adapter handles only disposable controls inside its sandbox.
+
+Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor, a private accessibility bus and two real GTK windows. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, GTK 3, AT-SPI, Python 3 and PyGObject, use the following command.
+
+```sh
+bash internal/pilot/desktop/testdata/smoke.sh
+```
+
+Run the wrapper as a regular user. It builds a temporary Go driver with a scripted planner and test approvals, then starts the fixtures without access to the host desktop sockets, network or home. It checks the background draft, the preview, cancellation between steps, manual edits (including an edit and restore between observations) and a button that accepts the action without producing the requested effect. The foreground decoy must remain focused and untouched. The native test dependencies are not required to use AFK.
 
 ## Optional Hermes protocol check
 

@@ -542,6 +542,8 @@ docs/               reference docs
 
 ## Development
 
+Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux integration test operates disposable GTK windows on a private desktop. The browser panel cannot control your apps.
+
 ```sh
 go vet ./...
 go test ./...

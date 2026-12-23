@@ -1,0 +1,136 @@
+"""Run only via smoke.sh in its private D-Bus and Wayland namespaces."""
+import json
+import os
+import subprocess
+import sys
+import time
+import gi
+
+if os.environ.get("WAYLAND_DISPLAY") != "wayland-1" or not os.path.samefile(__file__, "/lab/native.py"):
+    raise SystemExit("Use smoke.sh")
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+Atspi.init()
+TEXT = "Team review ✓"
+
+
+def walk(node):
+    yield node
+    for i in range(node.get_child_count()):
+        yield from walk(node.get_child_at_index(i))
+
+
+def controls(pid):
+    # Only the two children of this fixture are eligible. Require a single
+    # frame, field, button and feedback label within the bound process.
+    root, = (n for n in walk(Atspi.get_desktop(0))
+             if n.get_role_name() == "frame" and n.get_process_id() == pid)
+    nodes = list(walk(root))
+    def one(role):
+        node, = (n for n in nodes if n.get_role_name() == role)
+        return node
+    return root, one("text"), one("button"), one("label")
+
+
+def focused(pid):
+    def tree(node):
+        yield node
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            yield from tree(child)
+    state = json.loads(subprocess.check_output(["swaymsg", "-t", "get_tree", "-r"]))
+    return any(n.get("pid") == pid and n.get("focused") for n in tree(state))
+
+
+def values(nodes):
+    label = nodes[3].get_name()
+    assert label == "Idle" or label.startswith("Previewed ")
+    return Atspi.Text.get_text(nodes[1], 0, -1), "" if label == "Idle" else label[10:]
+
+
+def run(scenario, app, decoy):
+    bound = controls(app.pid)
+    assert bound[1].get_name() == "Draft" and bound[2].get_name() == "Preview"
+    assert focused(decoy.pid) and values(bound) == ("", "")
+    applied = {}
+    def read():
+        assert app.poll() is None and decoy.poll() is None
+        assert controls(app.pid) == bound
+        assert focused(decoy.pid) and values(controls(decoy.pid)) == ("", "")
+        current = values(bound)
+        revision = int(bound[0].get_description())
+        return dict(Target=dict(Process=str(app.pid), Window="frame", Field="entry", Button="preview"),
+                    Revision=revision, AppliedID=applied.get(revision, ""), Eligible=True, Draft=current[0], Preview=current[1])
+
+    posts, observations = [], 0
+    with subprocess.Popen(["/controller", scenario], text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as controller:
+        for msg in controller.stdout:
+            if msg.strip() == "end":
+                break
+            if msg.strip() == "observe":
+                observations += 1
+                if scenario == "drift" and observations == 3:
+                    assert bound[1].set_text_contents("Manual edit")
+                # The no-op deadline can expire during this last round trip.
+                # Use an unbuffered pipe write so close cannot retry a late
+                # reply. Still require the driver's final receipt and exit.
+                reply = (json.dumps(read()) + "\n").encode()
+                try:
+                    if os.write(controller.stdin.fileno(), reply) != len(reply):
+                        raise RuntimeError("short observation write")
+                except BrokenPipeError:
+                    if scenario != "noop":
+                        raise
+                continue
+            step = json.loads(msg)
+            assert step["Before"] == read() and step["Draft"] == TEXT
+            posts.append(step["Action"])
+            if posts == ["set_draft"]:
+                assert bound[1].set_text_contents(TEXT)
+                if scenario == "restore":
+                    assert bound[1].set_text_contents("Manual edit")
+                    assert bound[1].set_text_contents(TEXT)
+            else:
+                assert posts == ["set_draft", "preview"]
+                button = bound[2]
+                assert button.get_n_actions() == 1 and button.get_action_name(0) == "click"
+                assert button.do_action(0)
+            # Only the immediately following revision can be ours. No
+            # other processes may interact with these sandbox windows.
+            applied[step["Before"]["Revision"] + 1] = step["ID"]
+        else:
+            raise AssertionError("controller terminated without a receipt")
+        assert controller.wait(timeout=2) == 0
+    want = {"success": (TEXT, TEXT), "noop": (TEXT, ""), "stop": (TEXT, ""),
+            "drift": ("Manual edit", ""), "restore": (TEXT, "")}[scenario]
+    assert len(posts) == {"drift": 0, "stop": 1, "restore": 1}.get(scenario, 2)
+    read()
+    assert values(bound) == want
+    print("PASS", scenario, posts, "foreground untouched")
+
+
+for case in ("success", "stop", "drift", "restore", "noop"):
+    def launch(title):
+        child = subprocess.Popen([sys.executable, "-I", "/lab/view.py", title, case])
+        for _ in range(80):
+            time.sleep(.05)
+            try:
+                controls(child.pid)
+                return child
+            except ValueError:
+                pass
+        child.terminate()
+        raise RuntimeError("GTK accessibility unavailable")
+
+    children = []
+    try:
+        children.append(launch("Target"))
+        children.append(launch("Decoy"))
+        subprocess.run(["swaymsg", '[title="^Decoy$"] focus'], check=True, stdout=subprocess.DEVNULL)
+        run(case, *children)
+    finally:
+        for proc in children:
+            proc.terminate()
+            proc.wait(timeout=2)
