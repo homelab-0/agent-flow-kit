@@ -99,10 +99,10 @@ footer svg { color: var(--accent); width: 15px }
 .floating .text { max-height: max(76px,calc(100dvh - 240px)) }
 .floating #message { max-height: max(46px,calc(100dvh - 295px)) }
 .floating textarea { height: 62px }
+@media (max-width: 430px) { #float span { display: none } }
 @media(max-width: 430px),(max-height: 340px) {
   main { padding: 5px }
   #panel,.floating #panel { padding: 12px }
-  #float span { display: none }
   .primary,button { padding: 9px }
   #ideas button { padding: 4px 7px }
   header { margin-bottom: 8px }
@@ -110,3 +110,9 @@ footer svg { color: var(--accent); width: 15px }
   #esc { width: 60px; height: 35px }
 }
 @media(max-height:315px) { #ideas,label[for] { display: none } }
+@media (max-height: 340px) {
+  .floating .route,.floating .actions,.floating .text { margin-top: 7px }
+  .floating .text { padding: 7px 10px; font-size: 14px; line-height: 1.4 }
+  .floating #message { max-height: max(58px,calc(100dvh - 241px)) }
+  .floating footer { padding-top: 6px; margin-top: 7px }
+}

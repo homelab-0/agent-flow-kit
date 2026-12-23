@@ -5,7 +5,7 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 ## Try it
 
 1. Run `afk pilot` and keep the terminal open. You can also open **Config → Web UI → Open AFK Pilot** in `afk status`. A launch from the control panel runs independently of the terminal.
-2. Choose **Float** to keep Pilot above other windows. The button appears in browsers with [Document Picture-in-Picture](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API). Leave the original tab open. Closing the floating window returns your work to that tab. The tab works on its own too.
+2. Choose **Float** to keep Pilot above other windows. The button appears in browsers with [Document Picture-in-Picture](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API). Leave the original tab open. On tiling desktops, placement depends on your compositor’s picture-in-picture rules. Closing the floating window returns your work to that tab. The tab works on its own too.
 3. Paste a short error message and choose **Explain**, or type your own question. Enter reviews the route. Shift+Enter adds a line. Use up to 16 KiB of text.
 4. Check the message, destination, model and cost. **Edit** takes you back. **Try local** reviews a new route. **Send once** starts the approved task. A review expires after five minutes.
 5. **Copy** a useful answer. **New request** starts fresh. **Edit request** reuses your original text without including the answer.

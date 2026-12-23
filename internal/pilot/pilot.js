@@ -108,7 +108,7 @@
     ui.hint.textContent = composing ? 'Text only · No screen or microphone access' :
       phase === 'review' ? 'Checking routes · No task sent to a model yet' :
       phase === 'result' ? 'One answer · New requests start fresh' :
-      'Answer only · Tools and MCP off · No automatic retries';
+      'Answer only · Tools and MCP off · No failover';
     if (composing) {
       ticket = '';
       ui.review.disabled = !ui.prompt.value.trim();
@@ -116,6 +116,7 @@
     }
     paint();
   }
+  ui.local.onchange = () => show('compose');
   ui.prompt.oninput = () => {
     ui.review.disabled = !ui.prompt.value.trim();
     if (phase === 'error') show('compose');
@@ -215,11 +216,15 @@
   $('return').onclick = () => floating?.close();
   ui.float.onclick = async () => {
     if (floating) return floating.close();
+    // Chromium uses the opener's title at creation. Tiling desktops
+    // recognize the exact PiP title and apply their floating rules.
+    const title = document.title;
+    document.title = 'Picture-in-Picture';
     try {
       const win = await pip.requestWindow({ width: 510, height: 370 });
       if (!key) return win.close();
       floating = win;
-      win.document.title = 'AFK Pilot';
+      win.document.title = document.title;
       const css = win.document.createElement('link');
       css.rel = 'stylesheet';
       css.href = new URL('/pilot.css', location.href).href;
@@ -234,10 +239,12 @@
         $('park').hidden = true;
         label.textContent = 'Float';
         ui.float.title = 'Keep Pilot on top';
+        document.title = title;
         floating = null;
       }, { once: true });
       if (!ui.compose.hidden) ui.prompt.focus();
     } catch {
+      document.title = title;
       ui.notice.textContent = 'This browser could not float Pilot. You can keep using this tab.';
       ui.notice.hidden = false;
     }
@@ -246,6 +253,10 @@
   try {
     if (!link) return finish('Open the private link from afk pilot to start.');
     const welcome = await post('open', {}, link);
+    if (!$('ended').hidden) {
+      await post('close', {}, welcome.key);
+      return;
+    }
     poses = welcome.poses;
     key = welcome.key;
     ui.float.hidden = !pip;
