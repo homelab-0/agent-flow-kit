@@ -52,6 +52,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 ## Privacy and limits
 
 - AFK opens no network connection for voice and calls no provider. It starts `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
+- On Linux, AFK holds open the selected helpers and model before asking to record. Replacing a path or retargeting a symlink cannot switch them during capture. Use trusted files and directories. This does not prevent changes to the contents of an open file or its dependencies.
 - AFK passes audio to whisper.cpp through an anonymous memory file and sets the soft core file size limit to zero for the command and both helpers. AFK writes no recording to disk. System swap and privileged crash collectors can still retain memory.
 - AFK keeps no transcript or history. The text does stay in your terminal's scrollback.
 - Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.

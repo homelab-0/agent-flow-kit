@@ -36,7 +36,7 @@ func voiceFixture(t *testing.T) (dir, model, wav string) {
 	write(wav, string(header)+strings.Repeat("a", 32000), 0o600)
 	// Stand-ins only. The recorder reads no device.
 	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n", 0o755)
-	write(dir+"/whisper-cli", "#!/bin/sh\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
+	write(dir+"/whisper-cli", "#!/bin/sh\n[ -f \"$2\" ] && [ \"$(cat \"$2\")\" = model ] || exit 43\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	return dir, model, wav
 }
@@ -124,6 +124,7 @@ func TestPilotVoiceSession(t *testing.T) {
 		recorded, transcribed       bool
 	}{
 		{name: "finish", consent: "code", finish: "\n", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
+		{name: "swap", consent: "code", finish: "\n", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "limit", consent: "code", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "decline", consent: "\n", want: "The microphone was not opened."},
 		{name: "prompt", consent: "\n", want: "The microphone was not opened."},
@@ -138,6 +139,26 @@ func TestPilotVoiceSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, model, _ := voiceFixture(t)
+			if tc.name == "swap" {
+				original := t.TempDir()
+				for _, name := range []string{"pw-record", "whisper-cli", "model.bin"} {
+					if err := os.Rename(dir+"/"+name, original+"/"+name); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(original+"/"+name, dir+"/"+name); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			replace := func(name string) {
+				t.Helper()
+				if err := os.Remove(dir + "/" + name); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/usr/bin/false", dir+"/"+name); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.name == "limit" {
 				// More than 30 seconds of samples at once. Nobody presses Enter.
 				body := "#!/bin/sh\necho $$ > " + dir + "/recorder\nexec tr '\\0' a </dev/zero\n"
@@ -206,10 +227,22 @@ func TestPilotVoiceSession(t *testing.T) {
 				t.Fatal("microphone opened before consent")
 			}
 			if tc.consent == "code" {
+				if tc.name == "swap" {
+					replace("pw-record")
+				}
 				_, code, _ := strings.Cut(text, "Type ")
 				send(code[:4] + "\n")
 				if tc.finish != "" {
 					until(speak)
+					if tc.name == "swap" {
+						replace("whisper-cli")
+						if err := os.Remove(model); err != nil {
+							t.Fatal(err)
+						}
+						if err := unix.Mkfifo(model, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
 					send(tc.finish)
 				}
 				until("○ Microphone off")

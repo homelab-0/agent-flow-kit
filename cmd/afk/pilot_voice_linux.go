@@ -41,6 +41,7 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
+		defer whisper.Close()
 		text, err := transcribeFile(ctx, whisper, o.wav)
 		if err != nil {
 			return fail(err)
@@ -55,6 +56,7 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer recorder.Close()
 	// A pipe could carry unreviewed speech straight into another command.
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		return fail(errors.New("the microphone needs an interactive terminal"))
@@ -83,6 +85,7 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer whisper.Close()
 	return voiceSession(parent, ctx, tty, recorder, whisper)
 }
 

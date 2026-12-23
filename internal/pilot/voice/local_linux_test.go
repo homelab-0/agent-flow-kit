@@ -58,6 +58,17 @@ func alive(pid int) bool {
 
 const loud = "head -c 32000 /dev/zero | tr '\\0' a\n"
 
+func stubRecorder(t *testing.T, path string, limit time.Duration) Recorder {
+	t.Helper()
+	f, err := pinExecutable(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Recorder{Path: path, binary: f, limit: limit}
+	t.Cleanup(r.Close)
+	return r
+}
+
 func TestRecord(t *testing.T) {
 	dir := t.TempDir()
 	pids := filepath.Join(dir, "pids")
@@ -84,7 +95,7 @@ func TestRecord(t *testing.T) {
 				tc.limit = 20 * time.Second
 			}
 			body := "env > " + dir + "/env; echo \"$*\" > " + dir + "/args\n" + tc.body
-			r := Recorder{Path: script(t, dir, "pw-record", body), limit: tc.limit}
+			r := stubRecorder(t, script(t, dir, "pw-record", body), tc.limit)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			finish := make(chan struct{})
@@ -121,7 +132,7 @@ func TestRecord(t *testing.T) {
 func TestRecordNoAudio(t *testing.T) {
 	dir := t.TempDir()
 	// A late first sample must not extend the recording window.
-	r := Recorder{Path: script(t, dir, "pw-record", "echo $$ > "+dir+"/pids; sleep 2; printf late; exec sleep 60\n"), limit: time.Second}
+	r := stubRecorder(t, script(t, dir, "pw-record", "echo $$ > "+dir+"/pids; sleep 2; printf late; exec sleep 60\n"), time.Second)
 	_, err := r.Record(t.Context(), nil, func() { t.Error("started without audio") })
 	if !errors.Is(err, errNoAudio) {
 		t.Error(err)
@@ -155,14 +166,20 @@ func TestWhisperPreservesParentAfterSymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, prefix := range []string{"link/../", dir + "/link/../"} {
-		w, err := NewWhisper(prefix+"whisper", prefix+"model", "en")
+	t.Setenv("PATH", dir+"/link/..:/usr/bin")
+	for _, prefix := range []string{"link/../", dir + "/link/../", ""} {
+		w, err := NewWhisper(prefix+"whisper", "link/../model", "en")
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(w.Close)
 		if got, err := Transcribe(t.Context(), w, tone(time.Second)); err != nil || got != "trusted/model" {
 			t.Errorf("wrong executable or model: %q, %v", got, err)
 		}
+	}
+	t.Setenv("PATH", ".:/usr/bin")
+	if _, err := NewWhisper("whisper", "model", "en"); err == nil {
+		t.Fatal("accepted implicit relative helper")
 	}
 }
 
@@ -177,13 +194,14 @@ echo ' Hello there.'`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer w.Close()
 	a := tone(200 * time.Millisecond)
 	got, err := Transcribe(t.Context(), w, a)
 	if err != nil || got != "Hello there." {
 		t.Fatal(got, err)
 	}
 	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(dir, name)); return string(b) }
-	want := strings.Join([]string{"--model", m, "--file", "/proc/self/fd/3", "--language", "en", "--no-gpu", "--no-timestamps", "--no-prints", ""}, "\n")
+	want := strings.Join([]string{"--model", "/proc/self/fd/4", "--file", "/proc/self/fd/3", "--language", "en", "--no-gpu", "--no-timestamps", "--no-prints", ""}, "\n")
 	if read("args") != want || strings.Contains(read("env"), "secret") || read("pwd") != "/\n" || !strings.HasPrefix(read("link"), "/memfd:") {
 		t.Error(read("args"), read("env"), read("pwd"), read("link"))
 	}
@@ -211,6 +229,7 @@ func TestWhisperFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(w.Close)
 		got, err := Transcribe(t.Context(), w, tone(time.Second))
 		if tc.want == "" {
 			if err != nil || got != "fine" {
@@ -230,6 +249,7 @@ func TestWhisperCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
+	defer w.Close()
 	time.AfterFunc(400*time.Millisecond, cancel)
 	if got, err := Transcribe(ctx, w, tone(time.Second)); got != "" || !errors.Is(err, context.Canceled) {
 		t.Error(got, err)
@@ -250,6 +270,8 @@ func TestUnavailable(t *testing.T) {
 	path := script(t, dir, "whisper-cli", "exit 1")
 	if w, err := NewWhisper("", m, "auto"); err != nil || w.Path != path {
 		t.Error(w, err)
+	} else {
+		w.Close()
 	}
 	fifo := filepath.Join(dir, "fifo")
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
@@ -278,7 +300,7 @@ func TestUnavailable(t *testing.T) {
 // A hard-killed AFK must not leave the microphone open.
 func TestRecorderDiesWithParent(t *testing.T) {
 	if dir := os.Getenv("AFK_TEST_VOICE_PARENT"); dir != "" {
-		_, _ = Recorder{Path: dir + "/pw-record", limit: time.Minute}.Record(context.Background(), nil, func() {})
+		_, _ = stubRecorder(t, dir+"/pw-record", time.Minute).Record(context.Background(), nil, func() {})
 		os.Exit(0)
 	}
 	dir := t.TempDir()

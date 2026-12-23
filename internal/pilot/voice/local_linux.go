@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
@@ -28,18 +29,22 @@ var (
 
 // Recorder captures the default PipeWire source with pw-record.
 type Recorder struct {
-	Path  string
-	limit time.Duration
+	Path   string
+	binary *os.File
+	limit  time.Duration
 }
 
-// FindRecorder looks for pw-record without opening the microphone.
+// FindRecorder pins pw-record without opening the microphone. Call Close
+// after the session, including when consent is declined.
 func FindRecorder() (Recorder, error) {
-	path, err := exec.LookPath("pw-record")
+	path, binary, err := pinCommand("pw-record")
 	if err != nil {
 		return Recorder{}, errors.New("pw-record not found. Voice needs PipeWire's recorder")
 	}
-	return Recorder{Path: path, limit: MaxDuration}, nil
+	return Recorder{Path: path, binary: binary, limit: MaxDuration}, nil
 }
+
+func (r Recorder) Close() { r.binary.Close() }
 
 // Record opens the microphone until finish closes, the limit passes or ctx
 // ends. Cancellation discards the audio. The recorder has exited by the time
@@ -61,7 +66,9 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 	}
 	pcm.full = func() { cancel(errLimit) }
 
-	cmd := exec.Command(r.Path, "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
+	cmd := exec.Command("/proc/self/fd/3", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
+	cmd.Args[0] = r.Path // pw-cat selects recording mode from argv[0].
+	cmd.ExtraFiles = []*os.File{r.binary}
 	cmd.Env = environment("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE")
 	cmd.Stdout = pcm
 	cmd.Dir = "/"
@@ -78,7 +85,59 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 }
 
 // Whisper runs whisper.cpp's whisper-cli once per transcript, on the CPU.
-type Whisper struct{ Path, Model, language string }
+type Whisper struct {
+	Path, Model, language string
+	binary, model         *os.File
+}
+
+func (w Whisper) Close() {
+	w.binary.Close()
+	w.model.Close()
+}
+
+// Search PATH with the kernel's path semantics. LookPath joins and cleans
+// PATH entries, so "link/.." can silently select a different executable.
+// As with LookPath, never implicitly run from a relative PATH entry.
+func pinCommand(name string) (string, *os.File, error) {
+	if strings.Contains(name, "/") {
+		path, err := fromCWD(name)
+		if err != nil {
+			return "", nil, err
+		}
+		f, err := pinExecutable(path)
+		return path, f, err
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			dir = "."
+		}
+		path := dir + "/" + name
+		f, err := pinExecutable(path)
+		if err != nil {
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			f.Close()
+			return "", nil, exec.ErrDot
+		}
+		return path, f, nil
+	}
+	return "", nil, exec.ErrNotFound
+}
+
+func pinExecutable(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG ||
+		unix.Access(fmt.Sprintf("/proc/self/fd/%d", fd), unix.X_OK) != nil {
+		unix.Close(fd)
+		return nil, exec.ErrNotFound
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
 
 // The helper runs from /. Prefix relative paths without cleaning them.
 // In link/../file the kernel resolves link before stepping up a directory.
@@ -94,7 +153,7 @@ func fromCWD(path string) (string, error) {
 }
 
 // NewWhisper checks an installed CLI and a local model. An empty path looks
-// for whisper-cli on PATH. Nothing is downloaded.
+// for whisper-cli on PATH. Call Close to release both pinned files.
 func NewWhisper(path, model, lang string) (Whisper, error) {
 	if !language.MatchString(lang) {
 		return Whisper{}, errors.New("use a language code such as en, or auto")
@@ -102,23 +161,21 @@ func NewWhisper(path, model, lang string) (Whisper, error) {
 	if path == "" {
 		path = "whisper-cli"
 	}
-	path, err := exec.LookPath(path)
-	if err == nil {
-		path, err = fromCWD(path)
-	}
+	path, binary, err := pinCommand(path)
 	if err != nil {
 		return Whisper{}, errors.New("whisper-cli not found. Install whisper.cpp yourself or pass --whisper with its path")
 	}
 	model, err = fromCWD(model)
 	if err != nil {
+		binary.Close()
 		return Whisper{}, err
 	}
 	f, err := openRegular(model)
 	if err != nil {
+		binary.Close()
 		return Whisper{}, errors.New("the model is not a readable file. Pass --model with a whisper.cpp model you downloaded")
 	}
-	f.Close()
-	return Whisper{Path: path, Model: model, language: lang}, nil
+	return Whisper{Path: path, Model: model, language: lang, binary: binary, model: f}, nil
 }
 
 // O_PATH pins the target without invoking a device driver or pairing with
@@ -166,10 +223,13 @@ func (w Whisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	}
 	limited, cancel := context.WithTimeout(ctx, transcribeLimit)
 	defer cancel()
-	cmd := exec.Command(w.Path, "--model", w.Model, "--file", "/proc/self/fd/3", "--language", w.language,
+	// ExtraFiles become descriptors 3, 4 and 5 in the child. No approved
+	// path is resolved a second time after the user starts recording.
+	cmd := exec.Command("/proc/self/fd/5", "--model", "/proc/self/fd/4", "--file", "/proc/self/fd/3", "--language", w.language,
 		"--no-gpu", "--no-timestamps", "--no-prints")
+	cmd.Args[0] = w.Path
 	cmd.Env = append(environment(), "LANG=C.UTF-8")
-	cmd.ExtraFiles = []*os.File{file}
+	cmd.ExtraFiles = []*os.File{file, w.model, w.binary}
 	out, logs := &capture{max: 64 << 10}, &tail{}
 	cmd.Stdout, cmd.Stderr = out, logs
 	cmd.Dir = "/"
