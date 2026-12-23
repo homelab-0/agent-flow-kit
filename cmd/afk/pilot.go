@@ -37,14 +37,18 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
                        (temporary LibreOffice Writer, Linux Wayland, terminal approvals)
   afk pilot writer --compose
                        choose auto for one reviewed AFK turn or a local Ollama tag
+  afk pilot voice --model FILE
+                       transcribe one short recording on this computer's CPU
+                       (Linux, your own whisper.cpp and model, asks first)
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot
 above other windows. Keep the original tab open. Review the model and
 cost before each send. Local only restricts the model to a local engine.
 One text answer per approval, in an empty folder with tools and MCP off.
-No screen or microphone access. Stop with Quit or Ctrl+C. Idle sessions
-expire after 30 minutes. No afk host or web.enabled setting is needed.
+The browser companion has no screen or microphone access. Stop with Quit
+or Ctrl+C. Idle sessions expire after 30 minutes. No afk host or
+web.enabled setting is needed.
 `
 
 func pilotCmd(args []string, out, errs io.Writer) int {
@@ -59,6 +63,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		case len(args) == 2 && args[1] == "--compose":
 			return pilotWriter(out, errs, true)
 		}
+	}
+	if len(args) > 0 && args[0] == "voice" {
+		return pilotVoice(args[1:], out, errs)
 	}
 	if len(args) == 1 && args[0] == "inspect" {
 		if err := inspectPilot(context.Background(), os.Stdin, out, desktop.Discover); err != nil {
