@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -149,15 +150,21 @@ func pilotReview(parent *core.Core) pilot.Review {
 			}
 			return pilot.Offer{}, err
 		}
-		if why := pilotPlanCheck(ctx, picker, pick); why != nil {
+		var rejected []string
+		for {
+			why := pilotPlanCheck(ctx, picker, pick)
+			if why == nil {
+				break
+			}
 			// Leave ambiguous native plans out of this review while keeping
 			// other plans and separately configured endpoints eligible.
-			if local || ctx.Err() != nil || pick.EntitlementPool == "" {
+			if local || ctx.Err() != nil || pick.EntitlementPool == "" || slices.Contains(rejected, pick.EntitlementPool) {
 				return pilot.Offer{}, why
 			}
-			flags.Pools = &engine.PoolLimits{Avoid: []string{pick.EntitlementPool}}
+			rejected = append(rejected, pick.EntitlementPool)
+			flags.Pools = &engine.PoolLimits{Avoid: rejected}
 			pick, _, err = picker.PickRoute(ctx, flags, text)
-			if err != nil || pilotPlanCheck(ctx, picker, pick) != nil {
+			if err != nil {
 				return pilot.Offer{}, why
 			}
 		}

@@ -238,3 +238,29 @@ func TestPilotRequiresVerifiedLogin(t *testing.T) {
 		})
 	}
 }
+
+func TestPilotSkipsMultipleUnverifiedPlans(t *testing.T) {
+	local := stubLocalEndpoint()
+	defer local.Close()
+	rig, c := newStubCore(t)
+	if err := os.MkdirAll(filepath.Join(c.Home, ".config", "afk"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, c.Home, "[local]\nengines=\"off\"\nurls=[\""+local.URL+"\"]\n")
+	c.Live = true
+	c.CodexLogin = func(context.Context) string { return "" }
+	original := c.Getenv
+	c.Getenv = func(name string) string {
+		if name == "ANTHROPIC_BASE_URL" {
+			return "https://example.invalid"
+		}
+		return original(name)
+	}
+	offer, err := pilotReview(c)(t.Context(), "explain a function", false)
+	if err != nil || offer.Cost != "Local" || len(rig.ran) != 0 {
+		t.Fatal(offer.Cost, err, rig.ran)
+	}
+	if _, err := offer.Run(t.Context()); err != nil || len(rig.ran) != 1 || !slices.Contains(rig.envs[0], "ANTHROPIC_BASE_URL="+local.URL) {
+		t.Fatal("expected one approved local launch", err)
+	}
+}
