@@ -54,6 +54,12 @@ On Windows, `internal/launch` starts the CLI on afk's own console without unix j
 
 The reader dials the existing AT-SPI socket directly because asking the launcher for its address can start a bus. It asks for roles, state, parent and child references and supported interfaces. It rechecks parent links before returning. It never requests the cache, names, text, descriptions or values. A process hint comes from the executable basename. The shortcut portal probe only reads the version. Application-reported metadata can be inaccurate, a toolkit can reuse an object path and the scan is not atomic. These observations describe a moment in time and cannot authorize a controller step. No browser, host or model API exposes the picker.
 
+## Pilot Stop test
+
+On Linux, `afk pilot stop-test` runs a diagnostic with an inert task. A dedicated session bus connection subscribes before requesting the portal session and binding. The watcher checks the unique owner, request and session paths and shortcut ID. Every exit latches Task.Stop before cleanup. Only the matching activation after binding counts as success. There is no permanent registration, global input listener or saved readiness state in AFK.
+
+`go test -race ./internal/pilot/desktop -run TestStop` exercises the watcher with a fake portal on a private dbus-daemon, including early responses, a stalled planner, rejected bindings, disconnects and cancellation. The integration cases skip when dbus-daemon is unavailable. A real desktop needs its own interactive test. Future live tasks would still need a fresh verified stop path for their entire lifetime.
+
 ## Pilot desktop controller
 
 `internal/pilot/desktop` runs a single authorized scratch task. The companion, host, MCP and HTTP server do not expose desktop actions. There is no user-facing desktop control switch yet.

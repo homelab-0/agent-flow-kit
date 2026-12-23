@@ -2282,20 +2282,30 @@ func TestBenchTrialRedactedEndpoint(t *testing.T) {
 	}
 }
 
-func TestPilotInspectRequiresLocalConfirmation(t *testing.T) {
-	p := panelAt(t, TabConfig)
-	src := p.src.(*fakePanel)
-	p.cfgAskKey, p.cfgAskDo = PilotInspectKey, "list windows"
-	p.askShown = false
-	if p.key("enter") != nil || len(src.cmds) != 0 {
-		t.Fatal("inspected before confirmation was shown")
-	}
-	p.askShown = true
-	if p.key("esc") != nil || len(src.cmds) != 0 {
-		t.Fatal("cancel ran a command")
-	}
-	p.cfgAskKey, p.cfgAskDo, p.askShown = PilotInspectKey, "list windows", true
-	if p.key("enter") == nil || len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "pilot inspect" {
-		t.Fatal(src.cmds)
+func TestPilotLocalConfirmation(t *testing.T) {
+	for _, tc := range []struct{ setting, command string }{
+		{PilotInspectKey, "pilot inspect"}, {PilotStopTestKey, "pilot stop-test"},
+	} {
+		p := panelAt(t, TabConfig)
+		src := p.src.(*fakePanel)
+		p.raw.config = &ConfigView{Exists: true, Rows: [][2]string{{tc.setting, "local"}},
+			Edit: map[string]ConfigEdit{tc.setting: {Action: "open it", Confirm: "Start local diagnostic?"}}}
+		p.data.config = p.raw.config
+		p.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
+		p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if p.cfgAskKey != tc.setting || p.key("enter") != nil || len(src.cmds) != 0 {
+			t.Fatal("launched before confirmation was shown")
+		}
+		if !strings.Contains(panelText(p), "Start local diagnostic?") {
+			t.Fatal("missing confirmation")
+		}
+		if p.key("esc") != nil || len(src.cmds) != 0 {
+			t.Fatal("cancel ran a command")
+		}
+		p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		panelText(p)
+		if p.key("enter") == nil || len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != tc.command {
+			t.Fatal(src.cmds)
+		}
 	}
 }

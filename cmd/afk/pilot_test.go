@@ -31,6 +31,44 @@ func TestPilotCommand(t *testing.T) {
 	}
 }
 
+func TestPilotStopTestRequiresConsent(t *testing.T) {
+	if webLock(tui.PilotStopTestKey, "Routing", tui.ConfigEdit{}) == "" {
+		t.Fatal("shortcut test exposed to web")
+	}
+	if pilotCmd([]string{"stop-test", "--print"}, io.Discard, io.Discard) != 2 {
+		t.Fatal("accepted browser flag")
+	}
+	for _, input := range []string{"", "\n", "yes\n", "test", "test please\n", "test\n"} {
+		called := make(chan bool, 1)
+		run := func(ctx context.Context, ready chan<- string) error {
+			_, bounded := ctx.Deadline()
+			called <- bounded
+			ready <- "Ctrl+F12"
+			return nil
+		}
+		var out strings.Builder
+		err := pilotStopTest(strings.NewReader(input), &out, run)
+		approved := input == "test\n"
+		if err != nil || (len(called) > 0) != approved || strings.Contains(out.String(), "Stop received") != approved {
+			t.Fatalf("input %q result %q %v", input, out.String(), err)
+		}
+		if approved && !<-called {
+			t.Fatal("unbounded test")
+		}
+		if approved {
+			prompt := strings.Index(out.String(), "Press Ctrl+F12")
+			if prompt < 0 || prompt >= strings.Index(out.String(), "Stop received") {
+				t.Fatal("missing or late shortcut prompt", out.String())
+			}
+		}
+	}
+	var out strings.Builder
+	fail := func(context.Context, chan<- string) error { return context.Canceled }
+	if err := pilotStopTest(strings.NewReader("test\n"), &out, fail); err == nil || strings.Contains(out.String(), "Stop received") {
+		t.Fatal("false success", err)
+	}
+}
+
 func TestPilotTask(t *testing.T) {
 	rig, c := newStubCore(t)
 	c.CodexLogin = func(context.Context) string { return "chatgpt" }
@@ -267,7 +305,7 @@ func TestPilotSkipsMultipleUnverifiedPlans(t *testing.T) {
 }
 
 func TestPilotInspectPicker(t *testing.T) {
-	if webLock(tui.PilotInspectKey, "Web UI", tui.ConfigEdit{}) == "" {
+	if webLock(tui.PilotInspectKey, "Routing", tui.ConfigEdit{}) == "" {
 		t.Fatal("inspection exposed to web")
 	}
 	if pilotCmd([]string{"inspect", "--print"}, io.Discard, io.Discard) != 2 {
