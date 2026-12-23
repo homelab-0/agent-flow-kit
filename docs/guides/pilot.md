@@ -10,7 +10,7 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 4. Check the message, destination, model and cost. **Edit** takes you back. **Try local** reviews a new route. **Send once** starts the approved task. A review expires after five minutes.
 5. **Copy** a useful answer. **New request** starts fresh. **Edit request** reuses your original text without including the answer.
 
-**Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
+**Stop** or Escape cancels a pending review or run. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
 ## What can leave this machine?
 

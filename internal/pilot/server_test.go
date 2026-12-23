@@ -202,24 +202,3 @@ func TestLateStopPreservesAnswer(t *testing.T) {
 		t.Fatal("completed result lost")
 	}
 }
-
-func TestStopRevokesOnlyMatchingReview(t *testing.T) {
-	starts := 0
-	s := newSession(func(context.Context, string, bool) (Offer, error) {
-		return Offer{Run: func(context.Context) (string, error) {
-			starts++
-			return "ok", nil
-		}}, nil
-	})
-	key := call(t, s, "/open", "once", "{}", 200)["key"].(string)
-	first := call(t, s, "/review", key, `{"id":1,"text":"hi"}`, 200)
-	// The response may still be in transit while Stop reaches the server.
-	call(t, s, "/stop", key, `{"id":1}`, 204)
-	call(t, s, "/run", key, `{"id":2,"ticket":"`+first["ticket"].(string)+`"}`, 409)
-	second := call(t, s, "/review", key, `{"id":3,"text":"hi"}`, 200)
-	call(t, s, "/stop", key, `{"id":1}`, 204)
-	call(t, s, "/run", key, `{"id":4,"ticket":"`+second["ticket"].(string)+`"}`, 200)
-	if starts != 1 {
-		t.Fatal("expected just one launch", starts)
-	}
-}

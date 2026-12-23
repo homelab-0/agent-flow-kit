@@ -11,7 +11,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pip = window.documentPictureInPicture;
   let key = '', ticket = '', poses, floating, active, idleTimer, timer;
-  let sequence = 0, stoppedReview = 0;
+  let sequence = 0;
   let phase = 'opening', since = performance.now(), looking = 0, direction = '', frame = '';
 
   async function post(path, data = {}, token = key) {
@@ -162,7 +162,6 @@
       if (!key) return;
       active = null;
       if (preview) {
-        if (stoppedReview === id) return show('compose', 'Stopped.');
         ticket = value.ticket;
         const o = value.offer;
         ui.message.textContent = data.text;
@@ -200,7 +199,6 @@
   ui.stop.onclick = async () => {
     const id = active;
     if (!id || ui.stop.disabled) return;
-    if (phase === 'review') stoppedReview = id;
     ui.stop.disabled = true;
     ui.state.textContent = 'Stopping…';
     try { await post('stop', { id }); }
