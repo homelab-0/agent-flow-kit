@@ -34,6 +34,21 @@ def require(condition):
         raise RuntimeError("Writer target changed")
 
 
+def wait_for_preview(doc, previous):
+    # Dispatch can succeed while the outgoing controller still reports
+    # Default or throws on property access. Wait only for its replacement
+    # on the original document. Never redispatch or retry a wrong view.
+    # Check immediately and after each of twenty 25 ms intervals.
+    for attempt in range(21):
+        if attempt:
+            time.sleep(.025)
+        current = doc.CurrentController
+        if current != previous:
+            require(current is not None and current.ViewControllerName == "PrintPreview")
+            return
+    raise RuntimeError("Writer preview unavailable")
+
+
 def connect():
     # The UNO pipe is local to this private /tmp and network namespace.
     pipe = "pipe,name=pilot;urp;"
@@ -135,8 +150,10 @@ def run(channel):
             show_code(codes[4:], "Print Preview")
         elif step == "preview":
             require(note and view == "Default")
+            previous = doc.CurrentController
             result = create("DispatchHelper").executeDispatch(frame, ".uno:PrintPreview", "", 0, ())
             require(result.State == 1)
+            wait_for_preview(doc, previous)
             view = "PrintPreview"
         else:
             raise RuntimeError("Invalid action")
