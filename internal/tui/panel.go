@@ -800,6 +800,9 @@ func (p *Panel) key(k string) tea.Cmd {
 				if key == PilotInspectKey {
 					return p.run("pilot", "inspect")
 				}
+				if key == PilotStopTestKey {
+					return p.run("pilot", "stop-test")
+				}
 				return p.configSave(key, yes)
 			}
 			p.notice = "nothing was changed"

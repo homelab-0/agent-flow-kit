@@ -40,7 +40,7 @@ func socket(address string) string {
 	return ""
 }
 
-func connect(ctx context.Context, path string) (*dbus.Conn, error) {
+func connect(ctx context.Context, path string, options ...dbus.ConnOption) (*dbus.Conn, error) {
 	if path == "" {
 		return nil, errOffline
 	}
@@ -55,7 +55,7 @@ func connect(ctx context.Context, path string) (*dbus.Conn, error) {
 			return nil, errOffline
 		}
 	}
-	c, err := dbus.NewConn(raw, dbus.WithContext(ctx), dbus.WithIncomingInterceptor(checkArraySignature))
+	c, err := dbus.NewConn(raw, append(options, dbus.WithContext(ctx), dbus.WithIncomingInterceptor(checkArraySignature))...)
 	if err != nil {
 		raw.Close()
 		return nil, errOffline

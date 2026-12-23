@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
 
   afk pilot            open Pilot in the default browser
   afk pilot inspect    list Linux windows and check controls in one (read-only)
+  afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot
@@ -49,6 +51,17 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 	if len(args) == 1 && args[0] == "inspect" {
 		if err := inspectPilot(context.Background(), os.Stdin, out, desktop.Discover); err != nil {
 			fmt.Fprintln(errs, "afk pilot inspect:", err)
+			return 1
+		}
+		return 0
+	}
+	if len(args) == 1 && args[0] == "stop-test" {
+		if runtime.GOOS != "linux" {
+			fmt.Fprintln(errs, "The Pilot Stop test requires Linux.")
+			return 1
+		}
+		if err := pilotStopTest(os.Stdin, out, desktop.TestStop); err != nil {
+			fmt.Fprintln(errs, "afk pilot stop-test:", err)
 			return 1
 		}
 		return 0
@@ -92,6 +105,48 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 	return 0
 }
 
+func pilotStopTest(in io.Reader, out io.Writer, run func(context.Context, chan<- string) error) error {
+	fmt.Fprintln(out, "Pilot · Global Stop test · Linux")
+	fmt.Fprintln(out, "This asks your desktop for one global shortcut. It may remember your choice.")
+	fmt.Fprintln(out, "Only this test can be stopped. No app control, screen access or model calls.")
+	fmt.Fprint(out, "Type test to continue or press Enter to cancel › ")
+	line, err := bufio.NewReader(io.LimitReader(in, 32)).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "test" {
+		fmt.Fprintln(out, "Cancelled.")
+		return nil
+	}
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	fmt.Fprintln(out, "If prompted, choose a shortcut for Stop AFK Pilot. 90 seconds total. Ctrl+C cancels.")
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ready) }()
+	for {
+		select {
+		case trigger := <-ready:
+			if trigger != "" {
+				fmt.Fprintf(out, "Press %s to stop the test.\n", trigger)
+			} else {
+				fmt.Fprintln(out, "Press the shortcut assigned to Stop AFK Pilot.")
+			}
+		case err := <-done:
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errors.New("test timed out without a verified Stop")
+			}
+			if ctx.Err() != nil {
+				return errors.New("test cancelled")
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(out, "Stop received. Test session closed. No active shortcut in Pilot.")
+			return nil
+		}
+	}
+}
+
 func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover func(context.Context) (desktop.Inventory, error)) error {
 	fmt.Fprintln(out, "Pilot · Linux desktop inspection · read-only")
 	fmt.Fprintln(out, "Local only. No screenshots, field values, model calls or desktop actions.")
@@ -103,7 +158,7 @@ func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover fun
 	if list.ShortcutPortal {
 		portal = "advertised"
 	}
-	fmt.Fprintf(out, "Global shortcut portal %s · emergency stop not configured\n", portal)
+	fmt.Fprintf(out, "Global shortcut portal %s · test separately with afk pilot stop-test\n", portal)
 	if list.Partial {
 		fmt.Fprintln(out, "Partial list. Some apps did not respond or could not be identified.")
 	}

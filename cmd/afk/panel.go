@@ -1067,6 +1067,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	if runtime.GOOS == "linux" {
 		add(tui.PilotInspectKey, "read-only")
 		v.Edit[tui.PilotInspectKey] = tui.ConfigEdit{Action: "list windows", Confirm: "List local Linux apps and choose one window to inspect? No text or screenshots are collected."}
+		add(tui.PilotStopTestKey, "temporary")
+		v.Edit[tui.PilotStopTestKey] = tui.ConfigEdit{Action: "open test", Confirm: "Open the global Stop test? It asks again before requesting a shortcut."}
 	}
 	add(pilotOpenKey, "text companion")
 	v.Edit[pilotOpenKey] = tui.ConfigEdit{Action: "open it", Confirm: "Open Pilot in your browser? Review each route before sending. Quit in Pilot to close it."}

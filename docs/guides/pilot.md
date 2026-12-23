@@ -24,6 +24,16 @@ Pilot uses the existing Linux accessibility bus (AT-SPI). It skips password role
 
 If the list is empty or partial, check that you are in the desktop session and that the app exposes accessibility information. Try a simple native app. Pilot uses a local Unix socket from `AT_SPI_BUS_ADDRESS` if set, otherwise `$XDG_RUNTIME_DIR/at-spi/bus`. Other layouts may be unavailable. Large, changing or unresponsive windows can exceed the inspection limits. The command will not start accessibility services, change permissions or fall back to screen capture. The text companion works independently on supported platforms.
 
+## Test a global Stop shortcut
+
+Run `afk pilot stop-test` on Linux or use **Config → Web UI → Test Pilot Stop** in `afk status`. This checks whether your desktop can send a global shortcut to Pilot while another app has focus. It runs a separate test with no app actions, model calls or screen access. The browser companion still uses its own Stop button or Escape.
+
+1. Type `test` and press Enter to start. A blank line cancels before AFK requests a shortcut. Your desktop may remember a shortcut choice for future sessions.
+2. If your desktop prompts you, choose an unused shortcut for **Stop AFK Pilot**. Wait for the terminal to say which shortcut to press. If the desktop supplies no key description, use the binding you assigned. Switch to another app and press that shortcut. Pilot receives a shortcut event and does not record your keystrokes.
+3. Look for **Stop received**. The test ends after one activation. Ctrl+C cancels and the test times out after 90 seconds, including setup. No active shortcut remains in Pilot. A successful test applies only to that session and grants no control permissions.
+
+This needs a running Linux desktop portal supporting GlobalShortcuts. Some compositors require a manual shortcut assignment. If no shortcut is available, the binding changes, or the portal disconnects, the test cannot verify Stop. AFK never edits your compositor settings. Ordinary launches and `pilot inspect` never request a shortcut.
+
 ## What can leave this machine?
 
 - The browser companion takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
