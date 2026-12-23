@@ -29,6 +29,8 @@ You need a trusted local Ollama service at `127.0.0.1:11434` with an installed G
 
 A complete run uses two local planning turns. Each gets a fixed goal and whether the note is already present. Composition adds one separate local turn. Neither the request nor the model’s proposed wording goes into later planning prompts. There is no subscription fallback.
 
+Pilot rejects blank or invisible-only notes. In quoted approvals you may see an escape such as `\ufe0f` for an emoji presentation selector. This makes hidden characters visible for review. Writer receives the approved text unchanged.
+
 Writer can report an open window even when your desktop has hidden it. Pilot cannot check whether you can see it. Bring the window into view to check the document and read each fresh code, or press Enter without a code to decline. Ctrl+C or Ctrl+Z in the terminal cancels the run.
 
 The session stops after three minutes at most once you enter the note, with up to two minutes for the task. Stop prevents future actions. An action already dispatched might finish before the window closes. Pilot never retries an uncertain edit.

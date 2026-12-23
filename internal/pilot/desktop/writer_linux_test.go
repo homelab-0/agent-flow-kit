@@ -310,6 +310,20 @@ func TestWriterStopGate(t *testing.T) {
 	}
 }
 
+func TestWriterTextReview(t *testing.T) {
+	for input, want := range map[string]string{
+		"Go\U000e0100": `"Go\U000e0100"`,
+		"☕\ufe0f":      `"☕\ufe0f"`,
+		"試\u034f":      `"試\u034f"`,
+		"Go\\u034f":    `"Go\\u034f"`,
+		"Cafe\u0301":   "\"Cafe\u0301\"",
+	} {
+		if got := quoteWriterText(input); got != want {
+			t.Errorf("%+q rendered as %+q, want %+q", input, got, want)
+		}
+	}
+}
+
 func TestComposeWriterGate(t *testing.T) {
 	stubWriterDisplay(t)
 	for _, tc := range []struct {
@@ -317,6 +331,7 @@ func TestComposeWriterGate(t *testing.T) {
 		calls       int
 	}{
 		{"no-test", "test", 0},
+		{"no-press", "test", 0},
 		{"decline", "test send", 0},
 		{"stop-show", "test send", 1},
 		{"stop-chat", "test send", 2},
@@ -363,7 +378,11 @@ func TestComposeWriterGate(t *testing.T) {
 					if strings.HasPrefix(msg, "Press ") {
 						select {
 						case session = <-bound:
-							press()
+							if tc.mode == "no-press" {
+								time.AfterFunc(100*time.Millisecond, cancel)
+							} else {
+								press()
+							}
 						case <-ctx.Done():
 							t.Fatal("no binding")
 						}
@@ -386,7 +405,10 @@ func TestComposeWriterGate(t *testing.T) {
 				},
 			}
 			r, err := ComposeWriter(ctx, m, composeRequest, ui)
-			if r != (Receipt{}) || err == nil || ctx.Err() != nil || calls != tc.calls || strings.Join(order, " ") != tc.order {
+			if tc.mode == "no-press" && (!errors.Is(err, context.Canceled) || ctx.Err() != context.Canceled) {
+				t.Fatal("continued without proof", err, ctx.Err())
+			}
+			if r != (Receipt{}) || err == nil || tc.mode != "no-press" && ctx.Err() != nil || calls != tc.calls || strings.Join(order, " ") != tc.order {
 				t.Fatal(r, err, ctx.Err(), calls, order)
 			}
 			if strings.HasPrefix(tc.mode, "stop-") && !errors.Is(err, context.Canceled) {

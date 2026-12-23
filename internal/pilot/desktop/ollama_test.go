@@ -80,6 +80,8 @@ func TestComposeRejectsInvalidText(t *testing.T) {
 	m, _ := NewLocalDraftModel("qwen3:8b")
 	for _, reply := range []string{
 		noteReply(""), noteReply("  "), noteReply("private\nsecond line"), noteReply("private\x1b[2J"),
+		noteReply("\u034f"), noteReply("\ufe0f"), noteReply("\u3164"), noteReply("\U000e0100"),
+		noteReply(" \u0301"), noteReply("\u2800"), noteReply("Go\U000e0100"), noteReply("hello\u034f"),
 		noteReply("private\u202e"), noteReply("private\u200b"), noteReply(strings.Repeat("界", 171)),
 		strings.Replace(complete, `"\"set_draft\""`, `"{}"`, 1),
 		strings.Replace(complete, `"role"`, `"tool_calls":[{}],"role"`, 1),
@@ -94,6 +96,21 @@ func TestComposeRejectsInvalidText(t *testing.T) {
 		})
 		if note, err := m.compose(t.Context(), composeRequest); note != "" || err == nil || strings.Contains(err.Error(), "private") {
 			t.Fatal("accepted or disclosed invalid text", err)
+		}
+	}
+}
+
+func TestComposeVisibleText(t *testing.T) {
+	m, _ := NewLocalDraftModel("qwen3:8b")
+	for _, text := range []string{"Cafe\u0301", "提醒大家", "हिन्दी", "ありがとう", "🌱", "☕️"} {
+		m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/show" {
+				return modelReply(installed), nil
+			}
+			return modelReply(noteReply(text)), nil
+		})
+		if note, err := m.compose(t.Context(), composeRequest); err != nil || note != text {
+			t.Fatalf("changed visible text %q: %q %v", text, note, err)
 		}
 	}
 }

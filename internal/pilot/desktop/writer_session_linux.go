@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -14,6 +16,21 @@ type WriterUI struct {
 	// For insert and preview, compare against the supplied code without
 	// printing it. Only the new Writer window should display that code.
 	Confirm func(ctx context.Context, message, word, windowCode string) bool
+}
+
+// %q leaves printable but invisible selectors and fillers literal. Show
+// their exact escapes at every approval without changing the actual note.
+func quoteWriterText(s string) string {
+	var out strings.Builder
+	for _, r := range strconv.Quote(s) {
+		if invisibleDraftRune(r) {
+			escaped := strconv.QuoteRuneToASCII(r)
+			out.WriteString(escaped[1 : len(escaped)-1])
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }
 
 // RunWriter owns the portal and the private app for a single interactive run.
@@ -92,7 +109,7 @@ func runWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	}
 	open := "Stop verified. Press it again anytime to end the session."
 	if compose {
-		send := fmt.Sprintf("%s\nSend this request once to local Ollama (%s)?\n%q", open, model.model, note)
+		send := fmt.Sprintf("%s\nSend this request once to local Ollama (%s)?\n%s", open, model.model, quoteWriterText(note))
 		if !ui.Confirm(ctx, send, "send", "") {
 			return result, ErrDenied
 		}
@@ -103,7 +120,7 @@ func runWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		if err != nil {
 			return result, err
 		}
-		open = fmt.Sprintf("Proposed note from %s (review for accuracy)\n%q", model.model, note)
+		open = fmt.Sprintf("Proposed note from %s (review for accuracy)\n%s", model.model, quoteWriterText(note))
 	}
 	if !ui.Confirm(ctx, open+"\nOpen a new temporary Writer window?", "open", "") {
 		return result, ErrDenied
@@ -131,7 +148,7 @@ func runWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	approve := func(ctx context.Context, s Step) bool {
 		switch s.Action {
 		case SetDraft:
-			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %q in the empty Writer document?", s.Draft), "insert", w.insertCode)
+			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %s in the empty Writer document?", quoteWriterText(s.Draft)), "insert", w.insertCode)
 		case Preview:
 			return ui.Confirm(ctx, "Text verified. Open Print Preview without printing?", "preview", w.previewCode)
 		default:

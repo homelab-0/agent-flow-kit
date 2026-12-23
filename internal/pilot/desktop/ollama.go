@@ -146,7 +146,10 @@ func (m *LocalDraftModel) compose(ctx context.Context, request string) (string, 
 	}
 	var note string
 	if json.Unmarshal([]byte(answer), &note) != nil || !validDraft(note) ||
-		strings.ContainsFunc(note, func(r rune) bool { return !unicode.IsPrint(r) || r == utf8.RuneError }) {
+		strings.ContainsFunc(note, func(r rune) bool {
+			// Allow text/emoji presentation selectors. Review shows their escapes.
+			return !unicode.IsPrint(r) || r == utf8.RuneError || (invisibleDraftRune(r) && r != '\ufe0e' && r != '\ufe0f')
+		}) {
 		return "", errors.New("the model did not return a usable one-line note. Try a shorter request")
 	}
 	return note, nil

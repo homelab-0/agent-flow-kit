@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -62,7 +61,7 @@ type Proposal struct {
 type Planner func(context.Context, View) (Proposal, error)
 
 // Step binds the exact local effect to the snapshot shown for approval.
-// Only the user supplies the requested draft, never the planner.
+// The caller fixes the draft before planning. A planner cannot change it.
 type Step struct {
 	ID     string
 	Before Snapshot
@@ -124,10 +123,24 @@ func (t *Task) post(ctx context.Context, a Adapter, step Step) error {
 }
 
 func validDraft(s string) bool {
-	return len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) != "" &&
-		!strings.ContainsFunc(s, func(r rune) bool {
-			return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029'
-		})
+	if len(s) > 512 || !utf8.ValidString(s) {
+		return false
+	}
+	visible := false
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029' {
+			return false
+		}
+		// Printable marks, selectors and blank fillers alone are not a note.
+		if !visible && unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) && !invisibleDraftRune(r) {
+			visible = true
+		}
+	}
+	return visible
+}
+
+func invisibleDraftRune(r rune) bool {
+	return r == '\u2800' || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // Run allows at most two planned actions. Only an empty field or the exact
