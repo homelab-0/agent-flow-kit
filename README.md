@@ -546,7 +546,7 @@ docs/               reference docs
 
 On Linux, [`afk pilot inspect`](docs/guides/pilot.md#inspect-a-linux-window) lists accessible windows and counts supported controls in one window you choose. [`afk pilot stop-test`](docs/guides/pilot.md#test-a-global-stop-shortcut) asks before testing a shortcut in a temporary desktop session. Neither command calls a model or controls your apps.
 
-Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux integration test operates disposable GTK windows on a private desktop. The browser panel cannot control your apps.
+Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux lab can use an [installed Ollama model](docs/development.md#try-the-local-planner) to fill and preview a disposable GTK draft on a private desktop. The browser panel cannot control your apps.
 
 ```sh
 go vet ./...

@@ -76,6 +76,18 @@ bash internal/pilot/desktop/testdata/smoke.sh
 
 Run the wrapper as a regular user. It builds a temporary Go driver with a scripted planner and test approvals, then starts the fixtures without access to the host desktop sockets, network or home. It runs the built CLI against a background window with a populated password field and a decoy with an extra toggle. It closes the selected window before a second inspection to check rejection. The controller test checks the background draft, the preview, cancellation between steps, manual edits (including an edit and restore between observations) and a button that accepts the action without producing the requested effect. The foreground decoy must remain focused and untouched. The native test dependencies are not required to use AFK.
 
+### Try the local planner
+
+This optional Linux experiment runs from the source tree. It uses the same sandbox and dependencies as the offline test. Start a trusted local Ollama daemon with an installed GGUF completion model that supports structured output. For example, if you already have `qwen3:8b`, run the following from the repository root.
+
+```sh
+bash internal/pilot/desktop/testdata/smoke.sh --practice qwen3:8b
+```
+
+Watch for `PASS success` with both actions, then `PASS stop` with only the draft edit. A passing run uses **four model turns**. Each time the host sends a fixed goal and whether the draft contains the supplied note. The model can suggest filling the field, opening a preview or stopping. It never gets the note, window identifiers, pixels or a command channel. The controller checks each proposal against a fresh observation and verifies each effect. Approvals are simulated. The second case triggers Stop during approval of Preview and verifies that the foreground decoy and the preview stayed untouched.
+
+The host checks the explicit model tag with `/api/show` before each `/api/chat` request at `127.0.0.1:11434`. It rejects advertised remote models, proxies and redirects. This relies on a trustworthy local daemon and stable model tags. AFK never pulls a model or falls back to a subscription. A refusal, repeated action, unsupported response or timeout ends the experiment. The private desktop has no host network access. Running the regular smoke test or launching Pilot never starts this model experiment.
+
 ## Optional Hermes protocol check
 
 This Linux integration test uses an installed Hermes CLI and agentgateway, plus a simulated Chat Completions model. It needs a Python 3.11+ interpreter, user namespaces, `unshare` and `ip`. It runs with a temporary HOME and loopback-only networking. No subscription, GPU or cluster is needed. Use paths to installed binaries that can run offline. Tested with the Hermes v1.0.3 virtual environment entry point and agentgateway v1.8.1.

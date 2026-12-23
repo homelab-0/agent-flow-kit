@@ -1,4 +1,4 @@
-// This offline fixture connects the real controller to two disposable GTK
+// This isolated fixture connects the real controller to two disposable GTK
 // windows in a private Wayland session. See smoke.sh. Never ships with AFK.
 package main
 
@@ -65,6 +65,21 @@ func main() {
 		}
 		return desktop.Proposal{ID: v.ID, Action: action}, nil
 	}
+	practice := os.Getenv("AFK_LAB_MODE") == "practice"
+	if practice {
+		script = func(ctx context.Context, v desktop.View) (desktop.Proposal, error) {
+			state := "empty"
+			if v.DraftReady {
+				state = "filled"
+			}
+			fmt.Println("PLAN", state)
+			var action desktop.Action
+			if err := d.input.Decode(&action); err != nil {
+				return desktop.Proposal{}, err
+			}
+			return desktop.Proposal{ID: v.ID, Action: action}, ctx.Err()
+		}
+	}
 	review := func(_ context.Context, s desktop.Step) bool {
 		if s.Action == desktop.Preview && scenario == "stop" {
 			task.Stop()
@@ -72,6 +87,10 @@ func main() {
 		return true
 	}
 	r, err := task.Run(ctx, first.Target, "Team review ✓", d, script, review)
+	if practice && err == desktop.ErrProposal {
+		fmt.Println("rejected")
+		return
+	}
 	want := desktop.Receipt{Verified: 2}
 	var failure error
 	switch scenario {
