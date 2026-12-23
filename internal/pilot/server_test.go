@@ -95,8 +95,10 @@ func TestLocalSession(t *testing.T) {
 	call(t, s, "/run", key, stale, 409)
 	early := approve()
 	call(t, s, "/stop", key, `{"id":3}`, 204)
-	call(t, s, "/stop", key, `{"id":2}`, 204) // delayed stop for an earlier request
-	call(t, s, "/run", key, early, 409)
+	call(t, s, "/stop", key, `{"id":1}`, 204) // delayed stop for an earlier request
+	if got := call(t, s, "/run", key, early, 409)["error"]; got != "Stopped." {
+		t.Fatal("lost early cancellation", got)
+	}
 	if ran != 1 {
 		t.Fatal("approval reused")
 	}
