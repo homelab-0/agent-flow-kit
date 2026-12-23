@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.43.1...v0.44.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** compose a local note for review before opening Writer ([#491](https://github.com/homelab-0/agent-flow-kit/issues/491)) ([ad42349](https://github.com/homelab-0/agent-flow-kit/commit/ad42349318b614e2503cd032305f8e261776c6c1))
+
 ## [0.43.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.43.0...v0.43.1) (2026-12-23)
 
 
