@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -101,7 +102,7 @@ func TestWriterNative(t *testing.T) {
 			t.Fatalf("Writer view checks: %v\n%s", err, out)
 		}
 	})
-	for _, mode := range []string{"success", "stop", "deny", "loss", "close"} {
+	for _, mode := range []string{"success", "compose", "stop", "deny", "loss", "close"} {
 		t.Run(mode, func(t *testing.T) {
 			sock, disconnect := privateDisplay(t)
 			c, bound, _, _ := privatePortal(t, "activate")
@@ -114,9 +115,25 @@ func TestWriterNative(t *testing.T) {
 				}
 			}
 			calls := 0
+			composed := false
 			model := &LocalDraftModel{model: "qwen3:8b", transport: modelTransport(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/api/show" {
 					return modelReply(installed), nil
+				}
+				data, err := io.ReadAll(r.Body)
+				r.Body.Close()
+				if err != nil {
+					return nil, err
+				}
+				if mode == "compose" && !composed {
+					if !strings.Contains(string(data), composeRequest) || !mappedWriters(ctx, sock, 0) {
+						return nil, errAnswer
+					}
+					composed = true
+					return modelReply(noteReply(draft)), nil
+				}
+				if !matchesChat(data, calls == 1) {
+					return nil, errAnswer
 				}
 				calls++
 				if calls == 1 {
@@ -141,6 +158,12 @@ func TestWriterNative(t *testing.T) {
 				},
 				Confirm: func(ctx context.Context, msg, word, code string) bool {
 					prompts = append(prompts, word)
+					if word == "send" {
+						return !composed && strings.Contains(msg, composeRequest) && strings.Contains(msg, "qwen3:8b")
+					}
+					if word == "open" && mode == "compose" {
+						return composed && strings.Contains(msg, draft) && !strings.Contains(msg, composeRequest)
+					}
 					if word != "test" && word != "open" && !mappedWriters(ctx, sock, 1) {
 						t.Error("expected one visible Writer window at", word)
 						return false
@@ -192,7 +215,11 @@ func TestWriterNative(t *testing.T) {
 					return true
 				},
 			}
-			result, err := RunWriter(ctx, model, draft, ui)
+			run, input := RunWriter, draft
+			if mode == "compose" {
+				run, input = ComposeWriter, composeRequest
+			}
+			result, err := run(ctx, model, input, ui)
 			if mode == "loss" {
 				select {
 				case <-released:
@@ -209,7 +236,9 @@ func TestWriterNative(t *testing.T) {
 			}
 			want, order := 2, "test open insert preview "
 			var failure error
-			if mode != "success" && mode != "close" {
+			if mode == "compose" {
+				order = "test send open insert preview "
+			} else if mode != "success" && mode != "close" {
 				want, order, failure = 1, "test open insert preview", ErrDenied
 				if mode == "stop" {
 					failure = context.Canceled
@@ -227,7 +256,8 @@ func TestWriterNative(t *testing.T) {
 	}
 }
 
-func TestWriterStopGate(t *testing.T) {
+func stubWriterDisplay(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -238,7 +268,11 @@ func TestWriterStopGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
+}
+
+func TestWriterStopGate(t *testing.T) {
+	stubWriterDisplay(t)
 	for _, mode := range []string{"decline", "deny", "disconnect", "activate"} {
 		t.Run(mode, func(t *testing.T) {
 			c, bound, _, _ := privatePortal(t, mode)
@@ -271,6 +305,92 @@ func TestWriterStopGate(t *testing.T) {
 			want := map[string]string{"decline": "test", "deny": "test", "disconnect": "test bound", "activate": "test bound open"}[mode]
 			if r != (Receipt{}) || err == nil || strings.Join(order, " ") != want || ctx.Err() != nil {
 				t.Fatal(r, err, order)
+			}
+		})
+	}
+}
+
+func TestComposeWriterGate(t *testing.T) {
+	stubWriterDisplay(t)
+	for _, tc := range []struct {
+		mode, order string
+		calls       int
+	}{
+		{"no-test", "test", 0},
+		{"decline", "test send", 0},
+		{"stop-show", "test send", 1},
+		{"stop-chat", "test send", 2},
+		{"remote", "test send", 1},
+		{"invalid", "test send", 2},
+		{"reject-draft", "test send open", 2},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			c, bound, _, _ := privatePortal(t, "activate")
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			var session dbus.ObjectPath
+			press := func() {
+				if err := c.Emit(portalPath, globalKeys+"Activated", session, stopID, uint64(12), map[string]dbus.Variant{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var order []string
+			calls := 0
+			m, _ := NewLocalDraftModel("qwen3:8b")
+			m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if strings.Join(order, " ") != "test send" {
+					t.Fatal("request outside send approval", order)
+				}
+				if tc.mode == "stop-show" || tc.mode == "stop-chat" && r.URL.Path == "/api/chat" {
+					press()
+					<-r.Context().Done()
+					// A late successful reply must not advance the task.
+				}
+				if r.URL.Path == "/api/show" {
+					if tc.mode == "remote" {
+						return modelReply(`{"remote_model":"cloud",` + installed[1:]), nil
+					}
+					return modelReply(installed), nil
+				}
+				if tc.mode == "invalid" {
+					return modelReply(noteReply("two\nlines")), nil
+				}
+				return modelReply(noteReply(draft)), nil
+			})
+			ui := WriterUI{
+				Message: func(_ context.Context, msg string) bool {
+					if strings.HasPrefix(msg, "Press ") {
+						select {
+						case session = <-bound:
+							press()
+						case <-ctx.Done():
+							t.Fatal("no binding")
+						}
+					}
+					return true
+				},
+				Confirm: func(_ context.Context, msg, word, code string) bool {
+					order = append(order, word)
+					switch word {
+					case "test":
+						return tc.mode != "no-test"
+					case "send":
+						return tc.mode != "decline" && strings.Contains(msg, composeRequest) && strings.Contains(msg, m.model)
+					case "open":
+						if !strings.Contains(msg, draft) {
+							t.Error("missing proposed note")
+						}
+					}
+					return false
+				},
+			}
+			r, err := ComposeWriter(ctx, m, composeRequest, ui)
+			if r != (Receipt{}) || err == nil || ctx.Err() != nil || calls != tc.calls || strings.Join(order, " ") != tc.order {
+				t.Fatal(r, err, ctx.Err(), calls, order)
+			}
+			if strings.HasPrefix(tc.mode, "stop-") && !errors.Is(err, context.Canceled) {
+				t.Fatal("shortcut failed to cancel", err)
 			}
 		})
 	}

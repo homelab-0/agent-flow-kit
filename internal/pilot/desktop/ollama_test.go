@@ -25,6 +25,79 @@ func modelReply(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+const composeRequest = "Remind the group about our review"
+
+func noteReply(text string) string {
+	note, _ := json.Marshal(text)
+	content, _ := json.Marshal(string(note))
+	return strings.Replace(complete, `"\"set_draft\""`, string(content), 1)
+}
+
+func TestComposeNote(t *testing.T) {
+	m, err := NewLocalDraftModel("qwen3:8b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{
+		"model":"qwen3:8b", "stream":false, "think":false,
+		"options":{"temperature":0,"num_predict":256},
+		"format":{"type":"string"},
+		"messages":[
+			{"role":"system","content":"Draft a short note for the user. Return only the final note as a JSON string in one line, at most 300 characters. No explanation, markup or instructions to the operator. If unable, return an empty string."},
+			{"role":"user","content":"Remind the group about our review"}
+		]
+	}`
+	// No project data, desktop handles, credentials, tools or conversation.
+	calls := 0
+	m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		data, err := io.ReadAll(r.Body)
+		r.Body.Close()
+		if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "" {
+			return nil, errAnswer
+		}
+		if calls == 1 && r.URL.String() == "http://127.0.0.1:11434/api/show" && string(data) == `{"model":"qwen3:8b"}` {
+			return modelReply(installed), nil
+		}
+		var got, want any
+		if calls != 2 || r.URL.String() != "http://127.0.0.1:11434/api/chat" ||
+			json.Unmarshal(data, &got) != nil || json.Unmarshal([]byte(body), &want) != nil || !reflect.DeepEqual(got, want) {
+			return nil, errAnswer
+		}
+		return modelReply(noteReply(draft)), nil
+	})
+	for _, bad := range []string{"", "one\ntwo", strings.Repeat("x", 513)} {
+		if _, err := m.compose(t.Context(), bad); err == nil || calls != 0 {
+			t.Fatal("sent invalid input", calls, err)
+		}
+	}
+	if note, err := m.compose(t.Context(), composeRequest); err != nil || note != draft || calls != 2 {
+		t.Fatal(note, err, calls)
+	}
+}
+
+func TestComposeRejectsInvalidText(t *testing.T) {
+	m, _ := NewLocalDraftModel("qwen3:8b")
+	for _, reply := range []string{
+		noteReply(""), noteReply("  "), noteReply("private\nsecond line"), noteReply("private\x1b[2J"),
+		noteReply("private\u202e"), noteReply("private\u200b"), noteReply(strings.Repeat("界", 171)),
+		strings.Replace(complete, `"\"set_draft\""`, `"{}"`, 1),
+		strings.Replace(complete, `"role"`, `"tool_calls":[{}],"role"`, 1),
+		strings.Replace(complete, "stop", "length", 1),
+		`{"remote_host":"example.org",` + complete[1:],
+	} {
+		m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/show" {
+				return modelReply(installed), nil
+			}
+			return modelReply(reply), nil
+		})
+		if note, err := m.compose(t.Context(), composeRequest); note != "" || err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatal("accepted or disclosed invalid text", err)
+		}
+	}
+}
+
 func TestLocalModelBoundary(t *testing.T) {
 	for _, tag := range []string{"", "qwen3", ":8b", "qwen3:", "host/qwen3:8b", "qwen3:8b-CLOUD", "qwen3-cloud:8b", "qwen3:8b\n", "http://host:80"} {
 		if _, err := NewLocalDraftModel(tag); !errors.Is(err, errModel) {

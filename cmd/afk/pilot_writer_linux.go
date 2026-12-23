@@ -118,7 +118,7 @@ func (t *writerTerminal) confirm(ctx context.Context, message, word, answer stri
 	return ok && line == answer
 }
 
-func pilotWriter(_ io.Writer, errs io.Writer) int {
+func pilotWriter(_ io.Writer, errs io.Writer, compose bool) int {
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		fmt.Fprintln(errs, "Pilot Writer needs an interactive terminal for each approval.")
 		return 1
@@ -135,10 +135,18 @@ func pilotWriter(_ io.Writer, errs io.Writer) int {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
+	privacy := "Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt."
+	prompt := "Note to insert (one line)"
+	run := desktop.RunWriter
+	if compose {
+		privacy = "Describe a non-sensitive note. With your approval, local Ollama drafts it before Writer opens.\nYour request and the proposed note appear in terminal scrollback."
+		prompt = "What should the note say? (one line, up to 512 bytes)"
+		run = desktop.ComposeWriter
+	}
 	if !tty.message(ctx, "Pilot · LibreOffice Writer · temporary document on Wayland\n"+
 		"A local Ollama model proposes two actions. You approve each one.\n"+
-		"Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt.\n"+
-		"The document won't be saved or printed. Ctrl+C or Ctrl+Z cancels. Session limit after entering the note is three minutes.") {
+		privacy+"\n"+
+		"The document won't be saved or printed. Ctrl+C or Ctrl+Z cancels. Three-minute limit after input.") {
 		return 1
 	}
 	tag, ok := tty.line(ctx, "Installed Ollama model (for example qwen3:8b)")
@@ -150,11 +158,11 @@ func pilotWriter(_ io.Writer, errs io.Writer) int {
 		tty.message(ctx, err.Error())
 		return 1
 	}
-	text, ok := tty.line(ctx, "Note to insert (one line)")
+	text, ok := tty.line(ctx, prompt)
 	if !ok || text == "" {
 		return 1
 	}
-	result, err := desktop.RunWriter(ctx, model, text, desktop.WriterUI{
+	result, err := run(ctx, model, text, desktop.WriterUI{
 		Message: tty.message,
 		Confirm: tty.confirm,
 	})

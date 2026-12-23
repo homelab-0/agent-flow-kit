@@ -35,6 +35,8 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
   afk pilot writer     draft and preview in a new temporary LibreOffice window
                        (Linux Wayland, local Ollama, terminal approvals)
+  afk pilot writer --compose
+                       describe a note and review a local draft before opening Writer
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot
@@ -50,8 +52,13 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		fmt.Fprint(out, pilotHelp)
 		return 0
 	}
-	if len(args) == 1 && args[0] == "writer" {
-		return pilotWriter(out, errs)
+	if len(args) > 0 && args[0] == "writer" {
+		switch {
+		case len(args) == 1:
+			return pilotWriter(out, errs, false)
+		case len(args) == 2 && args[1] == "--compose":
+			return pilotWriter(out, errs, true)
+		}
 	}
 	if len(args) == 1 && args[0] == "inspect" {
 		if err := inspectPilot(context.Background(), os.Stdin, out, desktop.Discover); err != nil {

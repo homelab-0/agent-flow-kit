@@ -20,6 +20,11 @@ func TestPilotWriterArgs(t *testing.T) {
 			t.Fatal(arg, got)
 		}
 	}
+	for _, arg := range []string{"--compose", "--yes", "--file", "note"} {
+		if got := pilotCmd([]string{"writer", "--compose", arg}, io.Discard, io.Discard); got != 2 {
+			t.Fatal(arg, got)
+		}
+	}
 }
 
 func writerPTY(t *testing.T) (int, int) {
@@ -47,7 +52,7 @@ func TestWriterJobControl(t *testing.T) {
 	if os.Getenv("AFK_PRIVATE_WRITER_TTY") == "1" {
 		// The parent sends Ctrl+Z at the model prompt. Do not supply
 		// any answers or connect to a desktop, portal or model.
-		if pilotWriter(os.Stdout, os.Stderr) != 1 {
+		if pilotWriter(os.Stdout, os.Stderr, false) != 1 {
 			os.Exit(2)
 		}
 		os.Exit(0)
