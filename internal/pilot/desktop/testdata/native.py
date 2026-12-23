@@ -138,6 +138,10 @@ def run(scenario, app, decoy):
         for msg in controller.stdout:
             if msg.strip() == "end":
                 break
+            if PRACTICE and msg.strip() == "rejected":
+                assert controller.wait(timeout=2) == 0
+                print("REJECTED", flush=True)
+                raise SystemExit(1)
             if PRACTICE and msg.strip() in ("PLAN empty", "PLAN filled"):
                 print(msg.strip(), flush=True)
                 action = input()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,13 +41,14 @@ func TestLocalModelBoundary(t *testing.T) {
 		strings.Replace(installed, "gguf", "remote", 1),
 		`{"remote_model":"cloud",` + installed[1:],
 		`{"remote_host":"example.org",` + installed[1:],
+		`{"remote_host":"example.org","REMOTE_HOST":"",` + installed[1:],
 		`{"error":"unavailable",` + installed[1:],
 		"redirect",
 	} {
 		calls := 0
 		m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
-			if r.URL.String() != ollama+"/api/show" || calls != 1 {
+			if r.URL.String() != "http://127.0.0.1:11434/api/show" || calls != 1 {
 				return nil, errModel
 			}
 			resp := modelReply(info)
@@ -60,6 +62,28 @@ func TestLocalModelBoundary(t *testing.T) {
 			t.Errorf("%q returned %q, %v after %d calls", info, got, err, calls)
 		}
 	}
+}
+
+// Keep this independent of the implementation. Any new data sent to the
+// model, including tools, identifiers or instructions, requires review.
+func matchesChat(data []byte, ready bool) bool {
+	state := "The draft field is empty. The note is not filled in yet."
+	if ready {
+		state = "The supplied note is already in the draft field. The preview is still closed."
+	}
+	const body = `{
+		"model":"qwen3:8b", "stream":false, "think":false,
+		"options":{"temperature":0,"num_predict":20},
+		"format":{"type":"string","enum":["set_draft","preview","stop"]},
+		"messages":[
+			{"role":"system","content":"You operate a disposable draft. Choose one next action. set_draft fills an empty field with the supplied note. preview opens a preview when the note is already in the field. Never repeat a completed action. stop refuses the task. Return only the action."},
+			{"role":"user","content":"Put the supplied note in the draft and show a preview. Current state: STATE"}
+		]
+	}`
+	var got, want any
+	return json.Unmarshal(data, &got) == nil &&
+		json.Unmarshal([]byte(strings.Replace(body, "STATE", state, 1)), &want) == nil &&
+		reflect.DeepEqual(got, want)
 }
 
 func TestLocalModelTask(t *testing.T) {
@@ -83,31 +107,18 @@ func TestLocalModelTask(t *testing.T) {
 				calls++
 				data, err := io.ReadAll(r.Body)
 				r.Body.Close()
-				if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "" ||
-					strings.Contains(string(data), draft) || strings.Contains(string(data), target.Process) {
+				if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "" {
 					return nil, errAnswer
 				}
-				if calls%2 == 1 && r.URL.String() == ollama+"/api/show" && string(data) == `{"model":"qwen3:8b"}` {
+				if calls%2 == 1 && r.URL.String() == "http://127.0.0.1:11434/api/show" && string(data) == `{"model":"qwen3:8b"}` {
 					return modelReply(installed), nil
 				}
-				var body struct {
-					Model         string
-					Messages      []struct{ Role, Content string }
-					Stream, Think *bool
-					Format        struct{ Enum []string }
-				}
-				if r.URL.String() != ollama+"/api/chat" || json.Unmarshal(data, &body) != nil ||
-					body.Model != "qwen3:8b" || body.Stream == nil || *body.Stream || body.Think == nil || *body.Think ||
-					len(body.Messages) != 2 || body.Messages[1].Role != "user" ||
-					strings.Join(body.Format.Enum, ",") != "set_draft,preview,stop" {
+				if r.URL.String() != "http://127.0.0.1:11434/api/chat" || !matchesChat(data, turns == 1) {
 					return nil, errAnswer
 				}
-				state, action := "field is empty", tc.first
+				action := tc.first
 				if turns == 1 {
-					state, action = "already in the draft field", tc.second
-				}
-				if !strings.Contains(body.Messages[1].Content, state) {
-					return nil, errAnswer
+					action = tc.second
 				}
 				turns++
 				return modelReply(strings.Replace(complete, "set_draft", action, 1)), nil
@@ -135,16 +146,21 @@ func TestLocalModelInvalidAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, bad := range map[string]string{
-		"wrong model": strings.Replace(complete, "qwen3", "other", 1),
-		"incomplete":  strings.Replace(complete, "true", "false", 1),
-		"length":      strings.Replace(complete, "stop", "length", 1),
-		"role":        strings.Replace(complete, "assistant", "user", 1),
-		"tool":        strings.Replace(complete, `"role"`, `"tool_calls":[{}],"role"`, 1),
-		"truncated":   complete[:len(complete)-1],
-		"oversized":   complete + strings.Repeat(" ", 1<<20),
-		"multiple":    complete + complete,
-		"injected":    strings.Replace(complete, "set_draft", "set_draft; preview", 1),
-		"error":       `{"error":"private",` + complete[1:],
+		"wrong model":       strings.Replace(complete, "qwen3", "other", 1),
+		"incomplete":        strings.Replace(complete, "true", "false", 1),
+		"length":            strings.Replace(complete, "stop", "length", 1),
+		"role":              strings.Replace(complete, "assistant", "user", 1),
+		"tool":              strings.Replace(complete, `"role"`, `"tool_calls":[{}],"role"`, 1),
+		"truncated":         complete[:len(complete)-1],
+		"oversized":         complete + strings.Repeat(" ", 1<<20),
+		"multiple":          complete + complete,
+		"injected":          strings.Replace(complete, "set_draft", "set_draft; preview", 1),
+		"error":             `{"error":"private",` + complete[1:],
+		"remote host":       `{"remote_host":"example.org",` + complete[1:],
+		"remote model":      `{"remote_model":"other",` + complete[1:],
+		"duplicate content": strings.Replace(complete, `"content"`, `"Content":"\"stop\"","content"`, 1),
+		"duplicate tools":   strings.Replace(complete, `"role"`, `"tool_calls":[{}],"tool_calls":[],"role"`, 1),
+		"deep":              `{"extra":` + strings.Repeat("[", 33) + strings.Repeat("]", 33) + "," + complete[1:],
 	} {
 		t.Run(name, func(t *testing.T) {
 			m.transport = modelTransport(func(r *http.Request) (*http.Response, error) {

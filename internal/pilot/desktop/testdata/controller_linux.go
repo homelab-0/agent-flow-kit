@@ -65,7 +65,8 @@ func main() {
 		}
 		return desktop.Proposal{ID: v.ID, Action: action}, nil
 	}
-	if os.Getenv("AFK_LAB_MODE") == "practice" {
+	practice := os.Getenv("AFK_LAB_MODE") == "practice"
+	if practice {
 		script = func(ctx context.Context, v desktop.View) (desktop.Proposal, error) {
 			state := "empty"
 			if v.DraftReady {
@@ -86,6 +87,10 @@ func main() {
 		return true
 	}
 	r, err := task.Run(ctx, first.Target, "Team review ✓", d, script, review)
+	if practice && err == desktop.ErrProposal {
+		fmt.Println("rejected")
+		return
+	}
 	want := desktop.Receipt{Verified: 2}
 	var failure error
 	switch scenario {

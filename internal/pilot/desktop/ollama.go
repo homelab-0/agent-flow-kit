@@ -62,10 +62,43 @@ func (m *LocalDraftModel) post(ctx context.Context, path string, payload any, re
 	}
 	const maxReply = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
-	if err != nil || len(raw) > maxReply || json.Unmarshal(raw, result) != nil {
+	if err != nil || len(raw) > maxReply || !uniqueFields(json.NewDecoder(bytes.NewReader(raw)), 0) || json.Unmarshal(raw, result) != nil {
 		return errAnswer
 	}
 	return nil
+}
+
+// encoding/json otherwise merges repeated fields, including case variants.
+// An earlier refusal or remote host must never be overwritten. Unmarshal
+// below still checks the typed reply and rejects trailing data.
+func uniqueFields(dec *json.Decoder, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	start, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	if start != json.Delim('{') && start != json.Delim('[') {
+		return true
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		if start == json.Delim('{') {
+			token, err := dec.Token()
+			key, ok := token.(string)
+			key = strings.ToLower(key)
+			if err != nil || !ok || seen[key] {
+				return false
+			}
+			seen[key] = true
+		}
+		if !uniqueFields(dec, depth+1) {
+			return false
+		}
+	}
+	_, err = dec.Token()
+	return err == nil
 }
 
 // Suggest accepts just the observation bit, never free-form instructions
@@ -103,16 +136,19 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 		},
 	}
 	var reply struct {
-		Done       bool
-		DoneReason string `json:"done_reason"`
-		Model      string
-		Message    struct {
+		RemoteHost  string `json:"remote_host"`
+		RemoteModel string `json:"remote_model"`
+		Done        bool
+		DoneReason  string `json:"done_reason"`
+		Model       string
+		Message     struct {
 			Role, Content string
 			ToolCalls     []json.RawMessage `json:"tool_calls"`
 		}
 		Error json.RawMessage
 	}
 	if m.post(ctx, "/api/chat", request, &reply) != nil || ctx.Err() != nil || !reply.Done || reply.DoneReason != "stop" ||
+		reply.RemoteHost != "" || reply.RemoteModel != "" ||
 		reply.Error != nil || reply.Model != m.model || reply.Message.Role != "assistant" || len(reply.Message.ToolCalls) != 0 {
 		return "", errAnswer
 	}

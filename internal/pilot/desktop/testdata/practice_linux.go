@@ -66,6 +66,9 @@ func practice(model string, args []string) error {
 	turn := 0
 	for scanner.Scan() {
 		line := scanner.Text()
+		if line == "REJECTED" {
+			return errors.New("the proposed action did not match the current draft state")
+		}
 		state, ok := strings.CutPrefix(line, "PLAN ")
 		if !ok {
 			fmt.Println(line)
