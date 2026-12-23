@@ -42,6 +42,7 @@ type session struct {
 	active, stopped uint64
 	cancel          context.CancelFunc
 	ticket          string
+	reviewID        uint64
 	expires         time.Time
 	offer           Offer
 }
@@ -196,6 +197,11 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// IDs increase within this one browser session. A delayed Stop for
 		// an older request cannot overwrite a newer cancellation.
 		s.stopped = max(s.stopped, req.ID)
+		// The review may have finished but its response can still be in
+		// transit. Revoke that offer without touching a newer approval.
+		if s.ticket != "" && s.reviewID == req.ID {
+			s.ticket, s.offer = "", Offer{}
+		}
 		if s.cancel != nil && s.active == req.ID {
 			s.cancel()
 		}
@@ -257,6 +263,7 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ticket string
 	if err == nil && preview {
 		ticket = rand.Text()
+		s.reviewID = req.ID
 		s.offer, s.ticket, s.expires = offer, ticket, time.Now().Add(reviewLife)
 	}
 	s.mu.Unlock()
