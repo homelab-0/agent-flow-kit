@@ -8,6 +8,8 @@ import time
 import uno
 import unohelper
 from com.sun.star.util import XModifyListener
+from com.sun.star.frame.InfobarType import INFO
+from com.sun.star.uno import RuntimeException
 
 
 class Changes(unohelper.Base, XModifyListener):
@@ -54,6 +56,8 @@ def connect():
 
 
 def run(channel):
+    codes = channel.recv(16)
+    require(len(codes) == 8 and codes.isdigit() and codes[:4] != codes[4:])
     remote = connect()
 
     def create(service):
@@ -75,12 +79,30 @@ def run(channel):
     doc.addModifyListener(changes)
     note, view, receipt = "", "Default", b"empty"
 
+    def show_code(digits, action):
+        controller = doc.CurrentController
+        # The frame can become visible before its UI layout is ready.
+        for _ in range(40):
+            try:
+                controller.appendInfobar("pilot", "AFK Pilot   " + digits.decode("ascii"),
+                                         "Enter this code in the terminal to approve " + action + ".",
+                                         INFO, (), False)
+                return
+            except RuntimeException:
+                if controller.hasInfobar("pilot"):
+                    raise
+                time.sleep(.05)
+        raise RuntimeError("Writer approval bar unavailable")
+
+    show_code(codes[:4], "Insert")
+
     def check():
         controller = doc.CurrentController
         require(controller.Frame == frame and frame.ContainerWindow == window
                 and frame.Controller == controller and controller.Model == doc
                 and window.isVisible() and not window.isEnabled() and not doc.URL
                 and controller.ViewControllerName == view and doc.Text.String == note
+                and (view == "PrintPreview" or controller.hasInfobar("pilot"))
                 and doc.isModified() == bool(note) and changes.text == note
                 and len(doc.UndoManager.getAllUndoActionTitles()) == int(bool(note))
                 and not changes.closed and changes.revision == int(bool(note)))
@@ -105,10 +127,12 @@ def run(channel):
         command = json.loads(packet)
         step = command["action"]
         token = command["id"].encode("ascii")
+        doc.CurrentController.removeInfobar("pilot")
         if step == "set_draft":
             require(not note and command["text"])
             note = command["text"]
             doc.Text.String = note
+            show_code(codes[4:], "Print Preview")
         elif step == "preview":
             require(note and view == "Default")
             result = create("DispatchHelper").executeDispatch(frame, ".uno:PrintPreview", "", 0, ())

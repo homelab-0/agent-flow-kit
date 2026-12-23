@@ -20,10 +20,12 @@ You need a trusted local Ollama service at `127.0.0.1:11434` with an installed G
 
 1. Enter your installed model tag, for example `qwen3:8b`, and one non-sensitive line of up to 512 bytes. The note appears in your terminal scrollback and Writer. Ollama receives only a fixed goal and whether the note is already present. Each proposal uses one local model turn. There is no subscription fallback.
 2. Type the four digits shown to request a shortcut. Assign one if prompted. **Press it once to prove it works** while Writer is closed. The same shortcut now stops this run, even with another window focused. Your desktop may remember the assignment.
-3. Enter the new code to open a separate Writer window. Its controls are disabled so you can watch the task without changing the document. Switch back to the terminal to review the proposed text. Enter the code for **insert** to approve just that edit.
-4. Once Pilot verifies the text, enter the code for **preview** to approve Print Preview. Press Enter to close the temporary window. No file is left behind.
+3. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
+4. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
 
-Each prompt has a fresh code to prevent pasted answers from approving later steps. Press Enter without a code to decline. Ctrl+C in the terminal also cancels. The session stops after three minutes at most once you enter the note, with up to two minutes for the task. Stop prevents future actions. An action already dispatched might finish before the window closes. Pilot never retries an uncertain edit.
+Writer can report an open window even when your desktop has hidden it. Pilot cannot check whether you can see it. Bring the window into view to check the document and read each fresh code, or press Enter without a code to decline. Ctrl+C or Ctrl+Z in the terminal cancels the run.
+
+The session stops after three minutes at most once you enter the note, with up to two minutes for the task. Stop prevents future actions. An action already dispatched might finish before the window closes. Pilot never retries an uncertain edit.
 
 Writer gets a fresh profile in a private filesystem and network namespace. It connects to your compositor as a visible Wayland client and can take focus. Pilot does not capture your screen, inspect other windows, paste from your clipboard or simulate input. Use a trusted desktop, system packages and local model service. If the shortcut cannot be verified, no Writer window opens. See `afk pilot stop-test` below. A closed window, changed document or lost portal ends the task.
 

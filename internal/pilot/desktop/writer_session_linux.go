@@ -11,7 +11,9 @@ import (
 // only a fresh answer, and never approve on timeout or EOF.
 type WriterUI struct {
 	Message func(context.Context, string) bool
-	Confirm func(ctx context.Context, message, word string) bool
+	// For insert and preview, compare against the supplied code without
+	// printing it. Only the new Writer window should display that code.
+	Confirm func(ctx context.Context, message, word, windowCode string) bool
 }
 
 // RunWriter owns the portal and the private app for a single interactive run.
@@ -30,7 +32,7 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	defer display.Close()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	if !ui.Confirm(ctx, "Test a temporary global Stop shortcut? Your desktop may remember the binding.", "test") {
+	if !ui.Confirm(ctx, "Test a temporary global Stop shortcut? Your desktop may remember the binding.", "test", "") {
 		return result, ErrDenied
 	}
 
@@ -76,7 +78,7 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	case <-ctx.Done():
 		return result, ctx.Err()
 	}
-	if !ui.Confirm(ctx, "Stop verified. Press it again anytime to end the session. Open a new temporary Writer window?", "open") {
+	if !ui.Confirm(ctx, "Stop verified. Press it again anytime to end the session. Open a new temporary Writer window?", "open", "") {
 		return result, ErrDenied
 	}
 	if ctx.Err() != nil {
@@ -102,9 +104,9 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	approve := func(ctx context.Context, s Step) bool {
 		switch s.Action {
 		case SetDraft:
-			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %q in the empty Writer document?", s.Draft), "insert")
+			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %q in the empty Writer document?", s.Draft), "insert", w.insertCode)
 		case Preview:
-			return ui.Confirm(ctx, "Text verified. Open Print Preview without printing?", "preview")
+			return ui.Confirm(ctx, "Text verified. Open Print Preview without printing?", "preview", w.previewCode)
 		default:
 			return false
 		}
@@ -119,7 +121,7 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	if err == nil {
 		// The final prompt keeps the verified preview visible. Closing
 		// Writer here cannot invalidate either completed action.
-		ui.Confirm(w.live, "Print Preview verified. Press Enter to close the temporary document.", "")
+		ui.Confirm(w.live, "Print Preview verified. Press Enter to close the temporary document.", "", "")
 	} else if context.Cause(w.live) == ErrTarget {
 		return result, ErrTarget
 	}

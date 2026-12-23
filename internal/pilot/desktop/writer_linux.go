@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,10 +26,11 @@ var errWriter = errors.New("could not open isolated Writer. Check Bubblewrap, Li
 // paths, credentials, desktop bus or network enter the helper. Like any
 // visible Wayland application it requires access to the compositor.
 type writer struct {
-	fd     int
-	live   context.Context
-	target Target
-	last   Snapshot
+	insertCode, previewCode string
+	fd                      int
+	live                    context.Context
+	target                  Target
+	last                    Snapshot
 }
 
 func writerDisplay() (*os.File, error) {
@@ -98,6 +101,21 @@ func openWriter(ctx context.Context, wayland *os.File) (*writer, func(), error) 
 	}
 	w := &writer{fd: fds[0], live: live, target: Target{Process: rand.Text(), Window: "writer", Field: "body", Button: "print-preview"}}
 	w.last = Snapshot{Target: w.target, Eligible: true, Revision: 1}
+	// Separate one-use codes. Neither the terminal prompt nor the model
+	// supplies the answer. The user must find it inside Writer.
+	for w.insertCode == w.previewCode {
+		n, err := rand.Int(rand.Reader, big.NewInt(100000000))
+		if err != nil {
+			closeApp()
+			return nil, nil, errWriter
+		}
+		codes := fmt.Sprintf("%08d", n.Int64())
+		w.insertCode, w.previewCode = codes[:4], codes[4:]
+	}
+	if unix.Send(w.fd, []byte(w.insertCode+w.previewCode), unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL) != nil {
+		closeApp()
+		return nil, nil, errWriter
+	}
 	start, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
 	if _, err := w.Observe(start); err != nil {

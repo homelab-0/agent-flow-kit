@@ -99,9 +99,13 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 	return "", false
 }
 
-func (t *writerTerminal) confirm(ctx context.Context, message, word string) bool {
-	answer := ""
-	if word != "" {
+func (t *writerTerminal) confirm(ctx context.Context, message, word, answer string) bool {
+	if word == "insert" || word == "preview" {
+		if len(answer) != 4 {
+			return false
+		}
+		message += "\nCheck the document. Type the code shown in Writer’s AFK Pilot bar to " + word + " or press Enter to cancel"
+	} else if word != "" {
 		// A delayed multiline paste cannot predict the next approval.
 		n, err := rand.Int(rand.Reader, big.NewInt(10000))
 		if err != nil {
@@ -126,14 +130,15 @@ func pilotWriter(_ io.Writer, errs io.Writer) int {
 	}
 	tty := &writerTerminal{fd: fd}
 	defer tty.close()
-	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Suspending the controller would also suspend its emergency watcher.
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGTSTP)
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	if !tty.message(ctx, "Pilot · LibreOffice Writer · temporary document on Wayland\n"+
 		"A local Ollama model proposes two actions. You approve each one.\n"+
 		"Use a non-sensitive note. It appears in Writer and terminal scrollback, never in the model prompt.\n"+
-		"The document won't be saved or printed. Ctrl+C cancels. Session limit after entering the note is three minutes.") {
+		"The document won't be saved or printed. Ctrl+C or Ctrl+Z cancels. Session limit after entering the note is three minutes.") {
 		return 1
 	}
 	tag, ok := tty.line(ctx, "Installed Ollama model (for example qwen3:8b)")

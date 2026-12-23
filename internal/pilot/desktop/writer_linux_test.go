@@ -116,6 +116,7 @@ func TestWriterNative(t *testing.T) {
 				return modelReply(strings.Replace(complete, "set_draft", "preview", 1)), nil
 			})}
 			var prompts []string
+			var insertCode string
 			released := make(chan struct{})
 			ui := WriterUI{
 				Message: func(_ context.Context, s string) bool {
@@ -129,7 +130,7 @@ func TestWriterNative(t *testing.T) {
 					}
 					return true
 				},
-				Confirm: func(ctx context.Context, msg, word string) bool {
+				Confirm: func(ctx context.Context, msg, word, code string) bool {
 					prompts = append(prompts, word)
 					if word != "test" && word != "open" && !mappedWriters(ctx, sock, 1) {
 						t.Error("expected one visible Writer window at", word)
@@ -149,6 +150,10 @@ func TestWriterNative(t *testing.T) {
 							return false
 						}
 					case "insert":
+						if len(code) != 4 {
+							t.Error("missing in-window insert code")
+						}
+						insertCode = code
 						// Let Writer finish laying out the blank page. Its
 						// delayed modify events must not count as edits.
 						time.Sleep(450 * time.Millisecond)
@@ -159,6 +164,9 @@ func TestWriterNative(t *testing.T) {
 						}
 						return strings.Contains(msg, draft)
 					case "preview":
+						if len(code) != 4 || code == insertCode {
+							t.Error("expected a fresh in-window preview code")
+						}
 						if mode == "stop" {
 							press()
 							<-ctx.Done()
@@ -240,7 +248,7 @@ func TestWriterStopGate(t *testing.T) {
 					}
 					return true
 				},
-				Confirm: func(_ context.Context, _, word string) bool {
+				Confirm: func(_ context.Context, _, word, _ string) bool {
 					order = append(order, word)
 					return word == "test" && mode != "decline"
 				},

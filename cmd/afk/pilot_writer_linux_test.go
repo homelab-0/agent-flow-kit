@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,13 +22,13 @@ func TestPilotWriterArgs(t *testing.T) {
 	}
 }
 
-func TestWriterTerminal(t *testing.T) {
-	// A private PTY only. Queued text must never authorize another step.
+func writerPTY(t *testing.T) (int, int) {
+	t.Helper()
 	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Skip(err)
 	}
-	defer unix.Close(master)
+	t.Cleanup(func() { unix.Close(master) })
 	n, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +40,59 @@ func TestWriterTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return master, fd
+}
+
+func TestWriterJobControl(t *testing.T) {
+	if os.Getenv("AFK_PRIVATE_WRITER_TTY") == "1" {
+		// The parent sends Ctrl+Z at the model prompt. Do not supply
+		// any answers or connect to a desktop, portal or model.
+		if pilotWriter(os.Stdout, os.Stderr) != 1 {
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	master, fd := writerPTY(t)
+	slave := os.NewFile(uintptr(fd), "private-tty")
+	defer slave.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWriterJobControl$")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.Env = []string{"AFK_PRIVATE_WRITER_TTY=1", "HOME=" + t.TempDir(), "GORACE=atexit_sleep_ms=0"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	var text string
+	for !strings.Contains(text, " › ") {
+		var buf [1024]byte
+		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLIN}}, 3000); n != 1 || err != nil {
+			t.Fatal("no model prompt", err)
+		}
+		n, err := unix.Read(master, buf[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(buf[:n])
+	}
+	if _, err := unix.Write(master, []byte{26}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil || ctx.Err() != nil {
+		t.Fatal("Ctrl+Z failed to cancel", err)
+	}
+}
+
+func TestWriterTerminal(t *testing.T) {
+	// A private PTY only. Queued text must never authorize another step.
+	master, fd := writerPTY(t)
 	defer unix.Close(fd)
 	tty := writerTerminal{fd: fd}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -78,7 +134,13 @@ func TestWriterTerminal(t *testing.T) {
 	}
 	ask := func(ctx context.Context, word string) <-chan bool {
 		done := make(chan bool, 1)
-		go func() { done <- tty.confirm(ctx, "Review", word) }()
+		code := ""
+		if word == "insert" {
+			code = "9317"
+		} else if word == "preview" {
+			code = "2845"
+		}
+		go func() { done <- tty.confirm(ctx, "Review", word, code) }()
 		return done
 	}
 	// While output is suspended even a valid fixed answer sent before
@@ -94,7 +156,7 @@ func TestWriterTerminal(t *testing.T) {
 	if got := <-answer; got != "fresh" {
 		t.Fatalf("accepted early input %q", got)
 	}
-	first := ask(ctx, "insert")
+	first := ask(ctx, "open")
 	text := prompt()
 	_, after, ok := strings.Cut(text, "Type ")
 	if !ok || len(after) < 4 {
@@ -105,11 +167,22 @@ func TestWriterTerminal(t *testing.T) {
 		t.Fatal("missing first approval")
 	}
 	flushCheck()
+	visible := ask(ctx, "insert")
+	// The PTY also echoes answers to earlier prompts.
+	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "9317") || !strings.Contains(text, "shown in Writer") {
+		t.Fatal("missing visual challenge or leaked code", text)
+	}
+	send("9317\n")
+	if !<-visible {
+		t.Fatal("rejected Writer code")
+	}
 	second := ask(ctx, "preview")
-	prompt()
-	send("preview\nREMAINDER\n")
+	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "2845") || !strings.Contains(text, "shown in Writer") {
+		t.Fatal("leaked preview code")
+	}
+	send("9317\nREMAINDER\n")
 	if <-second {
-		t.Fatal("accepted a fixed approval")
+		t.Fatal("accepted the previous action's code")
 	}
 	flushCheck()
 	long := ask(ctx, "preview")
