@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.39.0...v0.40.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** inspect one Linux window through read-only accessibility metadata ([#478](https://github.com/homelab-0/agent-flow-kit/issues/478)) ([a31ad9a](https://github.com/homelab-0/agent-flow-kit/commit/a31ad9a5a22f4490e9ee81d3f2ac29d6c83b4ae0)), refs [#477](https://github.com/homelab-0/agent-flow-kit/issues/477)
+
 ## [0.39.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.38.0...v0.39.0) (2026-12-23)
 
 
