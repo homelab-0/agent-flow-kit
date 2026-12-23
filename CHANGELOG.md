@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.44.0...v0.45.0) (2026-12-23)
+
+
+### Features
+
+* **pilot:** transcribe locally and route one reviewed Writer draft through AFK ([#494](https://github.com/homelab-0/agent-flow-kit/issues/494)) ([870d020](https://github.com/homelab-0/agent-flow-kit/commit/870d02091c2c21df93e24338d30e0972838a95bd))
+
 ## [0.44.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.43.1...v0.44.0) (2026-12-23)
 
 
