@@ -14,14 +14,22 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 ## Try Writer on Linux
 
-Run `afk pilot writer` in an interactive Wayland terminal. This experiment opens **one new, temporary LibreOffice Writer document**. It can insert a short note and show Print Preview. It cannot edit an existing file, save the draft or send it to a printer. The browser companion cannot start Writer.
+Use an interactive Wayland terminal. This experiment opens **one new, temporary LibreOffice Writer document**. It can insert a short note and show Print Preview. It cannot edit an existing file, save the draft or send it to a printer. The browser companion cannot start Writer.
+
+- **Describe a note** with `afk pilot writer --compose`. Try “Write a friendly reminder about Friday’s design review at 10 AM.” Pilot asks before sending this request to your local model. You can reject its draft before Writer opens.
+- **Supply the exact text** with `afk pilot writer`. Your note stays out of model prompts.
 
 You need a trusted local Ollama service at `127.0.0.1:11434` with an installed GGUF completion model supporting structured output, a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and user namespaces, LibreOffice Writer with GTK 3, and Python 3 with LibreOffice UNO bindings. The adapter expects `bwrap`, `soffice` and `python3` in `/usr/bin`. It never installs software or downloads models.
 
-1. Enter your installed model tag, for example `qwen3:8b`, and one non-sensitive line of up to 512 bytes. The note appears in your terminal scrollback and Writer. Ollama receives only a fixed goal and whether the note is already present. Each proposal uses one local model turn. There is no subscription fallback.
+1. Enter your installed model tag, for example `qwen3:8b`, and one non-sensitive line of up to 512 bytes. Your input and any generated text appear in terminal scrollback.
 2. Type the four digits shown to request a shortcut. Assign one if prompted. **Press it once to prove it works** while Writer is closed. The same shortcut now stops this run, even with another window focused. Your desktop may remember the assignment.
-3. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
-4. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
+3. With `--compose`, check the model and request, then enter the terminal code to send it once. Review the draft for accuracy. Press Enter to discard it. The model service may retain your request. Stop cannot recall a request already sent.
+4. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
+5. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
+
+A complete run uses two local planning turns. Each gets a fixed goal and whether the note is already present. Composition adds one separate local turn. Neither the request nor the model’s proposed wording goes into later planning prompts. There is no subscription fallback.
+
+Pilot rejects blank or invisible-only notes. In quoted approvals you may see an escape such as `\ufe0f` for an emoji presentation selector. This makes hidden characters visible for review. Writer receives the approved text unchanged.
 
 Writer can report an open window even when your desktop has hidden it. Pilot cannot check whether you can see it. Bring the window into view to check the document and read each fresh code, or press Enter without a code to decline. Ctrl+C or Ctrl+Z in the terminal cancels the run.
 

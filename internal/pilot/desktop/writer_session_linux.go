@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,9 +18,34 @@ type WriterUI struct {
 	Confirm func(ctx context.Context, message, word, windowCode string) bool
 }
 
+// %q leaves printable but invisible selectors and fillers literal. Show
+// their exact escapes at every approval without changing the actual note.
+func quoteWriterText(s string) string {
+	var out strings.Builder
+	for _, r := range strconv.Quote(s) {
+		if invisibleDraftRune(r) {
+			escaped := strconv.QuoteRuneToASCII(r)
+			out.WriteString(escaped[1 : len(escaped)-1])
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
 // RunWriter owns the portal and the private app for a single interactive run.
 // No existing window, saved grant, automatic approval or remote model option.
-func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI) (result Receipt, err error) {
+func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI) (Receipt, error) {
+	return runWriter(parent, model, note, ui, false)
+}
+
+// ComposeWriter offers one local composition turn after a verified Stop
+// press and a separate send approval. The original request stays out of Writer.
+func ComposeWriter(parent context.Context, model *LocalDraftModel, request string, ui WriterUI) (Receipt, error) {
+	return runWriter(parent, model, request, ui, true)
+}
+
+func runWriter(parent context.Context, model *LocalDraftModel, note string, ui WriterUI, compose bool) (result Receipt, err error) {
 	if !validDraft(note) {
 		return result, errors.New("enter one non-empty line of plain text up to 512 bytes")
 	}
@@ -36,7 +63,9 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 		return result, ErrDenied
 	}
 
-	var task Task
+	// Stop must also cancel composition before Task.Run installs its own
+	// cancellation function. Portal cleanup may take longer.
+	task := Task{cancel: cancel}
 	ready, tested := make(chan string, 1), make(chan struct{})
 	done := make(chan struct{})
 	var portalErr error
@@ -78,7 +107,22 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	case <-ctx.Done():
 		return result, ctx.Err()
 	}
-	if !ui.Confirm(ctx, "Stop verified. Press it again anytime to end the session. Open a new temporary Writer window?", "open", "") {
+	open := "Stop verified. Press it again anytime to end the session."
+	if compose {
+		send := fmt.Sprintf("%s\nSend this request once to local Ollama (%s)?\n%s", open, model.model, quoteWriterText(note))
+		if !ui.Confirm(ctx, send, "send", "") {
+			return result, ErrDenied
+		}
+		if !ui.Message(ctx, "Drafting locally. Writer is still closed.") {
+			return result, ErrDenied
+		}
+		note, err = model.compose(ctx, note)
+		if err != nil {
+			return result, err
+		}
+		open = fmt.Sprintf("Proposed note from %s (review for accuracy)\n%s", model.model, quoteWriterText(note))
+	}
+	if !ui.Confirm(ctx, open+"\nOpen a new temporary Writer window?", "open", "") {
 		return result, ErrDenied
 	}
 	if ctx.Err() != nil {
@@ -104,7 +148,7 @@ func RunWriter(parent context.Context, model *LocalDraftModel, note string, ui W
 	approve := func(ctx context.Context, s Step) bool {
 		switch s.Action {
 		case SetDraft:
-			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %q in the empty Writer document?", s.Draft), "insert", w.insertCode)
+			return ui.Confirm(ctx, fmt.Sprintf("Insert exactly %s in the empty Writer document?", quoteWriterText(s.Draft)), "insert", w.insertCode)
 		case Preview:
 			return ui.Confirm(ctx, "Text verified. Open Print Preview without printing?", "preview", w.previewCode)
 		default:

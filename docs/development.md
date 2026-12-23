@@ -78,7 +78,9 @@ Run the wrapper as a regular user. It builds a temporary Go driver with a script
 
 ### Test the Writer adapter
 
-`afk pilot writer` starts a private LibreOffice profile after a verified test press and an explicit terminal approval. The same shortcut remains armed through preview. Bubblewrap mounts the pinned Wayland socket, system software and required system configuration. The home directory, temporary files, session bus and network are isolated from the caller. The embedded Python UNO helper binds one new document, disables input before showing it and checks text transitions, undo history, document and frame identity and the current view. A private sequenced socket carries the approved edit and single-use receipt IDs. Model output cannot name a UNO method or supply text.
+`afk pilot writer` starts a private LibreOffice profile after a verified test press and an explicit terminal approval. The same shortcut remains armed through preview. Bubblewrap mounts the pinned Wayland socket, system software and required system configuration. The home directory, temporary files, session bus and network are isolated from the caller. The embedded Python UNO helper binds one new document, disables input before showing it and checks text transitions, undo history, document and frame identity and the current view. A private sequenced socket carries the approved edit and single-use receipt IDs. The planner cannot name a UNO method or supply text.
+
+`--compose` adds one separate, approved local request after the Stop test and before the app opens. Its only accepted output is a bounded, printable single-line JSON string. The proposed note follows the same review and insertion path as supplied text. The planner receives neither the composition request nor the note. The private portal tests cover Stop during model validation and generation, and the native suite checks both modes through Print Preview.
 
 On a system with the Writer prerequisites, Sway and dbus-daemon, run the optional offline integration test as a regular user.
 

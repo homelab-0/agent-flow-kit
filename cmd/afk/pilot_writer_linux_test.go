@@ -20,6 +20,11 @@ func TestPilotWriterArgs(t *testing.T) {
 			t.Fatal(arg, got)
 		}
 	}
+	for _, arg := range []string{"--compose", "--yes", "--file", "note"} {
+		if got := pilotCmd([]string{"writer", "--compose", arg}, io.Discard, io.Discard); got != 2 {
+			t.Fatal(arg, got)
+		}
+	}
 }
 
 func writerPTY(t *testing.T) (int, int) {
@@ -44,14 +49,24 @@ func writerPTY(t *testing.T) (int, int) {
 }
 
 func TestWriterJobControl(t *testing.T) {
-	if os.Getenv("AFK_PRIVATE_WRITER_TTY") == "1" {
+	if mode := os.Getenv("AFK_PRIVATE_WRITER_TTY"); mode == "exact" || mode == "compose" {
 		// The parent sends Ctrl+Z at the model prompt. Do not supply
 		// any answers or connect to a desktop, portal or model.
-		if pilotWriter(os.Stdout, os.Stderr) != 1 {
+		args := []string{"writer"}
+		if mode == "compose" {
+			args = append(args, "--compose")
+		}
+		if pilotCmd(args, os.Stdout, os.Stderr) != 1 {
 			os.Exit(2)
 		}
 		os.Exit(0)
 	}
+	for _, mode := range []string{"exact", "compose"} {
+		t.Run(mode, func(t *testing.T) { testWriterJobControl(t, mode) })
+	}
+}
+
+func testWriterJobControl(t *testing.T, mode string) {
 	master, fd := writerPTY(t)
 	slave := os.NewFile(uintptr(fd), "private-tty")
 	defer slave.Close()
@@ -59,7 +74,7 @@ func TestWriterJobControl(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWriterJobControl$")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	cmd.Env = []string{"AFK_PRIVATE_WRITER_TTY=1", "HOME=" + t.TempDir(), "GORACE=atexit_sleep_ms=0"}
+	cmd.Env = []string{"AFK_PRIVATE_WRITER_TTY=" + mode, "HOME=" + t.TempDir(), "GORACE=atexit_sleep_ms=0"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -81,6 +96,10 @@ func TestWriterJobControl(t *testing.T) {
 			t.Fatal(err)
 		}
 		text += string(buf[:n])
+	}
+	if strings.Contains(text, "never in the model prompt") != (mode == "exact") ||
+		strings.Contains(text, "With your approval, local Ollama drafts it") != (mode == "compose") {
+		t.Fatal("wrong disclosure", mode, text)
 	}
 	if _, err := unix.Write(master, []byte{26}); err != nil {
 		t.Fatal(err)

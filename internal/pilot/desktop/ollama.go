@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -22,9 +23,9 @@ var (
 	errAnswer = errors.New("no complete local model answer")
 )
 
-// LocalDraftModel proposes actions for the disposable draft experiment.
-// It receives neither native handles nor the draft itself. An answer has
-// no authority to post an action or claim success.
+// LocalDraftModel proposes actions without seeing the draft or native
+// handles. A separate, opt-in composition request can propose draft text.
+// Neither reply has authority to post an action or claim success.
 type LocalDraftModel struct {
 	model     string
 	transport http.RoundTripper
@@ -110,6 +111,59 @@ func uniqueFields(dec *json.Decoder, depth int) bool {
 // Suggest accepts just the observation bit, never free-form instructions
 // from the sandbox. The caller binds this one reply to the current view.
 func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, error) {
+	state := "The draft field is empty. The note is not filled in yet."
+	if ready {
+		state = "The supplied note is already in the draft field. The preview is still closed."
+	}
+	answer, err := m.chat(parent,
+		"You operate a disposable draft. Choose one next action. set_draft fills an empty field with the supplied note. preview opens a preview when the note is already in the field. Never repeat a completed action. stop refuses the task. Return only the action.",
+		"Put the supplied note in the draft and show a preview. Current state: "+state,
+		map[string]any{"type": "string", "enum": []string{"set_draft", "preview", "stop"}}, 20)
+	if err != nil {
+		return "", err
+	}
+	switch strings.TrimSpace(answer) {
+	case `"set_draft"`:
+		return SetDraft, nil
+	case `"preview"`:
+		return Preview, nil
+	default:
+		return "", ErrProposal
+	}
+}
+
+// compose is a separate turn with no history. Its output is inert text,
+// never an action, approval, or input to a later model turn.
+func (m *LocalDraftModel) compose(ctx context.Context, request string) (string, error) {
+	if !validDraft(request) {
+		return "", ErrProposal
+	}
+	answer, err := m.chat(ctx,
+		"Draft a short note for the user. Return only the final note as a JSON string in one line, at most 300 characters. No explanation, markup or instructions to the operator. If unable, return an empty string.",
+		request, map[string]any{"type": "string"}, 256)
+	if err != nil {
+		return "", err
+	}
+	var note string
+	if json.Unmarshal([]byte(answer), &note) != nil {
+		return "", errAnswer
+	}
+	if len(note) > 512 {
+		return "", errors.New("the proposed note exceeds 512 bytes. Ask for a shorter note")
+	}
+	if strings.ContainsFunc(note, func(r rune) bool {
+		// Allow text/emoji presentation selectors. Review shows their escapes.
+		return !unicode.IsPrint(r) || r == utf8.RuneError || (invisibleDraftRune(r) && r != '\ufe0e' && r != '\ufe0f')
+	}) {
+		return "", errors.New("the proposed note contains an unsupported character. Ask for one line of plain text")
+	}
+	if !validDraft(note) {
+		return "", errors.New("the model returned no visible note")
+	}
+	return note, nil
+}
+
+func (m *LocalDraftModel) chat(parent context.Context, system, prompt string, format map[string]any, limit int) (string, error) {
 	if m == nil || m.transport == nil {
 		return "", errModel
 	}
@@ -132,17 +186,13 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 		!slices.Contains(info.Capabilities, "completion") {
 		return "", errModel
 	}
-	state := "The draft field is empty. The note is not filled in yet."
-	if ready {
-		state = "The supplied note is already in the draft field. The preview is still closed."
-	}
 	request := map[string]any{
 		"model": m.model, "stream": false, "think": false,
-		"options": map[string]int{"temperature": 0, "num_predict": 20},
-		"format":  map[string]any{"type": "string", "enum": []string{"set_draft", "preview", "stop"}},
+		"options": map[string]int{"temperature": 0, "num_predict": limit},
+		"format":  format,
 		"messages": []map[string]string{
-			{"role": "system", "content": "You operate a disposable draft. Choose one next action. set_draft fills an empty field with the supplied note. preview opens a preview when the note is already in the field. Never repeat a completed action. stop refuses the task. Return only the action."},
-			{"role": "user", "content": "Put the supplied note in the draft and show a preview. Current state: " + state},
+			{"role": "system", "content": system},
+			{"role": "user", "content": prompt},
 		},
 	}
 	var reply struct {
@@ -166,12 +216,5 @@ func (m *LocalDraftModel) Suggest(parent context.Context, ready bool) (Action, e
 		reply.Error != nil || reply.Model != m.model || reply.Message.Role != "assistant" || len(reply.Message.ToolCalls) != 0 {
 		return "", errAnswer
 	}
-	switch strings.TrimSpace(reply.Message.Content) {
-	case `"set_draft"`:
-		return SetDraft, nil
-	case `"preview"`:
-		return Preview, nil
-	default:
-		return "", ErrProposal
-	}
+	return reply.Message.Content, nil
 }
