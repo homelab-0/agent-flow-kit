@@ -92,6 +92,15 @@ func TestWriterNative(t *testing.T) {
 	if os.Getenv("AFK_TEST_WRITER") != "1" {
 		t.Skip("optional private Writer test")
 	}
+	t.Run("view", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "testdata/writer_view.py")
+		cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=/usr/bin", "LANG=C.UTF-8"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("Writer view checks: %v\n%s", err, out)
+		}
+	})
 	for _, mode := range []string{"success", "stop", "deny", "loss", "close"} {
 		t.Run(mode, func(t *testing.T) {
 			sock, disconnect := privateDisplay(t)
@@ -164,6 +173,11 @@ func TestWriterNative(t *testing.T) {
 						}
 						return strings.Contains(msg, draft)
 					case "preview":
+						if mode == "success" {
+							// Exercise the transition after Writer has laid out
+							// the inserted text, as with a human approval.
+							time.Sleep(950 * time.Millisecond)
+						}
 						if len(code) != 4 || code == insertCode {
 							t.Error("expected a fresh in-window preview code")
 						}
