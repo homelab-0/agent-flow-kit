@@ -1,0 +1,225 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+)
+
+const pilotHelp = `afk pilot — ask AFK from a desktop companion
+
+  afk pilot            open Pilot in the default browser
+  afk pilot --print    print a private, single-use link instead (valid 2 minutes)
+
+Choose Float in a browser with Document Picture-in-Picture to keep Pilot
+above other windows. Keep the original tab open. Review the model and
+cost before each send. Local only restricts the model to a local engine.
+One text answer per approval, in an empty folder with tools and MCP off.
+No screen or microphone access. Stop with Quit or Ctrl+C. Idle sessions
+expire after 30 minutes. No afk host or web.enabled setting is needed.
+`
+
+func pilotCmd(args []string, out, errs io.Writer) int {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Fprint(out, pilotHelp)
+		return 0
+	}
+	if len(args) > 1 || len(args) == 1 && args[0] != "--print" {
+		fmt.Fprint(errs, pilotHelp)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c := core.New()
+	c.NoTerminal = true
+	var dir string
+	defer func() {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	err := pilot.Serve(ctx, pilotReview(c), func(link string) error {
+		if len(args) == 1 {
+			_, err := fmt.Fprintln(out, link)
+			return err
+		}
+		// Each invocation gets its own private redirect, even if afk web is
+		// opening at the same time. Never put the secret in the opener's argv.
+		var err error
+		dir, err = os.MkdirTemp("", "afk-pilot-link-")
+		if err != nil {
+			return err
+		}
+		if err := openBrowser(config.Paths{State: dir}, link); err != nil {
+			return fmt.Errorf("%w. Run afk pilot --print to open the link yourself", err)
+		}
+		fmt.Fprintln(out, "Pilot opened in your browser. Keep this terminal open or press Ctrl+C to quit.")
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintln(errs, "afk pilot:", err)
+		return 1
+	}
+	return 0
+}
+
+const pilotOpenKey = "pilot.open"
+
+// Run separately so leaving the TUI doesn't tear down the user's window.
+// Wait for the opener's acknowledgement instead of claiming success when
+// only the process started.
+func openPilot(ctx context.Context) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(exe, "pilot")
+	detach(cmd)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	ready := make(chan bool, 1)
+	go func() {
+		ready <- bufio.NewScanner(pipe).Scan()
+		_ = cmd.Wait()
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			return "", errors.New("could not open Pilot. Try afk pilot --print in a terminal")
+		}
+		return "Pilot opened in your browser. Choose Quit to close it.", nil
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		return "", ctx.Err()
+	}
+}
+
+func pilotReview(c *core.Core) pilot.Review {
+	return func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
+		flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
+		if local {
+			flags.Pools = &engine.PoolLimits{Only: []string{router.LocalPool}}
+		}
+		dir, err := os.MkdirTemp("", "afk-pilot-")
+		if err != nil {
+			return pilot.Offer{}, err
+		}
+		defer os.RemoveAll(dir)
+		pick, _, err := c.In(dir).PickRoute(ctx, flags, text)
+		if err != nil {
+			if local {
+				return pilot.Offer{}, errors.New("No local model available. Check afk local engines and Claude Code, or turn off Local only to review other routes.")
+			}
+			return pilot.Offer{}, err
+		}
+		offer, err := pilotDestination(pick, local)
+		if err != nil {
+			return pilot.Offer{}, err
+		}
+		offer.Run = func(ctx context.Context) (string, error) {
+			return pilotRun(ctx, c, flags, text, pick)
+		}
+		return offer, nil
+	}
+}
+
+func pilotDestination(r engine.Route, local bool) (pilot.Offer, error) {
+	blocked := errors.New("Pilot needs an eligible plan, verified free model or local engine. Metered and extra usage are off.")
+	if r.Harness == "" || r.Model == "" || r.ExtraUsage || r.MeteredByYou || r.PoolQuotaSource == router.SourceAPIKey || local && !r.IsLocal() {
+		return pilot.Offer{}, blocked
+	}
+	o := pilot.Offer{Harness: r.Harness, Model: r.Model, Effort: r.Effort}
+	switch {
+	case r.IsLocal():
+		if r.CostClass != "local" || !router.IsLoopbackURL(r.EngineURL) {
+			return pilot.Offer{}, blocked
+		}
+		o.Destination, o.Cost = "Local engine · "+r.EngineURL, "Local"
+	case r.IsGateway():
+		u, err := url.Parse(r.GatewayURL)
+		if err != nil || u.Hostname() == "" || !r.CanRestartEndpoint() {
+			return pilot.Offer{}, blocked
+		}
+		o.Destination, o.Cost = "Gateway · "+u.Host, "Free"
+		if r.CostClass == "gateway-subscription" {
+			o.Cost = "Gateway plan"
+		}
+	case r.CostClass == "subscription":
+		o.Destination, o.Cost = r.Harness+" · own sign-in", "Plan"
+	case r.CostClass == "free":
+		o.Destination, o.Cost = r.Harness+" · remote provider", "Free"
+	default:
+		return pilot.Offer{}, blocked
+	}
+	return o, nil
+}
+
+func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text string, pick engine.Route) (string, error) {
+	dir, err := os.MkdirTemp("", "afk-pilot-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	began := time.Now()
+	req := core.PrintRequest{
+		Where: "pilot", Flags: flags, Prompt: text, Stop: func() bool { return true },
+		BeforeAttempt: func(ctx context.Context, r engine.Route) error {
+			if _, err := pilotDestination(r, false); err != nil {
+				return err
+			}
+			if !pick.SameAs(r) || !pick.SameLaunch(r) || pick.GatewayIdentity != r.GatewayIdentity || pick.CostClass != r.CostClass || pick.EntitlementPool != r.EntitlementPool || pick.Effort != r.Effort {
+				return errors.New("The route changed. Review the new destination before sending.")
+			}
+			return ctx.Err()
+		},
+		BeforeStart: func(ctx context.Context) error { return ctx.Err() },
+	}
+	// Force a fresh gateway listing and verify endpoint identity and price.
+	if pick.CanRestartEndpoint() {
+		req.Flags.Harness, req.Flags.Model = pick.Harness, pick.Model
+		req.RestartOn = &pick
+	}
+	result, err := c.In(dir).Print(ctx, req, nil)
+	if err != nil {
+		return "", err
+	}
+	if result.Launched {
+		runs := runrec.DirFor(c.Home, c.Getenv)
+		if id, err := runrec.Reserve(runs); err == nil {
+			record := runrec.Record{ID: id, Where: "pilot", Route: pick.Redacted(), Exit: result.Exit,
+				StartedAt: runrec.Stamp(began), EndedAt: runrec.Stamp(time.Now()), DurationS: int64(time.Since(began).Round(time.Second) / time.Second)}
+			if _, err := runrec.Write(runs, record); err != nil {
+				_ = os.Remove(filepath.Join(runs, id+".json"))
+			}
+		}
+	}
+	if !result.OK && result.Error != "" {
+		return "", errors.New(result.Error)
+	}
+	if !result.OK || strings.TrimSpace(result.Output) == "" {
+		return "", errors.New("The harness returned no answer. Check afk harness and review again.")
+	}
+	return result.Output, nil
+}

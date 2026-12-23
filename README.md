@@ -39,6 +39,8 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 - **Your CLIs, your logins.** AFK routes to whatever you have installed and signed in, and never hands a plan login to a gateway: gateway routes run with a separate config and the gateway's own key.
 - **One binary.** AFK is a single static Go binary with no runtime dependencies.
 
+**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
+
 ## Install
 
 With the install script, on Linux and macOS:
@@ -269,6 +271,7 @@ afk hermes [connect]                    Hermes Agent: hand tasks to your CLIs, l
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
+afk pilot [--print]                    open a desktop text companion, or print its one-time local link
 afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API, sign-ins from another machine
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it

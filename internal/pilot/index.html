@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AFK Pilot</title>
+<link rel="stylesheet" href="/pilot.css">
+<script defer src="/pilot.js"></script>
+</head>
+<body>
+<main>
+  <section id="panel" aria-label="AFK Pilot">
+    <header>
+      <canvas width="144" height="84" id="esc" aria-label="Esc, AFK’s mascot"></canvas>
+      <h1>AFK Pilot</h1>
+      <button id="float" hidden title="Keep Pilot on top">
+        <svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2"/><path d="M10 10h6v4h-6z" fill="currentColor"/></svg>
+        <span>Float</span>
+      </button>
+      <button id="quit" title="Quit Pilot" aria-label="Quit Pilot">
+        <svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>
+      </button>
+    </header>
+    <div id="notice" role="alert" hidden></div>
+    <div id="compose" hidden>
+      <label for="prompt">What can I help with?</label>
+      <div class="editor">
+        <textarea id="prompt" rows="3" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="Ask a question or paste some text…" dir="auto"></textarea>
+        <div class="row" id="ideas">
+          <button>Explain</button><button>Summarize</button><button>Rewrite</button>
+        </div>
+      </div>
+      <div class="row actions">
+        <label class="toggle"><input type="checkbox" id="local"><span></span>Local only</label>
+        <button class="primary" id="review" disabled>Review route <svg viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></button>
+      </div>
+    </div>
+    <div id="approval" hidden>
+      <h2 id="question">Send this text?</h2>
+      <div id="message" class="text" dir="auto" tabindex="0"></div>
+      <div class="route">
+        <div><strong id="model"></strong><small id="destination"></small></div><b id="cost"></b>
+      </div>
+      <div class="row actions">
+        <button id="edit">Edit</button>
+        <button id="switch">Try local</button>
+        <button class="primary" id="send">Send once</button>
+      </div>
+    </div>
+    <div id="progress" role="status">
+      <div class="row"><span class="dot"></span><h2 id="state">Opening Pilot…</h2><span id="elapsed"></span></div>
+      <p id="description"></p>
+      <button id="stop" hidden><svg viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor"/></svg>Stop</button>
+    </div>
+    <div id="result" hidden>
+      <div class="row"><h2 id="byline"></h2><button id="copy">Copy</button></div>
+      <div class="text" id="answer" dir="auto" tabindex="0"></div>
+      <div class="row actions"><button id="revise">Edit request</button><button class="primary" id="new">New request</button></div>
+    </div>
+    <footer>
+      <svg viewBox="0 0 20 20"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-5"/></svg>
+      <span id="hint">Text only · No screen or microphone access</span>
+    </footer>
+  </section>
+  <section id="park" hidden>
+    <h2>Pilot is floating</h2>
+    <p>Leave this tab open while you work.</p>
+    <button id="return">Bring Pilot back</button>
+  </section>
+  <p id="ended" role="status" hidden></p>
+  <noscript>Enable JavaScript in this browser to open Pilot.</noscript>
+</main>
+</body>
+</html>

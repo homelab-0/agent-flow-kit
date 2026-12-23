@@ -55,7 +55,7 @@ jobs:
         run: |
           go test ./internal/bench/... ./internal/cli/... ./internal/engine/... \
             ./internal/failsig/... ./internal/hooks/... ./internal/instructions/... \
-            ./internal/mcpserve/... ./internal/oneshot/... ./internal/pack/... \
+            ./internal/mcpserve/... ./internal/oneshot/... ./internal/pack/... ./internal/pilot/... \
             ./internal/progstat/... ./internal/selfupdate/... ./internal/serve/... \
             ./internal/session/... ./internal/skills/... ./internal/statefile/... \
             ./internal/tui/...

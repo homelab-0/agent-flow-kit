@@ -1,0 +1,159 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/tui"
+)
+
+func TestPilotCommand(t *testing.T) {
+	if got := strings.Join(helpArgs([]string{"help", "pilot"}), " "); got != "pilot --help" {
+		t.Error(got)
+	}
+	for flag, want := range map[string]int{"--help": 0, "--wrong": 2, "--yolo": 2} {
+		if got := pilotCmd([]string{flag}, io.Discard, io.Discard); got != want {
+			t.Errorf("%s returned %d", flag, got)
+		}
+	}
+	if webLock(pilotOpenKey, "Routing", tui.ConfigEdit{}) == "" {
+		t.Fatal("Pilot must only start from a local action")
+	}
+}
+
+func TestPilotTask(t *testing.T) {
+	rig, c := newStubCore(t)
+	var dir string
+	run := c.Headless
+	c.Headless = func(ctx context.Context, argv, env []string, cwd string) ([]byte, []byte, int) {
+		dir = cwd
+		if files, err := os.ReadDir(cwd); err != nil || len(files) != 0 || cwd == c.Cwd {
+			t.Fatalf("not an empty scratch folder: %q %v %v", cwd, files, err)
+		}
+		flags := strings.Join(argv, " ")
+		if !strings.Contains(flags, "--tools") && !strings.Contains(flags, "--disable") {
+			t.Errorf("expected answer mode: %q", argv)
+		}
+		return run(ctx, argv, env, cwd)
+	}
+	offer, err := pilotReview(c)(t.Context(), "Explain the test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rig.ran) != 0 || offer.Cost != "Plan" {
+		t.Fatal(offer.Cost, rig.ran)
+	}
+	answer, err := offer.Run(t.Context())
+	if err != nil || answer != "hello there" || len(rig.ran) != 1 {
+		t.Fatal(answer, err, rig.ran)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("scratch directory retained")
+	}
+	records := runrec.Load(runrec.DirFor(c.Home, c.Getenv), time.Time{})
+	if len(records) != 1 || records[0].Where != "pilot" || records[0].Session != "" || records[0].Title != "" {
+		t.Fatal(records)
+	}
+	if _, err := pilotReview(c)(t.Context(), "hi", true); err == nil {
+		t.Fatal("local fell back to remote")
+	}
+}
+
+func TestPilotRouteChangeAndFailure(t *testing.T) {
+	rig, c := newStubCore(t)
+	flags := engine.RouteFlags{Perm: "answer", NotYourPin: true}
+	pick, _, err := c.PickRoute(t.Context(), flags, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pick.Model = "changed"
+	if _, err := pilotRun(t.Context(), c, flags, "hello", pick); err == nil || !strings.Contains(err.Error(), "route changed") || len(rig.ran) != 0 {
+		t.Fatal(err, rig.ran)
+	}
+	offer, err := pilotReview(c)(t.Context(), "PLEASE-FAIL", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := offer.Run(t.Context()); err == nil || len(rig.ran) != 1 {
+		t.Fatal("expected one failed attempt", err, rig.ran)
+	}
+}
+
+func TestPilotCost(t *testing.T) {
+	base := engine.Route{Harness: "claude", Model: "a", CostClass: "subscription"}
+	for _, change := range []func(*engine.Route){
+		func(r *engine.Route) { r.ExtraUsage = true },
+		func(r *engine.Route) { r.MeteredByYou = true },
+		func(r *engine.Route) { r.PoolQuotaSource = router.SourceAPIKey },
+		func(r *engine.Route) { r.CostClass = "api-metered" },
+		func(r *engine.Route) { r.CostClass = "" },
+		func(r *engine.Route) {
+			r.CostClass = "local"
+			r.LaunchClass = "claude-local"
+			r.EngineURL = "https://example.com"
+		},
+	} {
+		r := base
+		change(&r)
+		if _, err := pilotDestination(r, false); err == nil {
+			t.Fatal("accepted", r)
+		}
+	}
+	if _, err := pilotDestination(base, true); err == nil {
+		t.Fatal("remote route on local")
+	}
+	base.CostClass = "local"
+	base.LaunchClass = "claude-local"
+	base.EngineURL = "http://127.0.0.1:11434"
+	if _, err := pilotDestination(base, true); err != nil {
+		t.Fatal(err)
+	}
+	base.LaunchClass = "claude-gateway"
+	base.GatewayURL = "https://user:secret@example.org/private?key=private"
+	base.CostClass = "free"
+	base.GatewayIdentity = "gateway"
+	if o, err := pilotDestination(base, false); err != nil || o.Destination != "Gateway · example.org" {
+		t.Error(o.Destination, err)
+	}
+}
+
+func TestPilotLocalEndpoint(t *testing.T) {
+	one, two := stubLocalEndpoint(), stubLocalEndpoint()
+	defer one.Close()
+	defer two.Close()
+	cfg := func(url string) string { return "[local]\nengines=\"off\"\nurls=[\"" + url + "\"]\n" }
+	rig, c := newStubCore(t)
+	if err := os.MkdirAll(filepath.Join(c.Home, ".config", "afk"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, c.Home, cfg(one.URL))
+	c.Live = true
+	review := pilotReview(c)
+	offer, err := review(t.Context(), "explain a function", true)
+	if err != nil || offer.Cost != "Local" {
+		t.Fatal(offer.Cost, err)
+	}
+	if _, err := offer.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rig.ran) != 1 || !slices.Contains(rig.envs[0], "ANTHROPIC_BASE_URL="+one.URL) || !slices.Contains(rig.envs[0], "ANTHROPIC_AUTH_TOKEN=local") {
+		t.Fatal("unexpected local launch")
+	}
+	offer, err = review(t.Context(), "explain a function", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, c.Home, cfg(two.URL))
+	if _, err := offer.Run(t.Context()); err == nil || len(rig.ran) != 1 {
+		t.Fatal("changed destination accepted", err)
+	}
+}

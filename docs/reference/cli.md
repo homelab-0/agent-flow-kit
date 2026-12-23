@@ -59,6 +59,7 @@ afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
 afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in the background: runs, usage readings, the local API
+afk pilot [--print]               open Pilot or print a private single-use link
 afk web open [--print]             sign this computer's browser in to the web UI and open it
 afk web status [--json] | signout  is the web UI on, and where; sign every browser out
 afk worktrees [--json]             runs whose changes wait in a worktree
@@ -262,6 +263,10 @@ The [background AFK](../guides/host.md): one process per user that runs queued b
 | `afk host uninstall` | removes the service and stops it |
 
 Nothing changes when it isn't running: `afk bg` and `afk queue` start their own supervisor, and the other commands read usage as they always have.
+
+## `afk pilot`
+
+Open the [Pilot companion](../guides/pilot.md) in a browser on this computer, or use `afk pilot --print` to get the two-minute launch link. The terminal stays open until you quit or the session expires. Each request requires an explicit review and a separate send.
 
 ## `afk web`
 
