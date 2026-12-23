@@ -17,8 +17,12 @@ type Window struct {
 	windowRef
 }
 
-// Controls counts visible, enabled controls reporting the expected
-// interfaces. No labels, values or object paths cross this boundary.
+// Controls separates explicitly enabled controls from those whose
+// availability is uncertain. Neither group implies permission to act.
 type Controls struct {
+	Enabled, Unconfirmed Counts
+}
+
+type Counts struct {
 	Fields, Buttons, Toggles int
 }

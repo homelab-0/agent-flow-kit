@@ -275,7 +275,7 @@ func TestPilotInspectPicker(t *testing.T) {
 	}
 	list := desktop.Inventory{Partial: true, Windows: []desktop.Window{{PID: 1, App: "editor", Active: true}}}
 	discover := func(context.Context) (desktop.Inventory, error) { return list, nil }
-	for _, input := range []string{"", "\n", "1", "0\n", "2\n", "1junk\n"} {
+	for _, input := range []string{"", "\n", "1", "0\n", "2\n", "1junk\n", strings.Repeat("1", 33) + "\n"} {
 		var out strings.Builder
 		err := inspectPilot(t.Context(), strings.NewReader(input), &out, discover)
 		cancelled := input == "" || input == "\n" || input == "1"

@@ -1,5 +1,5 @@
-// Package desktop controls a single, explicitly selected scratch draft.
-// It does not discover applications, grant OS permissions or start a model.
+// Package desktop provides read-only window discovery and a separate
+// controller for a single, explicitly selected scratch draft.
 package desktop
 
 import (

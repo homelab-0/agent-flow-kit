@@ -97,13 +97,17 @@ func appName(pid uint32) string {
 func Discover(parent context.Context) (Inventory, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	b, shortcuts, err := openBus(ctx, true)
+	b, err := openBus(ctx)
 	if err != nil {
 		return Inventory{}, err
 	}
 	defer b.Close()
 	list, err := listWindows(ctx, b, b.id)
-	list.ShortcutPortal = shortcuts
+	if err == nil {
+		probe, stop := context.WithTimeout(ctx, 400*time.Millisecond)
+		defer stop()
+		list.ShortcutPortal = shortcutPortal(probe)
+	}
 	return list, err
 }
 
@@ -168,7 +172,7 @@ func listWindows(ctx context.Context, r reader, busID string) (Inventory, error)
 func (w Window) Inspect(parent context.Context) (Controls, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	b, _, err := openBus(ctx, false)
+	b, err := openBus(ctx)
 	if err != nil {
 		return Controls{}, err
 	}
@@ -195,13 +199,15 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 	}
 	var result Controls
 	seen := map[object]bool{w.app: true, w.window: true}
+	parents := map[object]object{w.window: w.app}
 	var walk func(object, int) bool
 	walk = func(parent object, depth int) bool {
 		if depth > maxDepth || ctx.Err() != nil {
 			return false
 		}
 		children, ok := r.children(ctx, parent)
-		if !ok || len(seen)+len(children) > maxNodes {
+		// A container can move to another window during GetChildren.
+		if !ok || len(seen)+len(children) > maxNodes || r.parent(ctx, parent) != parents[parent] {
 			return false
 		}
 		for _, child := range children {
@@ -209,6 +215,7 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 				return false
 			}
 			seen[child] = true
+			parents[child] = parent
 			n, ok := r.describe(ctx, child)
 			if !ok {
 				return false
@@ -222,8 +229,14 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 					return false
 				}
 			case entry, text, button, toggle, check, radio, switchRole:
-				if n.state&(enabled|sensitive) != enabled|sensitive {
+				if n.state&sensitive == 0 {
 					continue
+				}
+				// Some GTK 4 controls expose SENSITIVE without ENABLED.
+				// Count these separately from confirmed enabled controls.
+				counts := &result.Enabled
+				if n.state&enabled == 0 {
+					counts = &result.Unconfirmed
 				}
 				ifaces, ok := r.interfaces(ctx, child)
 				if !ok {
@@ -232,14 +245,14 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 				switch n.role {
 				case entry, text:
 					if n.state&(editable|readOnly) == editable && slices.Contains(ifaces, "org.a11y.atspi.EditableText") {
-						result.Fields++
+						counts.Fields++
 					}
 				default:
 					if slices.Contains(ifaces, "org.a11y.atspi.Action") {
 						if n.role == button {
-							result.Buttons++
+							counts.Buttons++
 						} else {
-							result.Toggles++
+							counts.Toggles++
 						}
 					}
 				}
@@ -253,6 +266,11 @@ func (w Window) scan(ctx context.Context, r reader, id string) (Controls, error)
 	}
 	if !walk(w.window, 1) {
 		return Controls{}, errTree
+	}
+	for child, parent := range parents {
+		if ctx.Err() != nil || r.parent(ctx, child) != parent {
+			return Controls{}, errChanged
+		}
 	}
 	if !w.matches(ctx, r) || ctx.Err() != nil {
 		return Controls{}, errChanged

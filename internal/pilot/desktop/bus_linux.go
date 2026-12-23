@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +40,7 @@ func socket(address string) string {
 	return ""
 }
 
-func connect(ctx context.Context, address string) (*dbus.Conn, error) {
-	path := socket(address)
+func connect(ctx context.Context, path string) (*dbus.Conn, error) {
 	if path == "" {
 		return nil, errOffline
 	}
@@ -55,7 +55,7 @@ func connect(ctx context.Context, address string) (*dbus.Conn, error) {
 			return nil, errOffline
 		}
 	}
-	c, err := dbus.NewConn(raw, dbus.WithContext(ctx))
+	c, err := dbus.NewConn(raw, dbus.WithContext(ctx), dbus.WithIncomingInterceptor(checkArraySignature))
 	if err != nil {
 		raw.Close()
 		return nil, errOffline
@@ -65,6 +65,22 @@ func connect(ctx context.Context, address string) (*dbus.Conn, error) {
 		return nil, errOffline
 	}
 	return c, nil
+}
+
+// Godbus represents every array of structs as [][]any. In particular,
+// inspecting the elements of an empty array cannot validate its type.
+// Our only such reply is GetChildren. Reject other shapes before godbus
+// strips the signature from the method reply.
+func checkArraySignature(msg *dbus.Message) {
+	if msg.Type != dbus.TypeMethodReply || len(msg.Body) != 1 {
+		return
+	}
+	if _, ok := msg.Body[0].([][]any); ok {
+		sig, _ := msg.Headers[dbus.FieldSignature].Value().(dbus.Signature)
+		if sig.String() != "a(so)" {
+			msg.Body = nil
+		}
+	}
 }
 
 // Check the actual wire types instead of coercing app-provided data.
@@ -86,33 +102,42 @@ type bus struct {
 	id string
 }
 
-func openBus(ctx context.Context, probe bool) (bus, bool, error) {
-	session, err := connect(ctx, os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
+func shortcutPortal(ctx context.Context) bool {
+	session, err := connect(ctx, socket(os.Getenv("DBUS_SESSION_BUS_ADDRESS")))
 	if err != nil {
-		return bus{}, false, err
+		return false
 	}
 	defer session.Close()
-	var shortcuts bool
-	if probe {
-		portal := session.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
-		version, ok := read[dbus.Variant](ctx, portal, getProperty, "org.freedesktop.portal.GlobalShortcuts", "version")
-		n, _ := version.Value().(uint32)
-		shortcuts = ok && n > 0
+	portal := session.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+	version, ok := read[dbus.Variant](ctx, portal, getProperty, "org.freedesktop.portal.GlobalShortcuts", "version")
+	n, _ := version.Value().(uint32)
+	return ok && n > 0
+}
+
+// A resident launcher can start a new bus on GetAddress even with
+// NoAutoStart. Only dial an existing socket, never contact the launcher.
+func accessibilitySocket() string {
+	if address := os.Getenv("AT_SPI_BUS_ADDRESS"); address != "" {
+		return socket(address)
 	}
-	address, ok := read[string](ctx, session.Object("org.a11y.Bus", "/org/a11y/bus"), "org.a11y.Bus.GetAddress")
-	if !ok {
-		return bus{}, shortcuts, errOffline
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if !filepath.IsAbs(dir) {
+		return ""
 	}
-	conn, err := connect(ctx, address)
+	return filepath.Join(dir, "at-spi", "bus")
+}
+
+func openBus(ctx context.Context) (bus, error) {
+	conn, err := connect(ctx, accessibilitySocket())
 	if err != nil {
-		return bus{}, shortcuts, err
+		return bus{}, err
 	}
 	id, ok := read[string](ctx, conn.BusObject(), "org.freedesktop.DBus.GetId")
 	if !ok || id == "" {
 		conn.Close()
-		return bus{}, shortcuts, errOffline
+		return bus{}, errOffline
 	}
-	return bus{conn, id}, shortcuts, nil
+	return bus{conn, id}, nil
 }
 
 func (b bus) pid(ctx context.Context, app object) uint32 {

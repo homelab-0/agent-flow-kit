@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"net"
 	"path/filepath"
 	"slices"
@@ -18,6 +20,7 @@ type fakeTree struct {
 	parents           map[object]object
 	expanded, queried []object
 	onInterfaces      func()
+	onChildren        func(object)
 }
 
 func (f *fakeTree) pid(context.Context, object) uint32        { return 4294967294 }
@@ -28,6 +31,9 @@ func (f *fakeTree) describe(_ context.Context, o object) (node, bool) {
 }
 func (f *fakeTree) children(_ context.Context, o object) ([]object, bool) {
 	f.expanded = append(f.expanded, o)
+	if f.onChildren != nil {
+		f.onChildren(o)
+	}
 	return f.kids[o], true
 }
 func (f *fakeTree) interfaces(_ context.Context, o object) ([]string, bool) {
@@ -76,7 +82,8 @@ func TestInspectOneWindow(t *testing.T) {
 	field := f.add(box, "field", text, usable|editable)
 	push := f.add(box, "button", button, usable)
 	boxCheck := f.add(box, "check", check, usable)
-	f.add(box, "disabled", button, usable&^enabled)
+	f.add(box, "disabled", button, usable&^sensitive)
+	uncertain := f.add(box, "uncertain", button, usable&^enabled)
 	f.add(box, "hidden", entry, usable&^showing)
 	f.add(box, "readonly", entry, usable|editable|readOnly)
 	f.add(box, "unsupported", button, usable)
@@ -85,7 +92,7 @@ func TestInspectOneWindow(t *testing.T) {
 		f.add(blocked, "nested", button, usable)
 	}
 	got, err := w.scan(t.Context(), f, "bus")
-	if err != nil || got != (Controls{Fields: 1, Buttons: 1, Toggles: 1}) {
+	if err != nil || got != (Controls{Enabled: Counts{Fields: 1, Buttons: 1, Toggles: 1}, Unconfirmed: Counts{Buttons: 1}}) {
 		t.Fatal(got, err)
 	}
 	for _, o := range f.expanded {
@@ -94,14 +101,28 @@ func TestInspectOneWindow(t *testing.T) {
 		}
 	}
 	for _, o := range f.queried {
-		if o != field && o != push && o != boxCheck && o.path != "/unsupported" && o.path != "/readonly" {
+		if o != field && o != push && o != boxCheck && o != uncertain && o.path != "/unsupported" && o.path != "/readonly" {
 			t.Fatal("queried private control", o)
 		}
 	}
 }
 
+func TestInspectRejectsMovingPanel(t *testing.T) {
+	f, w, other := picker(t)
+	box := f.add(w.window, "box", panel, usable)
+	f.onChildren = func(o object) {
+		if o == box {
+			f.parents[box] = other
+			f.add(box, "foreign", button, usable)
+		}
+	}
+	if got, err := w.scan(t.Context(), f, "bus"); err == nil || got != (Controls{}) || len(f.queried) != 0 {
+		t.Fatal(got, err, f.queried)
+	}
+}
+
 func TestInspectRejectsChangedTargetsAndMalformedTrees(t *testing.T) {
-	for _, tc := range []string{"bus", "pid", "gone", "reparent", "cycle", "foreign", "duplicate", "too deep", "too wide", "after read", "cancel"} {
+	for _, tc := range []string{"bus", "pid", "gone", "reparent", "cycle", "foreign", "duplicate", "too deep", "too wide", "after read", "removed leaf", "cancel"} {
 		t.Run(tc, func(t *testing.T) {
 			f, w, other := picker(t)
 			id := "bus"
@@ -134,6 +155,8 @@ func TestInspectRejectsChangedTargetsAndMalformedTrees(t *testing.T) {
 				}
 			case "after read":
 				f.onInterfaces = func() { delete(f.nodes, w.window) }
+			case "removed leaf":
+				f.onInterfaces = func() { delete(f.parents, c) }
 			case "cancel":
 				f.onInterfaces = cancel
 			}
@@ -160,7 +183,7 @@ func TestLocalBusOnly(t *testing.T) {
 			t.Fatal("accepted invalid reference", bad)
 		}
 	}
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "autolaunch:")
+	t.Setenv("AT_SPI_BUS_ADDRESS", "autolaunch:")
 	if _, err := Discover(t.Context()); err != errOffline {
 		t.Fatal(err)
 	}
@@ -173,10 +196,42 @@ func TestHungBusHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+path)
+	t.Setenv("AT_SPI_BUS_ADDRESS", "unix:path="+path)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
+	start := time.Now()
 	if _, err := Discover(ctx); err != errOffline {
 		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("ignored handshake deadline")
+	}
+}
+
+func TestBusReplyValidation(t *testing.T) {
+	for _, sig := range []string{"a(so)", "a(ii)"} {
+		msg := &dbus.Message{Type: dbus.TypeMethodReply, Headers: map[dbus.HeaderField]dbus.Variant{
+			dbus.FieldSignature: dbus.MakeVariant(dbus.ParseSignatureMust(sig)),
+		}, Body: []any{[][]any{}}}
+		checkArraySignature(msg)
+		if (len(msg.Body) == 1) != (sig == "a(so)") {
+			t.Fatal(sig)
+		}
+	}
+	// A connection can end anywhere, including the header padding where
+	// godbus v5.2.2 panicked on EOF in the background reader.
+	reply := dbus.Message{Type: dbus.TypeMethodReply, Headers: map[dbus.HeaderField]dbus.Variant{
+		dbus.FieldReplySerial: dbus.MakeVariant(uint32(1)),
+		dbus.FieldSignature:   dbus.MakeVariant(dbus.SignatureOf("ok")),
+	}, Body: []any{"ok"}}
+	var wire bytes.Buffer
+	if err := reply.EncodeTo(&wire, binary.LittleEndian); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= wire.Len(); i++ {
+		_, err := dbus.DecodeMessage(bytes.NewReader(wire.Bytes()[:i]))
+		if (err == nil) != (i == wire.Len()) {
+			t.Fatalf("prefix %d of %d, err %v", i, wire.Len(), err)
+		}
 	}
 }

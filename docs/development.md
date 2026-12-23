@@ -52,7 +52,7 @@ On Windows, `internal/launch` starts the CLI on afk's own console without unix j
 
 `afk pilot inspect` uses the existing Go D-Bus dependency and local Unix sockets on Linux. Its two connections to AT-SPI are independent. Discovery lists top-level windows only, then disconnects while you choose. Inspection checks the bus ID, unique application owner, PID, root, window path, parent, role and visibility. It checks the window again at the end. Child references must remain with the same owner and report the expected parent. Each phase has five seconds. The control tree is limited to 256 objects including roots and 16 traversal levels. The picker marks partial results. Inspection discards its counts on failure.
 
-The reader asks for roles, state, parent and child references and supported interfaces. It never requests the cache, names, text, descriptions or values. A process hint comes from the executable basename. The shortcut portal probe only reads the version. Application-reported metadata can be inaccurate, and a toolkit can reuse an object path. These observations describe a moment in time and cannot authorize a controller step. No browser, host or model API exposes the picker.
+The reader dials the existing AT-SPI socket directly because asking the launcher for its address can start a bus. It asks for roles, state, parent and child references and supported interfaces. It rechecks parent links before returning. It never requests the cache, names, text, descriptions or values. A process hint comes from the executable basename. The shortcut portal probe only reads the version. Application-reported metadata can be inaccurate, a toolkit can reuse an object path and the scan is not atomic. These observations describe a moment in time and cannot authorize a controller step. No browser, host or model API exposes the picker.
 
 ## Pilot desktop controller
 
@@ -62,7 +62,7 @@ The controller works with a trusted adapter bound to one window and a single non
 
 `Task.Stop` revokes future posts even while planning or awaiting approval. A new run needs a new task. The adapter must acquire the target exclusively, supply stable process and object identities, enforce conditional posting at the native boundary and provide independent emergency stop before any integration with user apps. A delivered action cannot be recalled. The test adapter handles only disposable controls inside its sandbox.
 
-Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor, a private accessibility bus and two real GTK windows. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, GTK 3, AT-SPI, Python 3 and PyGObject, use the following command.
+Run `go test -race ./internal/pilot/...` for portable controller and companion tests. The optional Linux integration test uses an isolated headless Wayland compositor and a private accessibility bus. It checks an idle launcher, GTK 4 controls and the actual accessibility requests made during GTK 3 inspection. On an Arch Linux development machine with Bubblewrap, Sway, dbus-run-session, dbus-monitor, gdbus, stdbuf, GTK 3 and 4, AT-SPI, Python 3 and PyGObject, use the following command.
 
 ```sh
 bash internal/pilot/desktop/testdata/smoke.sh

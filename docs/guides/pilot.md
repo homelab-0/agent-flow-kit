@@ -17,12 +17,12 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 Run `afk pilot inspect` in a desktop terminal, or open **Config → Web UI → Inspect a Linux window** in `afk status`. This separate read-only tool helps you check what Pilot can recognize before desktop control is available.
 
 1. Find the app in the list. Each row is a window. The process name and ID are hints, and **active** reflects what the app reported. Two windows can look alike because Pilot never asks for their titles. Press Enter without a number to cancel if unsure.
-2. Type the window number and press Enter. Pilot checks that window again and counts supported editable fields, buttons and toggles. A closed window or changed identity requires a new selection.
+2. Type the window number and press Enter. Pilot checks that window again and counts supported editable fields, buttons and toggles. A closed window or changed identity requires a new selection. Some apps, including GTK 4 apps, omit the enabled flag. Pilot lists these controls separately under **Enabled state unconfirmed**.
 3. Read the results in your terminal. A zero means no matching controls were reported. It does not rule out controls you can see on screen. A shortcut portal marked **advertised** means the service reported a version. No shortcut has been registered or tested.
 
-Pilot uses the existing Linux accessibility bus (AT-SPI). It skips password roles, document trees, terminals and unfamiliar branches. It requests no labels or field values, takes no screenshots and sends no input. It makes no model call, keeps no inventory file and shares no results with the browser companion. Process hints can remain visible in your terminal history or scrollback.
+Pilot uses the existing Linux accessibility bus (AT-SPI). It skips password roles, document trees, terminals and unfamiliar branches. A masked field that an app describes as ordinary text can still count as a field. Pilot requests no labels or field values, takes no screenshots and sends no input. It makes no model call, keeps no inventory file and shares no results with the browser companion. Process hints can remain visible in your terminal scrollback.
 
-If the list is empty or partial, check that you are in the desktop session and that the app exposes accessibility information. Try a simple native app. Large, changing or unresponsive windows can exceed the inspection limits. The command will not start accessibility services, change permissions or fall back to screen capture. The text companion works independently on supported platforms.
+If the list is empty or partial, check that you are in the desktop session and that the app exposes accessibility information. Try a simple native app. Pilot uses a local Unix socket from `AT_SPI_BUS_ADDRESS` if set, otherwise `$XDG_RUNTIME_DIR/at-spi/bus`. Other layouts may be unavailable. Large, changing or unresponsive windows can exceed the inspection limits. The command will not start accessibility services, change permissions or fall back to screen capture. The text companion works independently on supported platforms.
 
 ## What can leave this machine?
 

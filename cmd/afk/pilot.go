@@ -112,6 +112,14 @@ func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover fun
 		return nil
 	}
 	fmt.Fprintln(out, "\nChoose a window. App names are process hints. Titles stay private.")
+	seen := make(map[uint32]bool)
+	for _, w := range list.Windows {
+		if seen[w.PID] {
+			fmt.Fprintln(out, "Some windows share a process. Press Enter to cancel if unsure.")
+			break
+		}
+		seen[w.PID] = true
+	}
 	for i, w := range list.Windows {
 		state := ""
 		if w.Active {
@@ -120,7 +128,10 @@ func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover fun
 		fmt.Fprintf(out, "%3d  %-20s  PID %d%s\n", i+1, w.App, w.PID, state)
 	}
 	fmt.Fprint(out, "Window number (Enter to cancel) › ")
-	line, err := bufio.NewReader(io.LimitReader(in, 32)).ReadString('\n')
+	line, err := bufio.NewReader(io.LimitReader(in, 33)).ReadString('\n')
+	if len(line) > 32 {
+		return errors.New("window selection too long")
+	}
 	if err != nil && err != io.EOF {
 		return errors.New("could not read selection")
 	}
@@ -138,7 +149,16 @@ func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover fun
 		return err
 	}
 	fmt.Fprintf(out, "\nWindow %d · %s · reported controls\n", n, w.App)
-	fmt.Fprintf(out, "  Editable fields  %d\n  Buttons          %d\n  Toggles          %d\n", controls.Fields, controls.Buttons, controls.Toggles)
+	show := func(label string, counts desktop.Counts) {
+		fmt.Fprintln(out, label)
+		fmt.Fprintf(out, "  Editable fields  %d\n  Buttons          %d\n  Toggles          %d\n", counts.Fields, counts.Buttons, counts.Toggles)
+	}
+	if controls.Enabled != (desktop.Counts{}) || controls.Unconfirmed == (desktop.Counts{}) {
+		show("Reported enabled", controls.Enabled)
+	}
+	if controls.Unconfirmed != (desktop.Counts{}) {
+		show("Enabled state unconfirmed", controls.Unconfirmed)
+	}
 	fmt.Fprintln(out, "Limited to supported controls. Pilot has no permission to act.")
 	return nil
 }
