@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -1063,6 +1064,10 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	s.hostRows(st, add, v.Edit)
 	s.webRows(st, add, v.Edit)
+	if runtime.GOOS == "linux" {
+		add(tui.PilotInspectKey, "read-only")
+		v.Edit[tui.PilotInspectKey] = tui.ConfigEdit{Action: "list windows", Confirm: "List local Linux apps and choose one window to inspect? No text or screenshots are collected."}
+	}
 	add(pilotOpenKey, "text companion")
 	v.Edit[pilotOpenKey] = tui.ConfigEdit{Action: "open it", Confirm: "Open Pilot in your browser? Review each route before sending. Quit in Pilot to close it."}
 	add("session.follow", yes[st.SessionFollow])

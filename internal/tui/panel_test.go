@@ -2281,3 +2281,21 @@ func TestBenchTrialRedactedEndpoint(t *testing.T) {
 		t.Fatal("offered trial on a redacted endpoint")
 	}
 }
+
+func TestPilotInspectRequiresLocalConfirmation(t *testing.T) {
+	p := panelAt(t, TabConfig)
+	src := p.src.(*fakePanel)
+	p.cfgAskKey, p.cfgAskDo = PilotInspectKey, "list windows"
+	p.askShown = false
+	if p.key("enter") != nil || len(src.cmds) != 0 {
+		t.Fatal("inspected before confirmation was shown")
+	}
+	p.askShown = true
+	if p.key("esc") != nil || len(src.cmds) != 0 {
+		t.Fatal("cancel ran a command")
+	}
+	p.cfgAskKey, p.cfgAskDo, p.askShown = PilotInspectKey, "list windows", true
+	if p.key("enter") == nil || len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "pilot inspect" {
+		t.Fatal(src.cmds)
+	}
+}

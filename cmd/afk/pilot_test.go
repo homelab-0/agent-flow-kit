@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/desktop"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
@@ -262,5 +263,34 @@ func TestPilotSkipsMultipleUnverifiedPlans(t *testing.T) {
 	}
 	if _, err := offer.Run(t.Context()); err != nil || len(rig.ran) != 1 || !slices.Contains(rig.envs[0], "ANTHROPIC_BASE_URL="+local.URL) {
 		t.Fatal("expected one approved local launch", err)
+	}
+}
+
+func TestPilotInspectPicker(t *testing.T) {
+	if webLock(tui.PilotInspectKey, "Web UI", tui.ConfigEdit{}) == "" {
+		t.Fatal("inspection exposed to web")
+	}
+	if pilotCmd([]string{"inspect", "--print"}, io.Discard, io.Discard) != 2 {
+		t.Fatal("accepted browser flag")
+	}
+	list := desktop.Inventory{Partial: true, Windows: []desktop.Window{{PID: 1, App: "editor", Active: true}}}
+	discover := func(context.Context) (desktop.Inventory, error) { return list, nil }
+	for _, input := range []string{"", "\n", "1", "0\n", "2\n", "1junk\n", strings.Repeat("1", 33) + "\n"} {
+		var out strings.Builder
+		err := inspectPilot(t.Context(), strings.NewReader(input), &out, discover)
+		cancelled := input == "" || input == "\n" || input == "1"
+		if (err == nil) != cancelled || strings.Contains(out.String(), "Cancelled.") != cancelled {
+			t.Errorf("%q %q %v", input, out.String(), err)
+		}
+		for _, hint := range []string{"Partial list", "editor", "active", "unconfirmed", "read-only"} {
+			if !strings.Contains(out.String(), hint) {
+				t.Errorf("missing %q", hint)
+			}
+		}
+	}
+	list = desktop.Inventory{ShortcutPortal: true}
+	var out strings.Builder
+	if err := inspectPilot(t.Context(), nil, &out, discover); err != nil || !strings.Contains(out.String(), "No visible windows") || !strings.Contains(out.String(), "advertised") {
+		t.Fatal(out.String(), err)
 	}
 }

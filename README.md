@@ -271,6 +271,7 @@ afk hermes [connect]                    Hermes Agent: hand tasks to your CLIs, l
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
+afk pilot inspect                      inspect one Linux window locally, read-only
 afk pilot [--print]                    open a desktop text companion, or print its one-time local link
 afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API, sign-ins from another machine
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
@@ -541,6 +542,8 @@ docs/               reference docs
 ```
 
 ## Development
+
+On Linux, [`afk pilot inspect`](docs/guides/pilot.md#inspect-a-linux-window) lists accessible windows and counts supported controls in one window you choose. It runs entirely in the terminal with no model call.
 
 Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) is under development. Its Linux integration test operates disposable GTK windows on a private desktop. The browser panel cannot control your apps.
 

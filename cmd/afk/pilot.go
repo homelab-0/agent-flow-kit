@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/desktop"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
@@ -28,6 +30,7 @@ import (
 const pilotHelp = `afk pilot — ask AFK from a desktop companion
 
   afk pilot            open Pilot in the default browser
+  afk pilot inspect    list Linux windows and check controls in one (read-only)
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
 Choose Float in a browser with Document Picture-in-Picture to keep Pilot
@@ -41,6 +44,13 @@ expire after 30 minutes. No afk host or web.enabled setting is needed.
 func pilotCmd(args []string, out, errs io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		fmt.Fprint(out, pilotHelp)
+		return 0
+	}
+	if len(args) == 1 && args[0] == "inspect" {
+		if err := inspectPilot(context.Background(), os.Stdin, out, desktop.Discover); err != nil {
+			fmt.Fprintln(errs, "afk pilot inspect:", err)
+			return 1
+		}
 		return 0
 	}
 	if len(args) > 1 || len(args) == 1 && args[0] != "--print" {
@@ -80,6 +90,77 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover func(context.Context) (desktop.Inventory, error)) error {
+	fmt.Fprintln(out, "Pilot · Linux desktop inspection · read-only")
+	fmt.Fprintln(out, "Local only. No screenshots, field values, model calls or desktop actions.")
+	list, err := discover(ctx)
+	if err != nil {
+		return err
+	}
+	portal := "unconfirmed"
+	if list.ShortcutPortal {
+		portal = "advertised"
+	}
+	fmt.Fprintf(out, "Global shortcut portal %s · emergency stop not configured\n", portal)
+	if list.Partial {
+		fmt.Fprintln(out, "Partial list. Some apps did not respond or could not be identified.")
+	}
+	if len(list.Windows) == 0 {
+		fmt.Fprintln(out, "No visible windows found through AT-SPI. Open an accessible app and try again.")
+		return nil
+	}
+	fmt.Fprintln(out, "\nChoose a window. App names are process hints. Titles stay private.")
+	seen := make(map[uint32]bool)
+	for _, w := range list.Windows {
+		if seen[w.PID] {
+			fmt.Fprintln(out, "Some windows share a process. Press Enter to cancel if unsure.")
+			break
+		}
+		seen[w.PID] = true
+	}
+	for i, w := range list.Windows {
+		state := ""
+		if w.Active {
+			state = "  · active"
+		}
+		fmt.Fprintf(out, "%3d  %-20s  PID %d%s\n", i+1, w.App, w.PID, state)
+	}
+	fmt.Fprint(out, "Window number (Enter to cancel) › ")
+	line, err := bufio.NewReader(io.LimitReader(in, 33)).ReadString('\n')
+	if len(line) > 32 {
+		return errors.New("window selection too long")
+	}
+	if err != nil && err != io.EOF {
+		return errors.New("could not read selection")
+	}
+	if err == io.EOF || strings.TrimSpace(line) == "" {
+		fmt.Fprintln(out, "Cancelled.")
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || n < 1 || n > len(list.Windows) {
+		return errors.New("choose a listed window number")
+	}
+	w := list.Windows[n-1]
+	controls, err := w.Inspect(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\nWindow %d · %s · reported controls\n", n, w.App)
+	show := func(label string, counts desktop.Counts) {
+		fmt.Fprintln(out, label)
+		fmt.Fprintf(out, "  Editable fields  %d\n  Buttons          %d\n  Toggles          %d\n", counts.Fields, counts.Buttons, counts.Toggles)
+	}
+	if controls.Enabled != (desktop.Counts{}) || controls.Unconfirmed == (desktop.Counts{}) {
+		show("Reported enabled", controls.Enabled)
+	}
+	if controls.Unconfirmed != (desktop.Counts{}) {
+		show("Enabled state unconfirmed", controls.Unconfirmed)
+	}
+	fmt.Fprintln(out, "Limited to supported controls. Pilot has no permission to act.")
+	return nil
 }
 
 const pilotOpenKey = "pilot.open"
