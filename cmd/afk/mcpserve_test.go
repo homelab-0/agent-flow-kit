@@ -113,7 +113,8 @@ func newStubCore(t *testing.T) (*mcpRig, *core.Core) {
 				n := len(r.ran)
 				r.mu.Unlock()
 				return []byte(`{"type":"thread.started","thread_id":"stub-session-` + strconv.Itoa(n) + `"}` + "\n" +
-					`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
+					`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n" +
+					`{"type":"turn.completed"}` + "\n"), nil, 0
 			case "grok":
 				return []byte("hello there\n"), nil, 0
 			}

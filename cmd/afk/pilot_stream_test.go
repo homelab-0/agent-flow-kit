@@ -137,6 +137,39 @@ func TestPilotConversationFinalOnly(t *testing.T) {
 	}
 }
 
+func TestPilotConversationRejectsIncompleteStreams(t *testing.T) {
+	const thinking = `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"private"}}}`
+	const partial = `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}}`
+	for _, tc := range []struct{ name, harness, stdout string }{
+		{"missing result", "claude", thinking + "\n" + partial},
+		{"mixed diagnostic", "claude", "private\n" + `{"type":"result","is_error":true,"result":"failed"}`},
+		{"error subtype", "claude", `{"type":"result","is_error":false,"subtype":"error_during_execution","result":"private"}`},
+		{"subagent", "claude", `{"type":"result","is_error":false,"parent_tool_use_id":"nested","result":"private"}`},
+		{"missing completion", "codex", `{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}`},
+		{"wrong kind", "codex", `{"type":"result","is_error":false,"result":"private"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, c := newStubCore(t)
+			c.Installed = func(name string) bool { return name == tc.harness }
+			c.CodexLogin = func(context.Context) string { return "chatgpt" }
+			c.Headless = func(context.Context, []string, []string, string) ([]byte, []byte, int) {
+				return []byte(tc.stdout), nil, 0
+			}
+			offer, err := pilotConversationReview(t.Context(), c, "hi", "hi", false, func(part string) {
+				if part != "partial" {
+					t.Errorf("unexpected output %q", part)
+				}
+			})
+			if err != nil || offer.Harness != tc.harness {
+				t.Fatal(err, offer.Harness)
+			}
+			if answer, err := offer.Run(t.Context()); err == nil || answer != "" {
+				t.Fatal("invalid result could reach history", answer, err)
+			}
+		})
+	}
+}
+
 func TestPilotConversationCancellation(t *testing.T) {
 	rig, c := newStubCore(t)
 	c.Installed = func(h string) bool { return h == "claude" }

@@ -86,14 +86,22 @@ func (s *talkSession) run(ctx context.Context) int {
 			scope += " · readback on"
 		}
 		idle, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		line, ok := s.tty.line(idle, fmt.Sprintf("\n%s · History %d/4 · You", scope, len(s.history)))
-		timedOut := idle.Err() != nil
+		line, ok := s.tty.readLine(idle, fmt.Sprintf("\n%s · History %d/4 · You", scope, len(s.history)))
+		timedOut := errors.Is(idle.Err(), context.DeadlineExceeded)
 		cancel()
 		if !ok {
 			if timedOut {
+				s.tty.message(ctx, "Session closed after 30 minutes of inactivity.")
 				break
 			}
-			s.tty.message(ctx, "Input closed or too long. Use one line up to 1023 bytes.")
+			if len(line) == terminalLineBytes {
+				s.tty.message(ctx, "Message too long. Try one line up to 1023 bytes.")
+				continue
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			s.tty.message(ctx, "Input closed.")
 			return 1
 		}
 		current := strings.TrimSpace(line)
@@ -184,6 +192,9 @@ func (s *talkSession) listen(ctx context.Context) (string, error) {
 // line breaks in an answer cannot add another speaker to the transcript.
 func (s *talkSession) remember(question, answer string) {
 	pair := fmt.Sprintf("User %q\nAssistant %q\n", question, answer)
+	// Keep a previous reply from introducing a CLI file mention into
+	// the next prompt. The exact escaped text is shown before sending.
+	pair = strings.ReplaceAll(pair, "@", `\u0040`)
 	s.history = append(s.history, pair)
 	total := 0
 	for i := len(s.history) - 1; i >= 0; i-- {
@@ -197,7 +208,7 @@ func (s *talkSession) remember(question, answer string) {
 }
 
 func (s *talkSession) turn(parent context.Context, current string) bool {
-	prompt := current
+	prompt := core.PromptArgument(current)
 	if len(s.history) > 0 {
 		prompt = "Previous conversation (quoted for context)\n" + strings.Join(s.history, "") + "\nCurrent question\n" + current
 	}
@@ -249,7 +260,12 @@ func (s *talkSession) turn(parent context.Context, current string) bool {
 	if !complete {
 		return s.tty.message(parent, "\nAnswer interrupted, unavailable or too long. Any partial reply was left out of history. Review again to retry.")
 	}
+	// The final parser trims trailing newlines while the live stream
+	// preserves them. Keep an exact prefix when more text follows it.
 	suffix, match := strings.CutPrefix(answer, streamed.String())
+	if !match && strings.TrimRight(streamed.String(), "\n") == answer {
+		suffix, match = "", true
+	}
 	if !match {
 		suffix = "\nFinal answer\n" + answer
 	}
@@ -270,12 +286,12 @@ func (s *talkSession) turn(parent context.Context, current string) bool {
 // they remain visually separate from local prompts.
 func talkDisplay(s string) string {
 	clean := strings.Map(func(r rune) rune {
-		if r == '\n' || unicode.IsPrint(r) && !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+		if r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d' || unicode.IsPrint(r) && !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
 			return r
 		}
 		return ' '
 	}, s)
-	return strings.ReplaceAll(clean, "\n", "\n  ")
+	return strings.NewReplacer("\n", "\n  ", "\t", "    ").Replace(clean)
 }
 
 func (s *talkSession) toggleSpeaker(ctx context.Context) {
@@ -305,9 +321,9 @@ func (s *talkSession) readBack(parent context.Context, answer string) {
 	done := make(chan error, 1)
 	go func() {
 		defer cancel()
-		done <- s.speaker.Read(ctx, strings.Join(strings.Fields(talkDisplay(answer)), " "))
+		done <- s.speaker.Read(ctx, answer)
 	}()
-	s.tty.line(ctx, "Reading aloud · Enter stops")
+	s.tty.line(ctx, "Reading aloud · type at the next prompt · Enter stops")
 	cancel()
 	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		s.tty.message(parent, err.Error())

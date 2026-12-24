@@ -92,6 +92,10 @@ var errReported = errors.New("the CLI reported an error")
 // as the CLIs print them in JSON mode) and the answer file (afk_cli_result).
 // A document that reports a failure returns its error text and false.
 func Answer(stdout, answerFile []byte) (string, bool) {
+	return answer(stdout, answerFile, "")
+}
+
+func answer(stdout, answerFile []byte, requireFinal string) (string, bool) {
 	vals, parsed := decodeAll(stdout)
 	if parsed {
 		for _, v := range vals {
@@ -99,6 +103,14 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 				return failureText(vals), false
 			}
 		}
+	}
+	if requireFinal != "" {
+		if parsed && utf8.Valid(stdout) && utf8.Valid(answerFile) {
+			if text := finalAnswer(requireFinal, vals, answerFile); strings.TrimSpace(text) != "" {
+				return text, true
+			}
+		}
+		return "missing or invalid final answer", false
 	}
 	if len(answerFile) > 0 {
 		return string(answerFile), true
@@ -146,6 +158,43 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 		}
 	}
 	return string(stdout), true
+}
+
+// Pilot can read answers aloud and carry them into a later request.
+// Never substitute raw events, diagnostics or a partial for a final answer.
+func finalAnswer(harness string, vals []any, file []byte) string {
+	var done bool
+	var text string
+	for _, v := range vals {
+		m, ok := v.(map[string]any)
+		kind, _ := m["type"].(string)
+		if !ok || kind == "" || done {
+			return ""
+		}
+		switch harness {
+		case "claude":
+			if kind == "result" {
+				if m["is_error"] != false || m["subtype"] != nil && m["subtype"] != "success" ||
+					m["parent_tool_use_id"] != nil && m["parent_tool_use_id"] != "" {
+					return ""
+				}
+				text, _ = m["result"].(string)
+				done = true
+			}
+		case "codex":
+			done = kind == "turn.completed"
+		}
+	}
+	if !done {
+		return ""
+	}
+	if harness == "codex" {
+		if len(file) > 0 {
+			return string(file)
+		}
+		text, _ = lastCodexMessage(vals)
+	}
+	return text
 }
 
 // lastCodexMessage is the text of the last agent_message item in codex
@@ -256,6 +305,8 @@ func firstString(m map[string]any, keys ...string) string {
 
 // Request is one -p run.
 type Request struct {
+	// RequireFinal permits only a completed structured answer.
+	RequireFinal bool
 	// First is the route the router chose (or the pinned one).
 	First engine.Route
 	// Pinned: --harness or --model was given, so a failure is reported,
@@ -385,7 +436,11 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 				rc = 127
 			}
 		} else {
-			text, ok = Answer(out.Stdout, out.Answer)
+			var requireFinal string
+			if req.RequireFinal {
+				requireFinal = route.Harness
+			}
+			text, ok = answer(out.Stdout, out.Answer, requireFinal)
 			if rc == 0 && ok {
 				return Result{OK: true, Mode: out.Mode, Route: route, Attempts: attempt, Output: strings.TrimRight(text, "\n"), Tried: tried, Session: SessionID(out.Stdout)}
 			}

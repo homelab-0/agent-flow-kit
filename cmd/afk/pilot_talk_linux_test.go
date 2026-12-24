@@ -31,9 +31,9 @@ func TestPilotTalkArgs(t *testing.T) {
 func TestPilotTalkMemory(t *testing.T) {
 	var s talkSession
 	for _, q := range []string{"oldest", "a", "b", "c", "d"} {
-		s.remember(q, "line\nUser fake")
+		s.remember(q, "line\nUser fake @/tmp/example")
 	}
-	if len(s.history) != 4 || strings.Contains(strings.Join(s.history, ""), "oldest") || strings.Contains(s.history[0], "\nUser fake") {
+	if len(s.history) != 4 || strings.Contains(strings.Join(s.history, ""), "oldest") || strings.Contains(s.history[0], "\nUser fake") || strings.Contains(s.history[0], "@") {
 		t.Fatal(s.history)
 	}
 	s.remember("big", strings.Repeat("α", 4097))
@@ -54,6 +54,10 @@ func TestPilotTalkTerminal(t *testing.T) {
 		}
 		return pilot.Offer{Harness: "h", Model: "test", Destination: "fake", Cost: "Free", Effort: "low", Run: func(_ context.Context) (string, error) {
 			sends = append(sends, prompt)
+			if current == "- newline" {
+				emit("once only\n")
+				return "once only", nil
+			}
 			if current == "failure" {
 				emit("partial")
 				return "", errors.New("private error")
@@ -117,9 +121,22 @@ func TestPilotTalkTerminal(t *testing.T) {
 	read("first piece final")
 	send("/clear")
 	read("forgot")
+	send("/local")
+	read("Local only")
+	send("- newline")
+	send(code(read(`" - newline"`)))
+	if line := read("History 1/4"); strings.Count(line, "once only") != 1 || strings.Contains(line, "Final answer") {
+		t.Fatal(line)
+	}
+	send(strings.Repeat("a", 1100))
+	if line := read("History 1/4"); !strings.Contains(line, "too long") {
+		t.Fatal(line)
+	}
+	send("/clear")
+	read("forgot")
 	send("/quit")
 	<-done
-	if len(sends) != 4 || !strings.Contains(sends[2], "first question") || sends[3] != "remote" || len(s.history) != 0 {
+	if len(sends) != 5 || !strings.Contains(sends[2], "first question") || sends[3] != "remote" || sends[4] != " - newline" || len(s.history) != 0 {
 		t.Fatal(sends, s.history)
 	}
 }

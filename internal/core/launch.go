@@ -522,6 +522,15 @@ func redactedURL(s string) string {
 	return r.GatewayURL
 }
 
+// PromptArgument keeps a leading dash from being interpreted as an option.
+// Callers that preview the exact argument use this same transformation.
+func PromptArgument(prompt string) string {
+	if strings.HasPrefix(prompt, "-") {
+		return " " + prompt
+	}
+	return prompt
+}
+
 // launchArgv is the command for a route. In print mode each CLI writes
 // JSON, so errors reported with exit 0 are still seen. Arguments passed
 // through go before the prompt, so a CLI never reads them as prompt text.
@@ -538,10 +547,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 	if bin == "" {
 		return nil
 	}
-	// A prompt that starts with a dash would be read as an option.
-	if strings.HasPrefix(prompt, "-") {
-		prompt = " " + prompt
-	}
+	prompt = PromptArgument(prompt)
 	print := mode == "print"
 	argv := []string{bin}
 	add := func(s ...string) { argv = append(argv, s...) }

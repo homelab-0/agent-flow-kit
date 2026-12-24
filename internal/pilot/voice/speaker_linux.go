@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
 )
@@ -34,14 +35,20 @@ func (s *Speaker) Read(ctx context.Context, text string) error {
 	if len(text) > 4096 {
 		return errors.New("answer too long for readback")
 	}
-	limited, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	limited, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	cmd := exec.Command("/proc/self/fd/3", "--stdin")
 	cmd.Args[0] = s.Path
 	cmd.ExtraFiles = []*os.File{s.binary}
 	cmd.Dir = "/"
 	cmd.Env = append(environment("XDG_RUNTIME_DIR", "PIPEWIRE_RUNTIME_DIR"), "LANG=C.UTF-8")
-	cmd.Stdin = strings.NewReader(strings.NewReplacer("[", " ", "]", " ").Replace(text))
+	text = strings.Map(func(r rune) rune {
+		if r == '[' || r == ']' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, text)
+	cmd.Stdin = strings.NewReader(strings.Join(strings.Fields(text), " "))
 	if _, err := procgroup.Run(limited, cmd, nil, 0); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
