@@ -402,24 +402,36 @@ func TestWriterTerminal(t *testing.T) {
 		t.Fatal("replayed the shortcut approval to send")
 	}
 	flushCheck()
-	visible := ask(ctx, "insert")
-	// The PTY also echoes answers to earlier prompts.
-	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "9317") || !strings.Contains(text, "shown in Writer") {
-		t.Fatal("missing visual challenge or leaked code", text)
+	// Even if an already-visible window code survives the last flush,
+	// it cannot authorize anything without the fresh terminal prefix.
+	var previous string
+	for _, tc := range []struct{ word, window string }{{"insert", "9317"}, {"preview", "2845"}} {
+		for _, kind := range []string{"window only", "terminal only", "stale prefix", "both"} {
+			reply := ask(ctx, tc.word)
+			// Exclude PTY echoes of earlier answers.
+			_, text, ok := strings.Cut(prompt(), "Review")
+			_, suffix, found := strings.Cut(text, "Type ")
+			if !ok || !found || len(suffix) < 4 || strings.Contains(text, tc.window) || !strings.Contains(text, "shown in Writer") {
+				t.Fatal("missing visual challenge or leaked code", text)
+			}
+			prefix := suffix[:4]
+			switch kind {
+			case "window only":
+				send(tc.window + "\n")
+			case "terminal only":
+				send(prefix + "\n")
+			case "stale prefix":
+				send(previous + tc.window + "\nREMAINDER\n")
+			case "both":
+				send(prefix + tc.window + "\n")
+			}
+			if <-reply != (kind == "both") {
+				t.Fatal(tc.word, kind)
+			}
+			previous = prefix
+			flushCheck()
+		}
 	}
-	send("9317\n")
-	if !<-visible {
-		t.Fatal("rejected Writer code")
-	}
-	second := ask(ctx, "preview")
-	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "2845") || !strings.Contains(text, "shown in Writer") {
-		t.Fatal("leaked preview code")
-	}
-	send("9317\nREMAINDER\n")
-	if <-second {
-		t.Fatal("accepted the previous action's code")
-	}
-	flushCheck()
 	long := ask(ctx, "preview")
 	prompt()
 	send(strings.Repeat("x", 1024) + "REMAINDER\n")

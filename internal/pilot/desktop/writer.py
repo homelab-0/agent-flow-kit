@@ -110,7 +110,7 @@ def run(channel):
         for _ in range(40):
             try:
                 controller.appendInfobar("pilot", "AFK Pilot   " + digits.decode("ascii"),
-                                         "Enter this code in the terminal to approve " + action + ".",
+                                         "For " + action + ", type the terminal digits first, then these four digits.",
                                          INFO, (), False)
                 return
             except RuntimeException:

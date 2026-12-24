@@ -53,8 +53,8 @@ You need a working GlobalShortcuts portal, Bubblewrap with `--ro-bind-fd` and us
 1. Choose a mode above and enter one non-sensitive line of up to 512 bytes. Your input and any generated text appear in terminal scrollback.
 2. Type the four digits shown to request a shortcut. Assign one if prompted. **Press it once to prove it works** while Writer is closed. The same shortcut now stops this run, even with another window focused. Your desktop may remember the assignment.
 3. With `--compose`, check the destination, model, cost and complete prompt, then enter the terminal code to send it once. Review the draft for accuracy. Press Enter to discard it. The CLI and service may retain your request. Stop cannot recall a request already sent.
-4. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, type the four digits from the **AFK Pilot** bar inside Writer into the terminal.
-5. Check the inserted note in Writer. To approve **preview**, enter the new code from the same bar in the terminal. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
+4. Enter the new terminal code to open Writer. Its controls are disabled. Check that the document is blank and review the proposed text in the terminal. To approve **insert**, wait for `›` and enter eight digits without spaces. Type the four terminal digits first, then the four from the **AFK Pilot** bar inside Writer. Press Enter alone to cancel.
+5. Check the inserted note in Writer. To approve **preview**, repeat with the new pair of codes, terminal first. After Print Preview opens, press Enter to close the temporary window. No file is left behind.
 
 With `auto`, AFK uses its **quick** task ranking for short notes. This favors lighter models and eligible free routes while considering benchmarks and plan headroom. The current quick ranking uses standard coding scores as a proxy. It has no dedicated writing-quality benchmark. Check the proposed effort and cost before you approve.
 
