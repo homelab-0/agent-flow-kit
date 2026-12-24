@@ -94,7 +94,16 @@ func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, b
 		return "", false
 	}
 	defer unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
-	if !t.write(ctx, prompt+" › ") || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+	// Discard typeahead after writing the full disclosure and challenge.
+	// Publish the ready marker last so an immediate reply or cancellation
+	// cannot race a subsequent input flush.
+	if !t.write(ctx, prompt) || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+		return "", false
+	}
+	// If output stalls here, cancel instead of collecting input while
+	// waiting for the marker to become writable.
+	const ready = " › "
+	if n, err := unix.Write(t.fd, []byte(ready)); err != nil || n != len(ready) {
 		return "", false
 	}
 	var buf [terminalLineBytes]byte

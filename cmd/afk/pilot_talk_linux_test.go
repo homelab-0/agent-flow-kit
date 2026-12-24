@@ -76,7 +76,6 @@ func TestPilotTalkTerminal(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Fatalf("want %q in %q", want, line)
 		}
-		time.Sleep(15 * time.Millisecond)
 		return line
 	}
 	send := func(value string) {
@@ -182,7 +181,6 @@ func TestPilotTalkVoice(t *testing.T) {
 	step := func(prompt, input string) string {
 		t.Helper()
 		line := readPilotPTY(t, master, "", prompt+" › ", 2*time.Second)
-		time.Sleep(15 * time.Millisecond)
 		if _, err := unix.Write(master, []byte(input)); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +201,6 @@ func TestPilotTalkVoice(t *testing.T) {
 		if len(m) != 2 || m[1] == stale {
 			t.Fatal(line)
 		}
-		time.Sleep(20 * time.Millisecond)
 		code := m[1]
 		if stale != "" {
 			code = stale

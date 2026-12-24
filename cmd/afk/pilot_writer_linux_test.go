@@ -278,11 +278,9 @@ func TestWriterTerminal(t *testing.T) {
 		}
 	}
 	prompt := func() string {
-		text := readPilotPTY(t, master, "", " › ", time.Second)
-		// A PTY reader can run between the kernel write and the
-		// post-prompt input flush. Wait until that critical section ends.
-		time.Sleep(20 * time.Millisecond)
-		return text
+		// Reply as soon as the prompt reports readiness, just like Ctrl+Z
+		// in TestWriterJobControl. No post-prompt grace period is required.
+		return readPilotPTY(t, master, "", " › ", time.Second)
 	}
 	flow := func(value int) {
 		if err := unix.IoctlSetInt(fd, unix.TCXONC, value); err != nil {
