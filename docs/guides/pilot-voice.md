@@ -87,7 +87,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 - AFK keeps no transcript or history. The text does stay in your terminal's scrollback.
 - Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.
 - AFK asks whisper.cpp not to use a GPU (`--no-gpu`). Transcription stops after two minutes.
-- Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters and rejects annotation-only results such as `(cough)`. This can suppress speech written entirely in parentheses or brackets. Check names, numbers and commands before you use them.
+- Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters and rejects annotation-only results such as `(cough)`. This can suppress speech written entirely in parentheses, brackets or asterisks. Check names, numbers and commands before you use them.
 
 ## If it doesn't work
 

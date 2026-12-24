@@ -6,6 +6,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -46,7 +47,7 @@ func Transcribe(ctx context.Context, t Transcriber, a Audio) (string, error) {
 
 // A cough can yield "(gunshot)" or "(upbeat music)" depending on the
 // speech model. Discard standalone annotations, not words beside one.
-var annotations = regexp.MustCompile(`^(\[[^\[\]]+\]|\([^()]+\)|\*[^*]+\*|[♪♫]|[ .!?])+$`)
+var annotations = regexp.MustCompile(`^(\[[^\[\]]+\]|\([^()]+\)|\*[^*]+\*|[♪♫]|[ \p{P}])+$`)
 
 func clean(raw string) (string, error) {
 	if len(raw) > maxTranscript {
@@ -69,8 +70,11 @@ func clean(raw string) (string, error) {
 		return r
 	}, raw)
 	text = strings.Join(strings.Fields(text), " ")
-	// whisper.cpp prints this marker for silence.
-	if !words || annotations.MatchString(text) {
+	// Keep the ordinary silence marker separate from other sound labels.
+	if words && text != "[BLANK_AUDIO]" && annotations.MatchString(text) {
+		return "", fmt.Errorf("%w (only sound annotations)", ErrNoSpeech)
+	}
+	if !words || text == "[BLANK_AUDIO]" {
 		return "", ErrNoSpeech
 	}
 	return text, nil
