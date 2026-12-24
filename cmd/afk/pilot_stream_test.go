@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
@@ -147,6 +149,17 @@ func TestPilotConversationRejectsIncompleteStreams(t *testing.T) {
 		{"subagent", "claude", `{"type":"result","is_error":false,"parent_tool_use_id":"nested","result":"private"}`},
 		{"missing completion", "codex", `{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}`},
 		{"wrong kind", "codex", `{"type":"result","is_error":false,"result":"private"}`},
+		{"two turns", "codex", `{"type":"turn.started"}
+{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}
+{"type":"turn.started"}
+{"type":"turn.completed"}`},
+		{"failed item", "codex", `{"type":"item.completed","item":{"type":"agent_message","text":"private","status":"failed"}}
+{"type":"turn.completed"}`},
+		{"after failure", "codex", `{"type":"turn.failed"}
+{"type":"item.completed","item":{"type":"agent_message","text":"private"}}`},
+		{"after completion", "codex", `{"type":"turn.completed"}
+{"type":"item.completed","item":{"type":"agent_message","text":"private"}}`},
+		{"duplicate error", "claude", `{"type":"result","is_error":true,"is_error":false,"result":"private"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, c := newStubCore(t)
@@ -167,6 +180,46 @@ func TestPilotConversationRejectsIncompleteStreams(t *testing.T) {
 				t.Fatal("invalid result could reach history", answer, err)
 			}
 		})
+	}
+}
+
+func TestPilotRedactedParents(t *testing.T) {
+	l := launch.NewRedactor([]string{"synthetic-token-0123456789"}).Lines()
+	var text strings.Builder
+	r := engine.Route{Harness: "claude"}
+	emit := pilotAnswerLines(t.Context(), r, func(s string) { text.WriteString(s) })
+	for _, line := range []string{
+		`{"type":"stream_event","parent_tool_use_id":"sub","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"private"}}}`,
+		`{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"public"}}}`,
+	} {
+		for _, b := range l.Line([]byte(line)) {
+			emit(r, b)
+		}
+	}
+	for _, b := range l.Flush() {
+		emit(r, b)
+	}
+	if text.String() != "public" {
+		t.Fatal(text.String())
+	}
+}
+
+func TestPilotPlainQuotaSignal(t *testing.T) {
+	_, c := newStubCore(t)
+	c.Installed = func(name string) bool { return name == "claude" }
+	c.Headless = func(context.Context, []string, []string, string) ([]byte, []byte, int) {
+		return []byte("HTTP 429 Too Many Requests private-marker\n"), nil, 1
+	}
+	offer, err := pilotReview(c)(t.Context(), "hi", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := offer.Run(t.Context()); answer != "" || err == nil || strings.Contains(err.Error(), "private-marker") {
+		t.Fatal(answer, err)
+	}
+	signals, err := os.ReadFile(c.Getenv("AFK_ROUTER_SIGNALS_FILE"))
+	if err != nil || !strings.Contains(string(signals), "quota") || strings.Contains(string(signals), "private-marker") {
+		t.Fatal(string(signals), err)
 	}
 }
 

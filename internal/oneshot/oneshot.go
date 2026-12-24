@@ -106,7 +106,7 @@ func answer(stdout, answerFile []byte, requireFinal string) (string, bool) {
 	}
 	if requireFinal != "" {
 		if parsed && utf8.Valid(stdout) && utf8.Valid(answerFile) {
-			if text := finalAnswer(requireFinal, vals, answerFile); strings.TrimSpace(text) != "" {
+			if text := finalAnswer(requireFinal, stdout, answerFile); strings.TrimSpace(text) != "" {
 				return text, true
 			}
 		}
@@ -162,37 +162,19 @@ func answer(stdout, answerFile []byte, requireFinal string) (string, bool) {
 
 // Pilot can read answers aloud and carry them into a later request.
 // Never substitute raw events, diagnostics or a partial for a final answer.
-func finalAnswer(harness string, vals []any, file []byte) string {
-	var done bool
-	var text string
-	for _, v := range vals {
-		m, ok := v.(map[string]any)
-		kind, _ := m["type"].(string)
-		if !ok || kind == "" || done {
+func finalAnswer(harness string, stream, file []byte) string {
+	var turn session.AnswerTurn
+	for line := range bytes.Lines(stream) {
+		if len(bytes.TrimSpace(line)) != 0 && !turn.Accept(harness, line) {
 			return ""
 		}
-		switch harness {
-		case "claude":
-			if kind == "result" {
-				if m["is_error"] != false || m["subtype"] != nil && m["subtype"] != "success" ||
-					m["parent_tool_use_id"] != nil && m["parent_tool_use_id"] != "" {
-					return ""
-				}
-				text, _ = m["result"].(string)
-				done = true
-			}
-		case "codex":
-			done = kind == "turn.completed"
-		}
 	}
-	if !done {
+	text, complete := turn.Final()
+	if !complete {
 		return ""
 	}
-	if harness == "codex" {
-		if len(file) > 0 {
-			return string(file)
-		}
-		text, _ = lastCodexMessage(vals)
+	if harness == "codex" && len(file) > 0 {
+		return string(file)
 	}
 	return text
 }
@@ -452,6 +434,14 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		// Classify, and record, only the error text: the answer may talk
 		// about status codes and would set the wrong kind of mark.
 		errText := strings.TrimSpace(errorText(out, text, ok))
+		// A failed CLI can report a quota error on plain stdout. Keep
+		// this evidence separate from a structured answer or user message.
+		if req.RequireFinal && out.Exit != 0 && out.LaunchError == "" {
+			line := bytes.TrimSpace(out.Stdout)
+			if len(line) > 0 && !bytes.ContainsAny(line, "{}[]\r\n") {
+				errText += "\n" + cut(string(line), 500)
+			}
+		}
 		kind := Classify(errText)
 		pool := route.EntitlementPool
 		if pool == "" && attempt == 1 {

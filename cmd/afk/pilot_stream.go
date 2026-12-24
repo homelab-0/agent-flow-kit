@@ -56,9 +56,13 @@ func pilotAnswerLines(ctx context.Context, pick engine.Route, emit func(string))
 		return nil
 	}
 	var mu sync.Mutex
+	var turn session.AnswerTurn
 	return func(_ engine.Route, line []byte) {
 		mu.Lock()
 		defer mu.Unlock()
+		if ctx.Err() != nil || !turn.Accept(pick.Harness, line) {
+			return
+		}
 		for _, ev := range dec.Line(line) {
 			if ev.Kind == session.Text && ev.Text != "" && ctx.Err() == nil {
 				emit(ev.Text)

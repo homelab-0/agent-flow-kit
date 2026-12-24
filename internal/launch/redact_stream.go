@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/strictjson"
 )
 
 // LineRedactor hides secrets in a CLI's output line by line, including a
@@ -49,11 +51,14 @@ func (l *LineRedactor) Line(b []byte) [][]byte {
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	if dec.Decode(&m) != nil || m["type"] != "stream_event" {
+	if !strictjson.Valid(b) || dec.Decode(&m) != nil || m["type"] != "stream_event" {
 		return append(l.Flush(), b)
 	}
 	ev, _ := m["event"].(map[string]any)
-	key := fmt.Sprint(ev["index"])
+	// A nested message can reuse a top-level block index. Never send
+	// held text under a different parent when interleaved deltas arrive.
+	parent, _ := m["parent_tool_use_id"].(string)
+	key := fmt.Sprintf("%q/%v", parent, ev["index"])
 	switch ev["type"] {
 	case "content_block_delta":
 		d, _ := ev["delta"].(map[string]any)
