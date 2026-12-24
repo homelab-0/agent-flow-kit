@@ -7,6 +7,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/strictjson"
 )
 
@@ -57,7 +58,12 @@ func (l *LineRedactor) Line(b []byte) [][]byte {
 	ev, _ := m["event"].(map[string]any)
 	// A nested message can reuse a top-level block index. Never send
 	// held text under a different parent when interleaved deltas arrive.
-	parent, _ := m["parent_tool_use_id"].(string)
+	parent, valid := session.ClaudeParent(m)
+	if !valid {
+		// Keep a malformed boundary visible to strict readers without
+		// forwarding the ambiguous text to permissive readers.
+		return append(l.Flush(), []byte("{}"))
+	}
 	key := fmt.Sprintf("%q/%v", parent, ev["index"])
 	switch ev["type"] {
 	case "content_block_delta":

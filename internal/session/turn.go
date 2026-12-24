@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/strictjson"
 )
@@ -11,6 +12,18 @@ import (
 type AnswerTurn struct {
 	started, done, invalid bool
 	answer                 string
+}
+
+// ClaudeParent matches the typed decoder's case-insensitive field lookup.
+// A malformed parent must never default to a top-level message.
+func ClaudeParent(m map[string]any) (string, bool) {
+	for key, value := range m {
+		if strings.EqualFold(key, "parent_tool_use_id") && value != nil {
+			parent, ok := value.(string)
+			return parent, ok
+		}
+	}
+	return "", true
 }
 
 func (t *AnswerTurn) Accept(harness string, line []byte) bool {
@@ -29,9 +42,13 @@ func (t *AnswerTurn) Accept(harness string, line []byte) bool {
 	}
 	switch harness {
 	case "claude":
+		parent, ok := ClaudeParent(m)
+		if !ok {
+			return false
+		}
 		if kind == "result" {
 			if m["is_error"] != false || m["subtype"] != nil && m["subtype"] != "success" ||
-				m["parent_tool_use_id"] != nil && m["parent_tool_use_id"] != "" {
+				parent != "" {
 				return false
 			}
 			t.answer, _ = m["result"].(string)

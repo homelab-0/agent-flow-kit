@@ -184,23 +184,35 @@ func TestPilotConversationRejectsIncompleteStreams(t *testing.T) {
 }
 
 func TestPilotRedactedParents(t *testing.T) {
-	l := launch.NewRedactor([]string{"synthetic-token-0123456789"}).Lines()
-	var text strings.Builder
-	r := engine.Route{Harness: "claude"}
-	emit := pilotAnswerLines(t.Context(), r, func(s string) { text.WriteString(s) })
-	for _, line := range []string{
-		`{"type":"stream_event","parent_tool_use_id":"sub","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"private"}}}`,
-		`{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"public"}}}`,
+	for _, tc := range []struct{ parent, want string }{
+		{`"parent_tool_use_id":"sub"`, "public"},
+		{`"PARENT_TOOL_USE_ID":"sub"`, "public"},
+		{`"parent_tool_use_id":42`, ""},
+		{`"parent_tool_use_id":false`, ""},
 	} {
-		for _, b := range l.Line([]byte(line)) {
-			emit(r, b)
+		for _, redacted := range []bool{false, true} {
+			var l *launch.LineRedactor
+			if redacted {
+				l = launch.NewRedactor([]string{"synthetic-token-0123456789"}).Lines()
+			}
+			var text strings.Builder
+			r := engine.Route{Harness: "claude"}
+			emit := pilotAnswerLines(t.Context(), r, func(s string) { text.WriteString(s) })
+			for _, line := range []string{
+				`{"type":"stream_event",` + tc.parent + `,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"private"}}}`,
+				`{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"public"}}}`,
+			} {
+				for _, b := range l.Line([]byte(line)) {
+					emit(r, b)
+				}
+			}
+			for _, b := range l.Flush() {
+				emit(r, b)
+			}
+			if text.String() != tc.want {
+				t.Fatalf("parent %s redaction %v got %q, want %q", tc.parent, redacted, text.String(), tc.want)
+			}
 		}
-	}
-	for _, b := range l.Flush() {
-		emit(r, b)
-	}
-	if text.String() != "public" {
-		t.Fatal(text.String())
 	}
 }
 
