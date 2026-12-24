@@ -217,7 +217,6 @@ func TestPilotVoiceSession(t *testing.T) {
 			until := func(want string) {
 				t.Helper()
 				text = readPilotPTY(t, master, text, want, 8*time.Second)
-				time.Sleep(30 * time.Millisecond) // let the post-prompt flush end
 			}
 			send := func(s string) {
 				if _, err := unix.Write(master, []byte(s)); err != nil {

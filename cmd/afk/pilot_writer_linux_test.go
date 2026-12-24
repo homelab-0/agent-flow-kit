@@ -258,6 +258,76 @@ func testWriterJobControl(t *testing.T, mode string) {
 	}
 }
 
+func TestWriterStalledMarker(t *testing.T) {
+	master, fd := writerPTY(t)
+	tty := writerTerminal{fd: fd}
+	defer tty.close()
+	if err := unix.IoctlSetInt(fd, unix.TCXONC, unix.TCOOFF); err != nil {
+		t.Fatal(err)
+	}
+	// Packet mode lets us observe input flushes without guessing when
+	// the goroutine reached the blocked marker write.
+	if err := unix.IoctlSetPointerInt(master, unix.TIOCPKT, 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	answer := make(chan string, 1)
+	go func() {
+		// Only the marker needs to be written for an empty prompt.
+		line, _ := tty.line(ctx, "")
+		answer <- line
+	}()
+	waitFlush := func() {
+		t.Helper()
+		for ctx.Err() == nil {
+			n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLPRI}}, 100)
+			if err == unix.EINTR || err == nil && n == 0 {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var flag [1]byte
+			if _, err := unix.Read(master, flag[:]); err != nil {
+				t.Fatal(err)
+			}
+			if flag[0]&unix.TIOCPKT_FLUSHREAD != 0 {
+				return
+			}
+		}
+		t.Fatal("missing input flush while marker stalled")
+	}
+	waitFlush() // initial terminal setup
+	waitFlush() // marker attempt
+	if _, err := unix.Write(master, []byte("queued\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFlush() // retry must discard the queued line
+	if err := unix.IoctlSetInt(fd, unix.TCXONC, unix.TCOON); err != nil {
+		t.Fatal(err)
+	}
+	readPilotPTY(t, master, "", " › ", time.Second)
+	// At this point the reader is waiting for our answer. No further
+	// control packet (in particular FLUSHREAD) should follow the marker.
+	for {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(master), Events: unix.POLLPRI}}, 20)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n != 0 {
+			t.Fatalf("unexpected terminal event after readiness (poll %d, %v)", n, err)
+		}
+		break
+	}
+	if _, err := unix.Write(master, []byte("fresh\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answer; got != "fresh" {
+		t.Fatalf("got %q after terminal resumed", got)
+	}
+}
+
 func TestWriterTerminal(t *testing.T) {
 	// A private PTY only. Queued text must never authorize another step.
 	master, fd := writerPTY(t)
@@ -278,11 +348,9 @@ func TestWriterTerminal(t *testing.T) {
 		}
 	}
 	prompt := func() string {
-		text := readPilotPTY(t, master, "", " › ", time.Second)
-		// A PTY reader can run between the kernel write and the
-		// post-prompt input flush. Wait until that critical section ends.
-		time.Sleep(20 * time.Millisecond)
-		return text
+		// Reply as soon as the prompt reports readiness, just like Ctrl+Z
+		// in TestWriterJobControl. No post-prompt grace period is required.
+		return readPilotPTY(t, master, "", " › ", time.Second)
 	}
 	flow := func(value int) {
 		if err := unix.IoctlSetInt(fd, unix.TCXONC, value); err != nil {
@@ -334,24 +402,36 @@ func TestWriterTerminal(t *testing.T) {
 		t.Fatal("replayed the shortcut approval to send")
 	}
 	flushCheck()
-	visible := ask(ctx, "insert")
-	// The PTY also echoes answers to earlier prompts.
-	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "9317") || !strings.Contains(text, "shown in Writer") {
-		t.Fatal("missing visual challenge or leaked code", text)
+	// Even if an already-visible window code survives the last flush,
+	// it cannot authorize anything without the fresh terminal prefix.
+	var previous string
+	for _, tc := range []struct{ word, window string }{{"insert", "9317"}, {"preview", "2845"}} {
+		for _, kind := range []string{"window only", "terminal only", "stale prefix", "both"} {
+			reply := ask(ctx, tc.word)
+			// Exclude PTY echoes of earlier answers.
+			_, text, ok := strings.Cut(prompt(), "Review")
+			_, suffix, found := strings.Cut(text, "Type ")
+			if !ok || !found || len(suffix) < 4 || strings.Contains(text, tc.window) || !strings.Contains(text, "shown in Writer") {
+				t.Fatal("missing visual challenge or leaked code", text)
+			}
+			prefix := suffix[:4]
+			switch kind {
+			case "window only":
+				send(tc.window + "\n")
+			case "terminal only":
+				send(prefix + "\n")
+			case "stale prefix":
+				send(previous + tc.window + "\nREMAINDER\n")
+			case "both":
+				send(prefix + tc.window + "\n")
+			}
+			if <-reply != (kind == "both") {
+				t.Fatal(tc.word, kind)
+			}
+			previous = prefix
+			flushCheck()
+		}
 	}
-	send("9317\n")
-	if !<-visible {
-		t.Fatal("rejected Writer code")
-	}
-	second := ask(ctx, "preview")
-	if _, text, ok := strings.Cut(prompt(), "Review"); !ok || strings.Contains(text, "2845") || !strings.Contains(text, "shown in Writer") {
-		t.Fatal("leaked preview code")
-	}
-	send("9317\nREMAINDER\n")
-	if <-second {
-		t.Fatal("accepted the previous action's code")
-	}
-	flushCheck()
 	long := ask(ctx, "preview")
 	prompt()
 	send(strings.Repeat("x", 1024) + "REMAINDER\n")

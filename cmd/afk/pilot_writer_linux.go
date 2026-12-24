@@ -42,8 +42,37 @@ func (t *writerTerminal) close() {
 func (t *writerTerminal) write(ctx context.Context, s string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	return t.writeOutput(ctx, s, terminalText)
+}
+
+type terminalOutput int
+
+const (
+	terminalText terminalOutput = iota
+	terminalMarker
+	terminalApproval
+)
+
+func (t *writerTerminal) prompt(ctx context.Context, text, approval string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if !t.writeOutput(ctx, text, terminalText) {
+		return false
+	}
+	if approval != "" {
+		return t.writeOutput(ctx, approval+" › ", terminalApproval)
+	}
+	return t.writeOutput(ctx, " › ", terminalMarker)
+}
+
+func (t *writerTerminal) writeOutput(ctx context.Context, s string, kind terminalOutput) bool {
 	data := []byte(s)
 	for len(data) > 0 && ctx.Err() == nil && t.fd >= 0 {
+		// A stalled or partial marker can leave time for another paste.
+		// Flush before each attempt, never after the complete marker.
+		if kind != terminalText && unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+			return false
+		}
 		n, err := unix.Write(t.fd, data)
 		if err == unix.EAGAIN || err == unix.EINTR {
 			if _, err := unix.Poll([]unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLOUT}}, 40); err != nil && err != unix.EINTR {
@@ -51,7 +80,9 @@ func (t *writerTerminal) write(ctx context.Context, s string) bool {
 			}
 			continue
 		}
-		if err != nil || n <= 0 {
+		// A short write might have revealed the challenge without the
+		// ready marker. Never accept or reuse that challenge.
+		if err != nil || n <= 0 || kind == terminalApproval && n != len(data) {
 			return false
 		}
 		data = data[n:]
@@ -80,6 +111,10 @@ const terminalLineBytes = 1024
 // readLine returns the full buffer on overflow. Only the chat composer
 // handles that case separately, to retry without losing the conversation.
 func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, bool) {
+	return t.readPrompt(ctx, prompt, "")
+}
+
+func (t *writerTerminal) readPrompt(ctx context.Context, prompt, approval string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if ctx.Err() != nil || t.fd < 0 {
@@ -94,7 +129,7 @@ func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, b
 		return "", false
 	}
 	defer unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
-	if !t.write(ctx, prompt+" › ") || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+	if !t.prompt(ctx, prompt, approval) {
 		return "", false
 	}
 	var buf [terminalLineBytes]byte
@@ -125,7 +160,7 @@ func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, b
 }
 
 // Never let the shortcut test code also authorize a send or opening Writer.
-func (t *writerTerminal) challenge() string {
+func (t *writerTerminal) challenge(windowCode string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for range 4 {
@@ -134,7 +169,7 @@ func (t *writerTerminal) challenge() string {
 			return ""
 		}
 		code := fmt.Sprintf("%04d", n.Int64())
-		if !slices.Contains(t.issued, code) {
+		if code != windowCode && !slices.Contains(t.issued, code) {
 			t.issued = append(t.issued, code)
 			return code
 		}
@@ -142,22 +177,29 @@ func (t *writerTerminal) challenge() string {
 	return ""
 }
 
-func (t *writerTerminal) confirm(ctx context.Context, message, word, answer string) bool {
-	if word == "insert" || word == "preview" {
-		if len(answer) != 4 {
-			return false
-		}
-		message += "\nCheck the document. Type the code shown in Writer’s AFK Pilot bar to " + word + " or press Enter to cancel"
-	} else if word != "" {
-		// A delayed multiline paste cannot predict the next approval.
-		answer = t.challenge()
-		if answer == "" {
-			return false
-		}
-		message += "\nType " + answer + " to " + word + " or press Enter to cancel"
+func (t *writerTerminal) confirm(ctx context.Context, message, word, windowCode string) bool {
+	if word == "" {
+		line, ok := t.line(ctx, message)
+		return ok && line == ""
 	}
-	line, ok := t.line(ctx, message)
-	return ok && line == answer
+	// The window code can already be visible while terminal output is
+	// stalled. Reveal a fresh prefix only in the write that signals readiness.
+	code := t.challenge(windowCode)
+	if code == "" {
+		return false
+	}
+	approval := "Type " + code + " to " + word + " or press Enter to cancel"
+	if word == "insert" || word == "preview" {
+		if len(windowCode) != 4 {
+			return false
+		}
+		message += "\nCheck the document before you approve " + word + ". Press Enter alone to cancel."
+		approval = "Type " + code + " followed by the four digits shown in Writer’s AFK Pilot bar (no spaces)"
+	} else if windowCode != "" {
+		return false
+	}
+	line, ok := t.readPrompt(ctx, message+"\n", approval)
+	return ok && line == code+windowCode
 }
 
 func pilotWriter(_ io.Writer, errs io.Writer, compose bool) int {
