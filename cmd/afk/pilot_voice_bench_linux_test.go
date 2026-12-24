@@ -146,7 +146,7 @@ func TestPilotVoiceLongModelPaths(t *testing.T) {
 		if err := os.Link(wav, filepath.Join(samples, name+".wav")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(samples, name+".txt"), []byte("Delete it.[2J yes"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(samples, name+".txt"), []byte("Delete it 2J yes"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,14 +195,14 @@ func TestPilotVoiceBoardRequiresMeasurements(t *testing.T) {
 		case "Misses":
 			r.Edits, r.Misses = 1, 1
 		}
-		data, err := json.Marshal(b)
+		data, err := encodeVoiceBoard(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		key := `"` + field + `":`
 		start := strings.Index(string(data), key)
 		end := start + strings.IndexByte(string(data[start:]), ',') + 1
-		for _, replacement := range []string{"", key + "null,"} {
+		for _, replacement := range []string{"", key + "null,", key + "0,"} {
 			broken := string(data[:start]) + replacement + string(data[end:])
 			if !json.Valid([]byte(broken)) {
 				t.Fatal("bad test fixture")
@@ -232,7 +232,7 @@ func writeVoiceScores(t *testing.T, dir, model string) {
 	board := voice.Board{Version: 1, Language: "en", Measured: time.Now(), Speech: 3, Words: 9, Repeats: 3,
 		Scores: []voice.Score{{Model: dir + "/missing", Files: stamps, Median: 1, P95: 1}, {Model: model, Files: stamps, Median: 2, P95: 2}}}
 	path, _ := o.boardPath()
-	data, _ := json.Marshal(board)
+	data, _ := encodeVoiceBoard(board)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}

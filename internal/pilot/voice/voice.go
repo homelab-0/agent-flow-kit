@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -47,7 +46,42 @@ func Transcribe(ctx context.Context, t Transcriber, a Audio) (string, error) {
 
 // A cough can yield "(gunshot)" or "(upbeat music)" depending on the
 // speech model. Discard standalone annotations, not words beside one.
-var annotations = regexp.MustCompile(`^(\[[^\[\]]+\]|\([^()]+\)|\*[^*]+\*|[♪♫]|[ \p{P}])+$`)
+// Consume whole delimiters so **a** Stop **b** cannot be reinterpreted
+// as three single-star labels separated by punctuation.
+func annotationsOnly(s string) bool {
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		s = s[size:]
+		switch r {
+		case '[', '(':
+			open, close := "[", "]"
+			if r == '(' {
+				open, close = "(", ")"
+			}
+			body, rest, ok := strings.Cut(s, close)
+			if !ok || strings.Contains(body, open) {
+				return false
+			}
+			s = rest
+		case '*':
+			body := strings.TrimLeft(s, "*")
+			width := 1 + len(s) - len(body)
+			end := strings.IndexByte(body, '*')
+			if end < 1 {
+				return false
+			}
+			s = strings.TrimLeft(body[end:], "*")
+			if len(body[end:])-len(s) != width {
+				return false
+			}
+		default:
+			if r != ' ' && r != '♪' && r != '♫' && !unicode.IsPunct(r) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 func clean(raw string) (string, error) {
 	if len(raw) > maxTranscript {
@@ -71,7 +105,7 @@ func clean(raw string) (string, error) {
 	}, raw)
 	text = strings.Join(strings.Fields(text), " ")
 	// Keep the ordinary silence marker separate from other sound labels.
-	if words && text != "[BLANK_AUDIO]" && annotations.MatchString(text) {
+	if words && text != "[BLANK_AUDIO]" && annotationsOnly(text) {
 		return "", fmt.Errorf("%w (only sound annotations)", ErrNoSpeech)
 	}
 	if !words || text == "[BLANK_AUDIO]" {

@@ -41,6 +41,8 @@ func TestTranscribeChecksText(t *testing.T) {
 		{raw: "(cough), (sigh)", blank: true},
 		{raw: "— [music]，*cough*…", blank: true},
 		{raw: "(music), Stop.", want: "(music), Stop."},
+		{raw: "**cough** Stop **sigh**", want: "**cough** Stop **sigh**"},
+		{raw: "**cough**, **sigh**", blank: true},
 		{raw: "(music) Stop.", want: "(music) Stop."},
 		{raw: " ... \u200d", blank: true},
 		{raw: "\u3164\uffa0", blank: true},

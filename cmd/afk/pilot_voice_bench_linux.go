@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +21,19 @@ import (
 
 // Eight Linux paths of up to 4095 bytes can expand sixfold in JSON.
 const maxVoiceBoard = 256 << 10
+
+// Detect accidental edits to otherwise valid measurements. The state
+// directory must still be trusted by the local user.
+func encodeVoiceBoard(b voice.Board) ([]byte, error) {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		voice.Board
+		CRC32 uint32
+	}{b, crc32.ChecksumIEEE(raw)})
+}
 
 func (o voiceOptions) boardPath() (string, error) {
 	if !voice.ValidLanguage(o.language) {
@@ -94,7 +108,7 @@ func (o voiceOptions) benchmark(ctx context.Context, out, errs io.Writer) error 
 	if !board.Valid(o.language, time.Now()) {
 		return errors.New("incomplete speech measurements")
 	}
-	data, err := json.Marshal(board)
+	data, err := encodeVoiceBoard(board)
 	if err != nil || len(data) > maxVoiceBoard || statefile.WriteJSON(path, data) != nil {
 		return errors.New("cannot save speech scores")
 	}
@@ -137,7 +151,7 @@ func (o voiceOptions) loadBoard() (voice.Board, error) {
 	}
 	// Only accept the exact format we write. In particular, encoding/json
 	// otherwise makes absent or null measurements look like zero errors.
-	encoded, err := json.Marshal(b)
+	encoded, err := encodeVoiceBoard(b)
 	if err != nil || !bytes.Equal(data, encoded) {
 		return voice.Board{}, errors.New("invalid speech scores. Rerun afk pilot voice bench")
 	}

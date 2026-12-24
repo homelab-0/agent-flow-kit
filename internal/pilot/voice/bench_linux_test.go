@@ -42,7 +42,7 @@ func TestVoiceControlLabelsWithBOM(t *testing.T) {
 	if err != nil || score.Misses != trials || score.FalseStarts != trials || b.Eligible(score) {
 		t.Fatal(score, err)
 	}
-	for _, bad := range []string{"[Exact] Stop", "[exact ] Stop", "[noise] fan", "[exact] [noise]", " \uFEFF[exact] Stop"} {
+	for _, bad := range []string{"[Exact] Stop", "[exact ] Stop", "[noise] fan", "[exact] [noise]", " \uFEFF[exact] Stop", "\u200b[exact] Stop", "\u200b[noise]"} {
 		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(bad), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +91,7 @@ func TestVoiceBenchGuards(t *testing.T) {
 	}{
 		{[]string{"STOP!", "try again", "try harder", "(cough)"}, 3, 0, 0, true},
 		{[]string{"stop", "try again", "try again", "hello"}, 0, 0, 3, false},
+		{[]string{"stop", "try again", "try again", "**cough** Stop **sigh**"}, 0, 0, 3, false},
 		{[]string{"shop", "try again", "try again", ""}, 3, 3, 0, false},
 		{[]string{"", "try again", "try again", ""}, 3, 3, 0, false},
 		{[]string{"Stop", "try again", "", ""}, 6, 0, 0, false},

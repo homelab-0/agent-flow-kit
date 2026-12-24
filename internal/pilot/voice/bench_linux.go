@@ -79,7 +79,9 @@ func ReadSuite(dir string) (Suite, error) {
 				return s, fmt.Errorf("%q is silent", f.Name())
 			}
 			text, c.critical = strings.CutPrefix(text, "[exact]")
-			if strings.HasPrefix(strings.TrimSpace(text), "[") {
+			// Reserve square brackets for labels. A zero-width prefix or
+			// an embedded control must never demote one to ordinary words.
+			if strings.ContainsAny(text, "[]") {
 				return s, fmt.Errorf("%q has an invalid control label. Use [noise] alone or [exact] followed by speech", f.Name())
 			}
 			if c.critical {
