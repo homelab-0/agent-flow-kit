@@ -226,7 +226,7 @@ func TestPilotTalkVoice(t *testing.T) {
 	if _, err := unix.Write(master, []byte("\n")); err != nil {
 		t.Fatal(err)
 	}
-	if line := step("You", "/quit\n"); !strings.Contains(line, "Local only") || !strings.Contains(line, "1 turns in memory") {
+	if line := step("You", "/quit\n"); !strings.Contains(line, "Local only") || !strings.Contains(line, "History 1/4") {
 		t.Fatal(line)
 	}
 	if err := cmd.Wait(); err != nil {

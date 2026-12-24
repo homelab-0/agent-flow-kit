@@ -39,11 +39,11 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 - **Your CLIs, your logins.** AFK routes to whatever you have installed and signed in, and never hands a plan login to a gateway: gateway routes run with a separate config and the gateway's own key.
 - **One binary.** AFK is a single static Go binary with no runtime dependencies.
 
-**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. AFK checks CLI sign-ins in parallel and rechecks the route when you send. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
-
-**[Talk with Pilot](docs/guides/pilot.md#talk-in-a-linux-terminal)** keeps a short conversation in memory on Linux. Run `afk pilot talk` and type a question. Use `/voice` for one locally transcribed turn or `/speak` to toggle readback. Answers start in local-only mode. Type `/auto` to review other benchmark-ranked routes.
+**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
 
 On Linux, [`afk pilot voice`](docs/guides/pilot-voice.md) transcribes up to 30 seconds on your CPU with whisper.cpp and a local speech model. Compare models on your own labeled clips with `afk pilot voice bench`, then use `afk pilot voice --auto` to favor accuracy before speed. Recording requires PipeWire and a fresh code. Review the text yourself and copy only what you want to use. Voice uses no plan quota.
+
+**[Talk with Pilot](docs/guides/pilot.md#talk-in-a-linux-terminal)** keeps a short conversation in memory on Linux. Run `afk pilot talk` and type a question. Use `/voice` for one locally transcribed turn or `/speak` to toggle readback. Answers start in local-only mode. Type `/auto` to review other benchmark-ranked routes.
 
 On Linux Wayland, [`afk pilot writer`](docs/guides/pilot.md#try-writer-on-linux) inserts your exact words in a temporary LibreOffice Writer window without a model or plan quota. To draft a note, run `afk pilot writer --compose` and type `auto` to review AFK’s pick, cost and exact prompt before one send. A plan uses subscription allowance. An explicit Ollama tag keeps drafting and planning local. Approve the edit and Print Preview separately. The document closes without saving. This experiment requires a working Stop shortcut and additional desktop software.
 

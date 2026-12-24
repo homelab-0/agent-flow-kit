@@ -86,7 +86,7 @@ func (s *talkSession) run(ctx context.Context) int {
 			scope += " · readback on"
 		}
 		idle, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		line, ok := s.tty.line(idle, fmt.Sprintf("\n%s · %d turns in memory · You", scope, len(s.history)))
+		line, ok := s.tty.line(idle, fmt.Sprintf("\n%s · History %d/4 · You", scope, len(s.history)))
 		timedOut := idle.Err() != nil
 		cancel()
 		if !ok {
