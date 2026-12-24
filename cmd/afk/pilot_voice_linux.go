@@ -181,7 +181,7 @@ func voiceSession(ctx, prompt context.Context, tty *writerTerminal, recorder voi
 		report("Cancelled. The microphone was not opened.")
 		return 0
 	}
-	audio, err := recordVoice(ctx, tty, recorder)
+	audio, err := recordVoice(ctx, tty, recorder, nil)
 	if err == nil {
 		report(fmt.Sprintf("Recorded %.1f seconds. Transcribing on the CPU. Ctrl+C cancels.", audio.Duration().Seconds()))
 		var text string
@@ -205,7 +205,7 @@ func voiceSession(ctx, prompt context.Context, tty *writerTerminal, recorder voi
 
 // The signal must be on screen before the microphone opens, and the
 // recorder must be gone before the terminal says it is off.
-func recordVoice(parent context.Context, tty *writerTerminal, recorder voice.Recorder) (voice.Audio, error) {
+func recordVoice(parent context.Context, tty *writerTerminal, recorder voice.Recorder, early *voice.Early) (voice.Audio, error) {
 	ctx, discard := context.WithCancel(parent)
 	defer discard()
 	if !tty.message(ctx, "\a\n● MICROPHONE ON · starting") {
@@ -219,7 +219,7 @@ func recordVoice(parent context.Context, tty *writerTerminal, recorder voice.Rec
 	go func() {
 		defer close(done)
 		defer stopWaiting()
-		audio, err = recorder.Record(ctx, finish, func() { close(started) })
+		audio, err = recorder.RecordWithEarly(ctx, finish, func() { close(started) }, early)
 	}()
 	select {
 	case <-started:

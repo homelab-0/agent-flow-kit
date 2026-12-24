@@ -43,6 +43,8 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 
 On Linux, [`afk pilot voice`](docs/guides/pilot-voice.md) transcribes up to 30 seconds on your CPU with whisper.cpp and a local speech model. Compare models on your own labeled clips with `afk pilot voice bench`, then use `afk pilot voice --auto` to favor accuracy before speed. Recording requires PipeWire and a fresh code. Review the text yourself and copy only what you want to use. Voice uses no plan quota.
 
+**[Talk with Pilot](docs/guides/pilot.md#talk-in-a-linux-terminal)** keeps a short conversation in memory on Linux. Run `afk pilot talk` and type a question. Use `/voice` for one locally transcribed turn or `/speak` to toggle readback. Answers start in local-only mode. Type `/auto` to review other benchmark-ranked routes.
+
 On Linux Wayland, [`afk pilot writer`](docs/guides/pilot.md#try-writer-on-linux) inserts your exact words in a temporary LibreOffice Writer window without a model or plan quota. To draft a note, run `afk pilot writer --compose` and type `auto` to review AFK’s pick, cost and exact prompt before one send. A plan uses subscription allowance. An explicit Ollama tag keeps drafting and planning local. Approve the edit and Print Preview separately. The document closes without saving. This experiment requires a working Stop shortcut and additional desktop software.
 
 ## Install

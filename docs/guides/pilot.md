@@ -12,6 +12,26 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
 
+## Talk in a Linux terminal
+
+Run `afk pilot talk` or open **Config → Web UI → Talk with Pilot** in `afk status`. Typing works without speech software. This terminal action is unavailable through the web server. The browser companion stays separate.
+
+1. Start with a short question such as "What is a readiness probe?" Pilot starts in **Local only**. If you have no eligible local route, type `/auto` to include eligible plans, verified free models and gateways. This can check availability online and use plan allowance. Pilot excludes metered and extra usage.
+2. Read the quoted message, model, effort, destination and cost. Type the new code to send once or press Enter to decline. AFK checks the route again before launch. If it changed, review again. You can see the answer arrive as it is written when the CLI supports streaming.
+3. Try "How does it differ from a liveness probe?" AFK ranks routes using the new question. The reviewed text includes recent successful turns for context. In `/auto`, a different provider might receive those turns. Always check the preview.
+4. Use `/clear` for a fresh topic or `/quit` to exit. Ctrl+C ends the session, including active recording or playback. It cannot recall a message already sent.
+
+Pilot keeps at most four complete exchanges and 8 KiB of quoted history in memory. Older exchanges drop out first. If one exchange exceeds the limit, the next turn starts fresh. Declined, interrupted and failed replies stay out of history. Switching between `/auto` and `/local` clears history. AFK keeps route metadata. Terminal scrollback and provider records can remain. The terminal accepts one typed line up to 1,023 bytes and closes after 30 minutes at the question prompt.
+
+### Speak and listen
+
+- Type `/voice` and review the local helpers. After you type a fresh recording code, speak when **RECORDING** appears. Press Enter to finish within 30 seconds. Read the transcript before deciding whether to send. A transcript cannot approve a send, run a slash command or control an app.
+- By default, recognition uses your [local speech benchmarks](pilot-voice.md#compare-local-models). Without scores, run `afk pilot talk --model /path/to/model.bin` to choose a trusted whisper.cpp model. See `afk pilot talk --help` for language and executable options. Recognition is CPU-only. Audio stays with the local helpers. The text route is selected separately.
+- Pilot may begin one transcription after 300 ms of digital silence. It checks the recording again after the microphone closes. Later nonzero samples cause a full transcription. A noisy microphone can prevent this optimization.
+- Type `/speak` to approve a trusted `espeak-ng` on your PATH. Future completed answers up to 4 KiB are read through your configured audio system, with an eight-minute limit. Press Enter to interrupt playback. Wait for **You** before typing your next question because input during playback is discarded. Type `/speak` again to turn it off. Anyone nearby may hear replies. Text streams independently of readback.
+
+Microphone and readback both start off. There is no continuous listening. Only enable speech with trusted local helpers and audio settings. AFK does not sandbox those programs or download voices or models.
+
 ## Speak a note on Linux
 
 Run [`afk pilot voice`](pilot-voice.md) or choose **Config → Web UI → Transcribe speech** in `afk status`. Enter `bench` to compare local English models or `scores` to see past results. To record, enter a model path or `auto` for the best eligible model. Review the recording prompt and type the code. Speak after **RECORDING** appears and press Enter to finish. Review the words and copy only the part you want to use.

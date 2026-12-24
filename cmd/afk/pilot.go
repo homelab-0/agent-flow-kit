@@ -31,6 +31,8 @@ import (
 const pilotHelp = `afk pilot — ask AFK from a desktop companion
 
   afk pilot            open Pilot in the default browser
+  afk pilot talk       keep a conversation in this terminal (Linux)
+                       type or use /voice, /speak for optional local readback
   afk pilot inspect    list Linux windows and check controls in one (read-only)
   afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
   afk pilot writer     insert and preview exact text without a model
@@ -55,6 +57,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		fmt.Fprint(out, pilotHelp)
 		return 0
+	}
+	if len(args) > 0 && args[0] == "talk" {
+		return pilotTalk(args[1:], out, errs)
 	}
 	if len(args) > 0 && args[0] == "writer" {
 		switch {
@@ -279,6 +284,12 @@ func pilotReview(parent *core.Core) pilot.Review {
 }
 
 func pilotTaskReview(parent *core.Core, task string) pilot.Review {
+	return pilotReviewWith(parent, task, pilotRun)
+}
+
+type pilotRunner func(context.Context, *core.Core, engine.RouteFlags, string, engine.Route) (string, error)
+
+func pilotReviewWith(parent *core.Core, task string, run pilotRunner) pilot.Review {
 	// Apply the existing config override only to this Core. Both the
 	// review and the fresh launch decision must rank eligible routes
 	// without a metered model crowding out an available plan.
@@ -333,7 +344,7 @@ func pilotTaskReview(parent *core.Core, task string) pilot.Review {
 			return pilot.Offer{}, err
 		}
 		offer.Run = func(ctx context.Context) (string, error) {
-			return pilotRun(ctx, c, flags, text, pick)
+			return run(ctx, c, flags, text, pick)
 		}
 		return offer, nil
 	}
@@ -407,6 +418,10 @@ func pilotDestination(r engine.Route, local bool) (pilot.Offer, error) {
 }
 
 func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text string, pick engine.Route) (string, error) {
+	return pilotRunTurn(ctx, c, flags, text, text, pick, nil)
+}
+
+func pilotRunTurn(ctx context.Context, c *core.Core, flags engine.RouteFlags, current, prompt string, pick engine.Route, emit func(string)) (string, error) {
 	dir, err := os.MkdirTemp("", "afk-pilot-")
 	if err != nil {
 		return "", err
@@ -414,7 +429,8 @@ func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text s
 	defer os.RemoveAll(dir)
 	began := time.Now()
 	req := core.PrintRequest{
-		Where: "pilot", Flags: flags, Prompt: text, Stop: func() bool { return true },
+		Where: "pilot", Flags: flags, Prompt: prompt, CurrentTask: &current,
+		Line: pilotAnswerLines(ctx, pick, emit), Stop: func() bool { return true },
 		BeforeAttempt: func(ctx context.Context, r engine.Route) error {
 			if _, err := pilotDestination(r, false); err != nil {
 				return err

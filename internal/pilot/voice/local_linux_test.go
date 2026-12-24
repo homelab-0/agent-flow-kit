@@ -25,6 +25,30 @@ func script(t *testing.T, dir, name, body string) string {
 	return path
 }
 
+func TestSpeakerLimitsOriginalBytes(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "received")
+	script(t, dir, "espeak-ng", "[ \"$*\" = --stdin ] || exit 9\n/bin/cat > \""+dest+"\"")
+	t.Setenv("PATH", dir)
+	s, err := FindSpeaker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Read(t.Context(), "a"+strings.Repeat(" ", 4095)+"b"); err == nil {
+		t.Fatal("accepted oversized answer")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("started reader")
+	}
+	if err := s.Read(t.Context(), "a"+strings.Repeat(" ", 4094)+"b"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dest); err != nil || string(got) != "a b" {
+		t.Fatal(string(got), err)
+	}
+}
+
 func gone(t *testing.T, pidFile string) {
 	t.Helper()
 	data, err := os.ReadFile(pidFile)

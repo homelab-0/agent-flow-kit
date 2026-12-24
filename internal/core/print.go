@@ -382,7 +382,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	ev.Text = "AFK picked " + routeText(first)
 	fire(ev)
 	began := c.now()
-	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
+	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover, RequireFinal: req.Where == "pilot"}, deps)
 	res.Continued = req.Continue != nil && ran
 	res.Launched = ran
 	if res.Interrupted && req.Answered != nil && req.Answered() {

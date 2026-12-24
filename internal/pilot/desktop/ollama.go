@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/strictjson"
 )
 
 const ollama = "http://127.0.0.1:11434"
@@ -64,48 +66,10 @@ func (m *LocalDraftModel) post(ctx context.Context, path string, payload any, re
 	}
 	const maxReply = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
-	if err != nil || len(raw) > maxReply || !uniqueFields(json.NewDecoder(bytes.NewReader(raw)), 0) || json.Unmarshal(raw, result) != nil {
+	if err != nil || len(raw) > maxReply || !strictjson.Valid(raw) || json.Unmarshal(raw, result) != nil {
 		return errAnswer
 	}
 	return nil
-}
-
-// encoding/json otherwise merges repeated fields, including case variants.
-// An earlier refusal or remote host must never be overwritten. Unmarshal
-// below still checks the typed reply and rejects trailing data.
-func uniqueFields(dec *json.Decoder, depth int) bool {
-	if depth > 32 {
-		return false
-	}
-	start, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	if start != json.Delim('{') && start != json.Delim('[') {
-		return true
-	}
-	seen := make(map[string]bool)
-	for dec.More() {
-		if start == json.Delim('{') {
-			token, err := dec.Token()
-			key, ok := token.(string)
-			// Only ASCII protocol keys. Unicode case folding can otherwise
-			// give the decoder aliases such as long s in remote_host.
-			if err != nil || !ok || len(key) != utf8.RuneCountInString(key) {
-				return false
-			}
-			key = strings.ToLower(key)
-			if seen[key] {
-				return false
-			}
-			seen[key] = true
-		}
-		if !uniqueFields(dec, depth+1) {
-			return false
-		}
-	}
-	_, err = dec.Token()
-	return err == nil
 }
 
 // Suggest accepts just the observation bit, never free-form instructions

@@ -22,6 +22,29 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
+func TestRequireFinal(t *testing.T) {
+	const message = `{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}`
+	const end = `{"type":"turn.completed"}`
+	const result = `{"type":"result","is_error":false,"result":"answer"}`
+	for _, tc := range []struct{ name, harness, stream, file, want string }{
+		{"file", "codex", message + "\n" + end, "final", "final"},
+		{"file without completion", "codex", message, "private", ""},
+		{"completion without answer", "codex", end, "", ""},
+		{"complete", "claude", result, "", "answer"},
+		{"diagnostic prefix", "claude", "private\n" + result, "", ""},
+		{"trailing output", "claude", result + "\n" + message, "", ""},
+		{"missing success", "claude", `{"type":"result","result":"private"}`, "", ""},
+		{"no fallback", "unknown", result, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := answer([]byte(tc.stream), []byte(tc.file), tc.harness)
+			if ok != (tc.want != "") || ok && got != tc.want || strings.Contains(got, "private") {
+				t.Fatal(got, ok)
+			}
+		})
+	}
+}
+
 func TestAnswer(t *testing.T) {
 	cases := []struct {
 		name, stdout, answer string

@@ -92,6 +92,10 @@ var errReported = errors.New("the CLI reported an error")
 // as the CLIs print them in JSON mode) and the answer file (afk_cli_result).
 // A document that reports a failure returns its error text and false.
 func Answer(stdout, answerFile []byte) (string, bool) {
+	return answer(stdout, answerFile, "")
+}
+
+func answer(stdout, answerFile []byte, requireFinal string) (string, bool) {
 	vals, parsed := decodeAll(stdout)
 	if parsed {
 		for _, v := range vals {
@@ -99,6 +103,14 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 				return failureText(vals), false
 			}
 		}
+	}
+	if requireFinal != "" {
+		if parsed && utf8.Valid(stdout) && utf8.Valid(answerFile) {
+			if text := finalAnswer(requireFinal, stdout, answerFile); strings.TrimSpace(text) != "" {
+				return text, true
+			}
+		}
+		return "missing or invalid final answer", false
 	}
 	if len(answerFile) > 0 {
 		return string(answerFile), true
@@ -146,6 +158,25 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 		}
 	}
 	return string(stdout), true
+}
+
+// Pilot can read answers aloud and carry them into a later request.
+// Never substitute raw events, diagnostics or a partial for a final answer.
+func finalAnswer(harness string, stream, file []byte) string {
+	var turn session.AnswerTurn
+	for line := range bytes.Lines(stream) {
+		if len(bytes.TrimSpace(line)) != 0 && !turn.Accept(harness, line) {
+			return ""
+		}
+	}
+	text, complete := turn.Final()
+	if !complete {
+		return ""
+	}
+	if harness == "codex" && len(file) > 0 {
+		return string(file)
+	}
+	return text
 }
 
 // lastCodexMessage is the text of the last agent_message item in codex
@@ -256,6 +287,8 @@ func firstString(m map[string]any, keys ...string) string {
 
 // Request is one -p run.
 type Request struct {
+	// RequireFinal permits only a completed structured answer.
+	RequireFinal bool
 	// First is the route the router chose (or the pinned one).
 	First engine.Route
 	// Pinned: --harness or --model was given, so a failure is reported,
@@ -385,7 +418,11 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 				rc = 127
 			}
 		} else {
-			text, ok = Answer(out.Stdout, out.Answer)
+			var requireFinal string
+			if req.RequireFinal {
+				requireFinal = route.Harness
+			}
+			text, ok = answer(out.Stdout, out.Answer, requireFinal)
 			if rc == 0 && ok {
 				return Result{OK: true, Mode: out.Mode, Route: route, Attempts: attempt, Output: strings.TrimRight(text, "\n"), Tried: tried, Session: SessionID(out.Stdout)}
 			}
@@ -397,6 +434,14 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		// Classify, and record, only the error text: the answer may talk
 		// about status codes and would set the wrong kind of mark.
 		errText := strings.TrimSpace(errorText(out, text, ok))
+		// A failed CLI can report a quota error on plain stdout. Keep
+		// this evidence separate from a structured answer or user message.
+		if req.RequireFinal && out.Exit != 0 && out.LaunchError == "" {
+			line := bytes.TrimSpace(out.Stdout)
+			if len(line) > 0 && !bytes.ContainsAny(line, "{}[]\r\n") {
+				errText += "\n" + cut(string(line), 500)
+			}
+		}
 		kind := Classify(errText)
 		pool := route.EntitlementPool
 		if pool == "" && attempt == 1 {

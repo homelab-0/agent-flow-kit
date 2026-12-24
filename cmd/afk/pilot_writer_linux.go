@@ -68,6 +68,18 @@ func (t *writerTerminal) message(ctx context.Context, s string) bool {
 // An approval must come from the controlling terminal after its prompt.
 // Discard queued lines so pasting a note cannot also grant later actions.
 func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool) {
+	line, ok := t.readLine(ctx, prompt)
+	if !ok {
+		return "", false
+	}
+	return line, true
+}
+
+const terminalLineBytes = 1024
+
+// readLine returns the full buffer on overflow. Only the chat composer
+// handles that case separately, to retry without losing the conversation.
+func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if ctx.Err() != nil || t.fd < 0 {
@@ -85,7 +97,7 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 	if !t.write(ctx, prompt+" › ") || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
 		return "", false
 	}
-	var buf [1024]byte
+	var buf [terminalLineBytes]byte
 	for ctx.Err() == nil {
 		n, err := unix.Poll([]unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLIN}}, 50)
 		if err == unix.EINTR || err == nil && n == 0 {
@@ -98,7 +110,13 @@ func (t *writerTerminal) line(ctx context.Context, prompt string) (string, bool)
 		if err == unix.EAGAIN || err == unix.EINTR {
 			continue
 		}
-		if err != nil || n < 1 || buf[n-1] != '\n' || ctx.Err() != nil {
+		if err != nil || n < 1 || ctx.Err() != nil {
+			break
+		}
+		if buf[n-1] != '\n' {
+			if n == len(buf) {
+				return string(buf[:]), false
+			}
 			break
 		}
 		return string(buf[:n-1]), true

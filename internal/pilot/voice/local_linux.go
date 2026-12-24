@@ -51,6 +51,13 @@ func (r Recorder) Close() { r.binary.Close() }
 // Record returns. The audio stays in memory. Started runs once, when the
 // first samples arrive.
 func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started func()) (Audio, error) {
+	return r.RecordWithEarly(ctx, finish, started, nil)
+}
+
+// RecordWithEarly records exactly as Record does. With a non-nil Early it
+// can also start transcribing before finish closes. On success pass the
+// returned Audio to Early.Finish. On failure no recognition is left running.
+func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, started func(), early *Early) (audio Audio, err error) {
 	rec, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	starting := time.AfterFunc(startLimit, func() { cancel(errNoAudio) })
@@ -71,6 +78,18 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 	cmd.ExtraFiles = []*os.File{r.binary}
 	cmd.Env = environment("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE")
 	cmd.Stdout = pcm
+	if early != nil && early.t != nil {
+		probe := &pauseDetector{capture: pcm, early: early, finish: finish}
+		cmd.Stdout = probe
+		defer func() {
+			if err != nil {
+				early.Cancel()
+			} else if probe.job != nil && (pcm.over || pcm.buf.Len()%2 != 0) {
+				// Record drops incomplete samples. Don't infer silence from one.
+				probe.job.stop()
+			}
+		}()
+	}
 	cmd.Dir = "/"
 	finished, err := procgroup.Run(rec, cmd, finish, 0)
 	switch {
