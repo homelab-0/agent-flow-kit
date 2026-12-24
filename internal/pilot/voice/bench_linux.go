@@ -65,7 +65,12 @@ func ReadSuite(dir string) (Suite, error) {
 		if err != nil || !utf8.Valid(ref) {
 			return s, fmt.Errorf("%q needs a matching UTF-8 .txt reference (up to 8 KiB)", f.Name())
 		}
-		text := strings.TrimSpace(string(ref))
+		// Editors can prefix UTF-8 text with a BOM. It must not turn a
+		// control label into ordinary words that count toward accuracy.
+		text := strings.TrimSpace(strings.TrimPrefix(string(ref), "\uFEFF"))
+		if strings.ContainsRune(text, '\uFEFF') {
+			return s, fmt.Errorf("%q has a misplaced byte order mark", f.Name())
+		}
 		c := clip{audio: a}
 		if text == "[noise]" {
 			s.noise++
@@ -74,6 +79,9 @@ func ReadSuite(dir string) (Suite, error) {
 				return s, fmt.Errorf("%q is silent", f.Name())
 			}
 			text, c.critical = strings.CutPrefix(text, "[exact]")
+			if strings.HasPrefix(strings.TrimSpace(text), "[") {
+				return s, fmt.Errorf("%q has an invalid control label. Use [noise] alone or [exact] followed by speech", f.Name())
+			}
 			if c.critical {
 				s.exact++
 			}
@@ -111,7 +119,10 @@ func ReadSmallFile(path string, limit int64) ([]byte, error) {
 
 func words(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+		// Preserve meaningful distinctions such as £5 vs $5, -5 vs 5,
+		// 50% vs 50, and C++ vs C while tolerating sentence punctuation.
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) &&
+			!unicode.IsSymbol(r) && !strings.ContainsRune("-%#@&/", r)
 	})
 }
 
@@ -148,9 +159,15 @@ func (w Whisper) Stamps() (Stamps, error) {
 		if unix.Fstat(int(f.Fd()), &st) != nil {
 			return Stamps{}, errors.New("cannot identify speech files")
 		}
-		id[i] = fmt.Sprintf("%d:%d:%d:%d:%d", st.Dev, st.Ino, st.Size, st.Mtim.Nano(), st.Ctim.Nano())
+		id[i] = fileStamp(st)
 	}
 	return Stamps{id[0], id[1]}, nil
+}
+
+// A Btrfs subvolume can acquire a different device number after remount.
+// Only persist file metadata that survives a change of mount order.
+func fileStamp(st unix.Stat_t) string {
+	return fmt.Sprintf("%d:%d:%d:%d", st.Ino, st.Size, st.Mtim.Nano(), st.Ctim.Nano())
 }
 
 type Score struct {

@@ -138,6 +138,85 @@ func TestPilotVoiceAutoPinned(t *testing.T) {
 	}
 }
 
+func TestPilotVoiceLongModelPaths(t *testing.T) {
+	dir, _, wav := voiceFixture(t)
+	t.Setenv("AFK_STATE_DIR", dir)
+	samples := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.Link(wav, filepath.Join(samples, name+".wav")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(samples, name+".txt"), []byte("Delete it.[2J yes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// JSON escapes each ampersand as six bytes. A complete bench should
+	// still fit the reader, even with eight long model paths.
+	folder := dir + strings.Repeat("/"+strings.Repeat("&", 220), 15)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"bench", "--samples", samples}
+	for i := range voice.MaxModels {
+		path := filepath.Join(folder, string(rune('a'+i)))
+		if err := os.WriteFile(path, []byte("model"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--model", path)
+	}
+	var errs bytes.Buffer
+	if pilotVoice(args, io.Discard, &errs) != 0 || pilotVoice([]string{"scores"}, io.Discard, &errs) != 0 {
+		t.Fatal(errs.String())
+	}
+}
+
+func TestPilotVoiceBoardRequiresMeasurements(t *testing.T) {
+	dir, model, _ := voiceFixture(t)
+	t.Setenv("AFK_STATE_DIR", dir)
+	writeVoiceScores(t, dir, model)
+	o := voiceOptions{language: "en", auto: true}
+	path, _ := o.boardPath()
+	b, err := o.loadBoard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Scores = b.Scores[1:]
+	b.Exact, b.Noise = 1, 1
+	for _, field := range []string{"Edits", "FalseStarts", "Misses"} {
+		// The only candidate fails just this check. Lost evidence must
+		// never promote it to an eligible zero-error route.
+		r := &b.Scores[0]
+		r.Edits, r.Misses, r.FalseStarts = 0, 0, 0
+		switch field {
+		case "Edits":
+			r.Edits = 3
+		case "FalseStarts":
+			r.FalseStarts = 1
+		case "Misses":
+			r.Edits, r.Misses = 1, 1
+		}
+		data, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := `"` + field + `":`
+		start := strings.Index(string(data), key)
+		end := start + strings.IndexByte(string(data[start:]), ',') + 1
+		for _, replacement := range []string{"", key + "null,"} {
+			broken := string(data[:start]) + replacement + string(data[end:])
+			if !json.Valid([]byte(broken)) {
+				t.Fatal("bad test fixture")
+			}
+			if err := os.WriteFile(path, []byte(broken), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := o.loadBoard(); err == nil {
+				t.Errorf("accepted %s with %q", field, replacement)
+			}
+		}
+	}
+}
+
 func writeVoiceScores(t *testing.T, dir, model string) {
 	t.Helper()
 	o := voiceOptions{language: "en"}

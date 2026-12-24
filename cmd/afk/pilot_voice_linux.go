@@ -72,7 +72,15 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		}
 	}
 	if o.action == "bench" {
-		if err := o.benchmark(ctx, out, errs); err != nil {
+		bench, finish := context.WithTimeout(parent, 15*time.Minute)
+		defer finish()
+		if err := o.benchmark(bench, out, errs); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return fail(errors.New("speech benchmark cancelled"))
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fail(errors.New("speech benchmark exceeded 15 minutes. Try fewer models or clips"))
+			}
 			return fail(err)
 		}
 		return 0

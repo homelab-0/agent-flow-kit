@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,9 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
+
+// Eight Linux paths of up to 4095 bytes can expand sixfold in JSON.
+const maxVoiceBoard = 256 << 10
 
 func (o voiceOptions) boardPath() (string, error) {
 	if !voice.ValidLanguage(o.language) {
@@ -91,7 +95,7 @@ func (o voiceOptions) benchmark(ctx context.Context, out, errs io.Writer) error 
 		return errors.New("incomplete speech measurements")
 	}
 	data, err := json.Marshal(board)
-	if err != nil || statefile.WriteJSON(path, data) != nil {
+	if err != nil || len(data) > maxVoiceBoard || statefile.WriteJSON(path, data) != nil {
 		return errors.New("cannot save speech scores")
 	}
 	if err := printVoiceBoard(out, board); err != nil {
@@ -126,10 +130,16 @@ func (o voiceOptions) loadBoard() (voice.Board, error) {
 	if err != nil {
 		return voice.Board{}, err
 	}
-	data, err := voice.ReadSmallFile(path, 128<<10)
+	data, err := voice.ReadSmallFile(path, maxVoiceBoard)
 	var b voice.Board
 	if err != nil || json.Unmarshal(data, &b) != nil || !b.Valid(o.language, time.Now()) {
 		return voice.Board{}, errors.New("no current scores for this language. Run afk pilot voice bench --help")
+	}
+	// Only accept the exact format we write. In particular, encoding/json
+	// otherwise makes absent or null measurements look like zero errors.
+	encoded, err := json.Marshal(b)
+	if err != nil || !bytes.Equal(data, encoded) {
+		return voice.Board{}, errors.New("invalid speech scores. Rerun afk pilot voice bench")
 	}
 	b.Rank()
 	return b, nil
