@@ -220,6 +220,7 @@ func TestWhisperFailures(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"exit":       {"echo partial; echo private >&2; exit 3", "exit status 3"},
 		"unread":     {"echo 'error: failed to read private' >&2", "could not read"},
+		"whitespace": {"echo 'error: failed to read private' >&2; echo '   '", "could not read"},
 		"silence":    {"echo noise >&2", ErrNoSpeech.Error()},
 		"flood":      {"yes private", "too much text"},
 		"invalid":    {`printf 'a\377'`, "invalid text"},

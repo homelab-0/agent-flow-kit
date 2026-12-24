@@ -36,6 +36,14 @@ func TestTranscribeChecksText(t *testing.T) {
 		{raw: "pay \u202eevil\u2066\U000e0041\u200b", want: "pay evil"},
 		{raw: "می\u200cخواهم", want: "می\u200cخواهم"},
 		{raw: " [BLANK_AUDIO]\n", blank: true},
+		{raw: "(upbeat music)", blank: true},
+		{raw: "(gunshot) [silence] *cough* ♪", blank: true},
+		{raw: "(cough), (sigh)", blank: true},
+		{raw: "— [music]，*cough*…", blank: true},
+		{raw: "(music), Stop.", want: "(music), Stop."},
+		{raw: "**cough** Stop **sigh**", want: "**cough** Stop **sigh**"},
+		{raw: "**cough**, **sigh**", blank: true},
+		{raw: "(music) Stop.", want: "(music) Stop."},
 		{raw: " ... \u200d", blank: true},
 		{raw: "\u3164\uffa0", blank: true},
 		{raw: "a\u034f\U000e0100b", want: "ab"},
@@ -47,6 +55,15 @@ func TestTranscribeChecksText(t *testing.T) {
 		if got != tc.want || (err == nil) != (tc.want != "") || errors.Is(err, ErrNoSpeech) != tc.blank {
 			t.Errorf("%.40q: got %q, %v", tc.raw, got, err)
 		}
+	}
+}
+
+func TestSoundLabelMessage(t *testing.T) {
+	if _, err := clean("(cough),"); !errors.Is(err, ErrNoSpeech) || !strings.Contains(err.Error(), "sound annotations") {
+		t.Fatal(err)
+	}
+	if _, err := clean("[BLANK_AUDIO]"); err != ErrNoSpeech {
+		t.Fatal(err)
 	}
 }
 

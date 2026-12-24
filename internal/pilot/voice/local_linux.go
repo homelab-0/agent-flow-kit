@@ -243,7 +243,7 @@ func (w Whisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 		return "", errors.New("whisper-cli printed too much text")
 	case err != nil:
 		return "", fmt.Errorf("whisper-cli failed (%s). Check that the model works with your whisper.cpp version", outcome(err))
-	case out.buf.Len() == 0 && bytes.Contains(logs.buf, []byte("error:")):
+	case len(bytes.TrimSpace(out.buf.Bytes())) == 0 && bytes.Contains(logs.buf, []byte("error:")):
 		// Some versions exit 0 after failing to read the audio.
 		return "", errors.New("whisper-cli could not read the recording")
 	}
