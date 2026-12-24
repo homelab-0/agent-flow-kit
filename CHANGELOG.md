@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.47.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.46.0...v0.47.0) (2026-12-24)
+
+
+### Features
+
+* **pilot:** add benchmark-routed terminal conversations with optional speech ([#502](https://github.com/homelab-0/agent-flow-kit/issues/502)) ([a6d53a0](https://github.com/homelab-0/agent-flow-kit/commit/a6d53a0023178d2fd71d1dd61330f434bf948885))
+
+
+### Fixes
+
+* **core:** reduce sign-in cache contention during route discovery ([#501](https://github.com/homelab-0/agent-flow-kit/issues/501)) ([a5d2350](https://github.com/homelab-0/agent-flow-kit/commit/a5d2350960e3f1287ec3e6f38c3a058bc36a51f5))
+* **pilot:** signal terminal readiness after discarding typeahead ([#504](https://github.com/homelab-0/agent-flow-kit/issues/504)) ([47cd397](https://github.com/homelab-0/agent-flow-kit/commit/47cd3973258c239f3f0850f236d9ff7598da4c06))
+
 ## [0.46.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.45.0...v0.46.0) (2026-12-24)
 
 
