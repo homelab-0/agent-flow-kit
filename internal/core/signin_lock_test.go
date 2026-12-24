@@ -120,6 +120,64 @@ func TestSignInMemoFreshness(t *testing.T) {
 	}
 }
 
+// Run a scan after disk publication, before the probe can memoize.
+type scanAfterSave struct {
+	context.Context
+	path string
+	scan func()
+}
+
+func (s *scanAfterSave) Err() error {
+	if _, err := os.Stat(s.path); err == nil && s.scan != nil {
+		if _, err := os.Stat(s.path + ".lock"); os.IsNotExist(err) {
+			scan := s.scan
+			s.scan = nil
+			scan()
+		}
+	}
+	return s.Context.Err()
+}
+
+func TestSignInMemoCannotUndoScan(t *testing.T) {
+	home, bin, signOut, calls := loginStub(t, false)
+	c := &Core{Home: home, Live: true, Harness: harness.Env{Home: home, BinDir: bin}}
+	signOut(true)
+	probe := c.signedIn(true)
+	ctx := &scanAfterSave{t.Context(), signInPath(home, nil), func() {
+		signOut(false)
+		if err := c.ForgetAccounts(); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	probe(ctx, "claude")
+	if in, known := probe(t.Context(), "claude"); !in || !known || calls() != 2 {
+		t.Fatal("a pre-scan answer reappeared in the memo")
+	}
+}
+
+func TestSignInMemoRejectsNewPathMatch(t *testing.T) {
+	home, bin, _, _ := loginStub(t, false)
+	first := t.TempDir()
+	c := &Core{Home: home, Harness: harness.Env{Home: home, Path: first + string(os.PathListSeparator) + bin}}
+	a, _ := harness.Lookup("claude")
+	asked := c.beforeSignIn(a)
+	path := signInPath(home, nil)
+	synctest.Test(t, func(t *testing.T) {
+		held := make(chan struct{})
+		signInWriters.Store(path, held)
+		var fresh bool
+		go func() { fresh = c.keepSignIn(t.Context(), "claude", a, signInEntry{}, asked) }()
+		synctest.Wait()
+		err := os.WriteFile(filepath.Join(first, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0755)
+		signInWriters.Delete(path)
+		close(held)
+		synctest.Wait()
+		if err != nil || fresh {
+			t.Fatal("preferred CLI changed while queued", err)
+		}
+	})
+}
+
 func TestSignInWriterNeverRunsMiseUnderLock(t *testing.T) {
 	home, bin, _, _ := loginStub(t, false)
 	c := &Core{Home: home, Harness: harness.Env{Home: home, BinDir: bin, Path: bin}}

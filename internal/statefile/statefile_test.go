@@ -11,6 +11,44 @@ import (
 	"time"
 )
 
+func TestPartialStaleRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "cache.lock")
+	lock, err := Acquire(dir, 0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, "file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blocked, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(blocked, 0700)
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(dir, past, past); err != nil {
+		t.Fatal(err)
+	}
+	// Removing the old owner before the blocked file freshens the lock.
+	restore := make(chan error, 1)
+	time.AfterFunc(150*time.Millisecond, func() { restore <- os.Chmod(blocked, 0700) })
+	next, err := AcquireContext(t.Context(), dir, 2*time.Second, time.Minute)
+	if e := <-restore; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Release()
+}
+
 func TestStaleLockRemovalRetry(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires Unix directory permissions")

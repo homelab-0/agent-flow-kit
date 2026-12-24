@@ -38,6 +38,19 @@ func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
 func AcquireContext(ctx context.Context, dir string, wait, stale time.Duration) (*Lock, error) {
 	deadline := time.Now().Add(wait)
 	token := newToken()
+	// A failed RemoveAll may have removed the owner file and updated the
+	// directory timestamp. Retry only that same, still untouched directory.
+	var partial os.FileInfo
+	reapable := func(fi os.FileInfo) bool {
+		if old(fi.ModTime(), stale) {
+			return true
+		}
+		if partial == nil || !os.SameFile(partial, fi) || !partial.ModTime().Equal(fi.ModTime()) {
+			return false
+		}
+		_, err := os.Lstat(filepath.Join(dir, "owner"))
+		return os.IsNotExist(err)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -52,10 +65,15 @@ func AcquireContext(ctx context.Context, dir string, wait, stale time.Duration) 
 			return nil, err
 		}
 		var reapErr error
-		if fi, serr := os.Stat(dir); serr == nil && old(fi.ModTime(), stale) {
+		if fi, serr := os.Stat(dir); serr == nil && reapable(fi) {
 			if os.Mkdir(dir+".reap", 0o755) == nil {
-				if fi, err := os.Stat(dir); err == nil && old(fi.ModTime(), stale) {
+				if current, err := os.Stat(dir); err == nil && os.SameFile(fi, current) && reapable(current) {
 					reapErr = os.RemoveAll(dir)
+					if reapErr != nil {
+						if left, err := os.Stat(dir); err == nil && os.SameFile(current, left) {
+							partial = left
+						}
+					}
 				}
 				_ = os.Remove(dir + ".reap")
 				if reapErr == nil {

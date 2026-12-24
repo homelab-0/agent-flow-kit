@@ -226,7 +226,9 @@ func (c *Core) keepSignIn(ctx context.Context, key string, a harness.Adapter, e 
 		// memo. Any slow executable lookup is outside both locks.
 		fresh = c.beforeSignIn(a) == asked
 	}
-	return fresh && ctx.Err() == nil
+	// Disk readers resolve the current CLI themselves. The memo must
+	// also reject an earlier PATH match installed while we were queued.
+	return fresh && ctx.Err() == nil && harness.Locate(c.Harness, a) == e.Bin && ctx.Err() == nil
 }
 
 // ForgetSignIns drops every kept sign-in answer, so each CLI is asked

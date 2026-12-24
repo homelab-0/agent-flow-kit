@@ -63,10 +63,11 @@ type Core struct {
 	// Hooks runs config.toml's hooks (tests; nil runs them as written).
 	Hooks HookRunner
 
-	acctMu   sync.Mutex
-	acctMemo map[string]accountEntry
-	signMu   sync.Mutex
-	signMemo map[string]signAnswer
+	acctMu         sync.Mutex
+	acctMemo       map[string]accountEntry
+	signMu         sync.Mutex
+	signMemo       map[string]signAnswer
+	signGeneration uint64
 	// ReuseSignIn lets this run use a sign-in answer another run got in
 	// the last five minutes, instead of starting each CLI's status
 	// command again. It is for a command a status bar or a timer runs
@@ -166,6 +167,7 @@ func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bo
 			c.signMu.Unlock()
 			return hit.in, hit.known
 		}
+		generation := c.signGeneration
 		c.signMu.Unlock()
 		a, ok := harness.Lookup(h)
 		if !ok {
@@ -179,11 +181,14 @@ func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bo
 		}
 		memo := func(in, known bool) {
 			c.signMu.Lock()
+			defer c.signMu.Unlock()
+			if generation != c.signGeneration {
+				return // a scan cleared the memo during this probe
+			}
 			if c.signMemo == nil {
 				c.signMemo = map[string]signAnswer{}
 			}
 			c.signMemo[h] = signAnswer{in: in, known: known, at: time.Now()}
-			c.signMu.Unlock()
 		}
 		if e, ok := c.keptSignIn(h, a, auto); ok {
 			memo(e.In, true)
