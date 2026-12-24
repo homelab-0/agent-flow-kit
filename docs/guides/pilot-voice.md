@@ -16,7 +16,36 @@ For English, try [`ggml-tiny.en-q5_1.bin`](https://huggingface.co/ggerganov/whis
 
 In a CPU smoke test on a Ryzen 9 9950X3D with whisper.cpp v1.9.6, Tiny (31 MiB) took a median 0.25 seconds and Base (`ggml-base.en-q5_1.bin`, 57 MiB) took 0.49 seconds. Both returned the same words with different punctuation. These are five runs per model of the file command below on the same [11-second English sample](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/samples). One clip cannot predict accuracy on your voice. Compare names, numbers and missed words on a representative clip before choosing.
 
-AFK currently uses the speech model you select. Text benchmark scores say nothing about transcription accuracy. No audio is routed to a gateway and there is no online fallback. If you want help rewriting a transcript, copy the reviewed text into Pilot and check the proposed text route before sending.
+Choose a model directly or let AFK use speech measurements on this machine. Text benchmarks have no effect on transcription. There is no online fallback. To rewrite a transcript, copy the reviewed text into Pilot and check the proposed text route before sending.
+
+## Compare local models
+
+Prepare a trusted folder of 3 to 32 clips. Use distinct recordings that include names, numbers and corrections. For each `name.wav`, write what you said in `name.txt` in UTF-8. Use 16 kHz mono 16-bit PCM WAVs of up to 30 seconds. Include at least three speech clips. For example, the following folder also contains one noise control.
+
+| Audio | Matching reference | File contents |
+| --- | --- | --- |
+| `stop.wav` | `stop.txt` | `[exact] Stop` |
+| `name.wav` | `name.txt` | `[exact] Ask Simone about Tuesday` |
+| `note.wav` | `note.txt` | `Please make the reminder a little shorter` |
+| `fan.wav` | `fan.txt` | `[noise]` |
+
+Use lowercase extensions. Each speech reference needs 1–256 words and each reference file must fit in 8 KiB. Use a dedicated folder with at most 1024 entries. Include only files you intend to share with your local helper.
+
+```sh
+afk pilot voice bench --samples ~/voice-check \
+  --model ~/models/ggml-tiny.en-q5_1.bin --model ~/models/ggml-base.en-q5_1.bin
+afk pilot voice scores
+afk pilot voice --auto --wav ~/voice-check/note.wav
+afk pilot voice --auto
+```
+
+Or start **Transcribe speech** in the status panel and enter `bench`, `scores` or `auto` at the English model prompt. Use the CLI for a different language or helper. Pass the same `--language` to each command and the same `--whisper` to calibration and transcription. `--language auto` detects the spoken language and has its own scores. `--auto` chooses a model.
+
+**What wins.** AFK runs one to eight models sequentially on the same clips, three times each. It lowercases text, splits on punctuation and whitespace and counts inserted, missing and substituted words across all trials. This works best for languages with spaces between words. A single missed `[exact]` phrase after normalization, recognized text on a `[noise]` clip, or more than 20% word error excludes that model. Among eligible models, lower word error wins. Ties use lower 95th percentile speech transcription time including helper startup, then model path. Noise checks and strict phrases count only if supplied. With a small set, the 95th percentile can be the slowest trial. Timing excludes microphone time, chat and playback.
+
+**What is kept.** A complete run replaces the language's scores in `voice/<language>.json` under the AFK state directory. It saves aggregate counts, timings, model paths and file identity metadata. Audio, references, sample filenames and transcripts are omitted. A completed run with no qualifying models replaces old results and reports failure. A failed helper or incomplete run leaves previous scores intact. The command has a five-minute deadline.
+
+**When to rerun.** Scores expire after 30 days. At launch AFK skips missing or changed files using the pinned helper and model's device, inode, size and timestamps. Rerun after hardware changes or moving models. If nothing qualifies, AFK stops. To override the choice use `--model FILE`. Recording or file transcription runs just the selected model. Calibration and viewing scores never start the recorder.
 
 ## Record
 
@@ -44,7 +73,8 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 
 | Option | Meaning |
 | --- | --- |
-| `--model FILE` | whisper.cpp model, required when passing options |
+| `--model FILE` | whisper.cpp model, repeatable for `bench` |
+| `--auto` | select a measured model instead of passing `--model` |
 | `--whisper FILE` | whisper.cpp CLI, default `whisper-cli` on `PATH` |
 | `--language CODE` | spoken language such as `en` or `de`, or `auto`. Default `en` |
 | `--wav FILE` | transcribe this file instead of recording |
@@ -57,7 +87,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 - AFK keeps no transcript or history. The text does stay in your terminal's scrollback.
 - Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.
 - AFK asks whisper.cpp not to use a GPU (`--no-gpu`). Transcription stops after two minutes.
-- Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters, but it can't tell whether the words are right. Check names, numbers and commands before you use them.
+- Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters and rejects annotation-only results such as `(cough)`. This can suppress speech written entirely in parentheses or brackets. Check names, numbers and commands before you use them.
 
 ## If it doesn't work
 

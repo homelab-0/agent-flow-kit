@@ -36,8 +36,59 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		return fail(errors.New("could not disable core files for voice"))
 	}
 	defer unix.Setrlimit(unix.RLIMIT_CORE, &original)
+	var tty *writerTerminal
+	if o.action == "" && o.wav == "" {
+		// A pipe could carry unreviewed speech straight into another command.
+		if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+			return fail(errors.New("the microphone needs an interactive terminal"))
+		}
+		fd, err := unix.Open("/dev/tty", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fail(errors.New("the microphone needs a controlling terminal"))
+		}
+		tty = &writerTerminal{fd: fd}
+		defer tty.close()
+		if o.model == "" && !o.auto {
+			path, ok := tty.line(ctx, "Pilot · Voice · English on this CPU · microphone off\nEnter bench to compare models, scores to see results, auto to use the best,\na trusted model path (e.g. ~/models/ggml-tiny.en-q5_1.bin) or press Enter to cancel")
+			if !ok || path == "" {
+				return 0
+			}
+			switch path {
+			case "bench":
+				if !o.promptBench(ctx, tty) {
+					return 0
+				}
+				o.action = path
+			case "scores":
+				o.action = path
+			case "auto":
+				o.auto = true
+			default:
+				o.model = voicePath(path)
+				if o.model == "" {
+					return fail(errors.New("enter an absolute model path"))
+				}
+			}
+		}
+	}
+	if o.action == "bench" {
+		if err := o.benchmark(ctx, out, errs); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if o.action == "scores" {
+		b, err := o.loadBoard()
+		if err != nil {
+			return fail(err)
+		}
+		if err := printVoiceBoard(out, b); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if o.wav != "" {
-		whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
+		whisper, err := o.recognizer(errs)
 		if err != nil {
 			return fail(err)
 		}
@@ -57,36 +108,46 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		return fail(err)
 	}
 	defer recorder.Close()
-	// A pipe could carry unreviewed speech straight into another command.
-	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
-		return fail(errors.New("the microphone needs an interactive terminal"))
-	}
-	fd, err := unix.Open("/dev/tty", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return fail(errors.New("the microphone needs a controlling terminal"))
-	}
-	tty := &writerTerminal{fd: fd}
-	defer tty.close()
-	if o.model == "" {
-		path, ok := tty.line(ctx, "Pilot · Voice · English on this CPU · microphone off\nRequires whisper-cli on PATH. Enter a trusted whisper.cpp model path (e.g. ~/models/ggml-tiny.en-q5_1.bin) or press Enter to cancel")
-		if !ok || path == "" {
-			return 0
-		}
-		if rest, found := strings.CutPrefix(path, "~/"); found {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return fail(errors.New("enter an absolute model path"))
-			}
-			path = home + "/" + rest // preserve symlink/.. traversal
-		}
-		o.model = path
-	}
-	whisper, err := voice.NewWhisper(o.whisper, o.model, o.language)
+	whisper, err := o.recognizer(errs)
 	if err != nil {
 		return fail(err)
 	}
 	defer whisper.Close()
 	return voiceSession(parent, ctx, tty, recorder, whisper)
+}
+
+func voicePath(s string) string {
+	if rest, found := strings.CutPrefix(s, "~/"); found {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		return home + "/" + rest // preserve symlink/.. traversal
+	}
+	return s
+}
+
+func (o *voiceOptions) promptBench(ctx context.Context, tty *writerTerminal) bool {
+	dir, ok := tty.line(ctx, "Use a trusted folder with at least 3 speech clips and matching .txt files.\nRequires whisper-cli on PATH. Enter the samples folder or press Enter to cancel")
+	if !ok || dir == "" {
+		return false
+	}
+	o.samples = voicePath(dir)
+	for len(o.models) < voice.MaxModels {
+		prompt := "Enter a trusted whisper.cpp model path or press Enter to cancel"
+		if len(o.models) > 0 {
+			prompt = "Another model path or press Enter to benchmark and save scores"
+		}
+		model, ok := tty.line(ctx, prompt)
+		if !ok {
+			return false
+		}
+		if model == "" {
+			break
+		}
+		o.models = append(o.models, voicePath(model))
+	}
+	return len(o.models) > 0
 }
 
 // Opening a FIFO or device must not block or have side effects.

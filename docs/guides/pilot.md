@@ -14,7 +14,7 @@ Use Pilot to rewrite a paragraph, explain an error or summarize notes while you 
 
 ## Speak a note on Linux
 
-Run [`afk pilot voice`](pilot-voice.md) or choose **Config → Web UI → Transcribe speech** in `afk status`. Give the path to your local whisper.cpp model, review the recording prompt and type the code. Speak after **RECORDING** appears and press Enter to finish. Review the words and copy only the part you want to use.
+Run [`afk pilot voice`](pilot-voice.md) or choose **Config → Web UI → Transcribe speech** in `afk status`. Enter `bench` to compare local English models or `scores` to see past results. To record, enter a model path or `auto` for the best eligible model. Review the recording prompt and type the code. Speak after **RECORDING** appears and press Enter to finish. Review the words and copy only the part you want to use.
 
 Voice and Writer run in your terminal. Neither the browser nor the host can launch them. The audio stays local. A gateway can receive text only if you copy it into a separate request and approve that destination. A spoken “yes” never approves an action.
 

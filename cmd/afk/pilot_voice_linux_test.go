@@ -111,6 +111,9 @@ func TestPilotVoiceSession(t *testing.T) {
 		if os.Getenv("AFK_PRIVATE_VOICE_PROMPT") == "1" {
 			// TestMain resets HOME, so point it back at the fixture.
 			t.Setenv("HOME", filepath.Dir(model))
+			if state := os.Getenv("AFK_PRIVATE_VOICE_STATE"); state != "" {
+				t.Setenv("AFK_STATE_DIR", state)
+			}
 			args = []string{"voice"}
 		}
 		if pilotCmd(args, os.Stdout, os.Stderr) != 0 {
@@ -128,6 +131,7 @@ func TestPilotVoiceSession(t *testing.T) {
 		{name: "limit", consent: "code", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "decline", consent: "\n", want: "The microphone was not opened."},
 		{name: "prompt", consent: "\n", want: "The microphone was not opened."},
+		{name: "auto", consent: "\n", want: "The microphone was not opened."},
 		{name: "no-signals", want: "The microphone was not opened."},
 		{name: "remapped-interrupt", want: "The microphone was not opened."},
 		{name: "remapped-suspend", want: "The microphone was not opened."},
@@ -192,8 +196,14 @@ func TestPilotVoiceSession(t *testing.T) {
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPilotVoiceSession$")
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 			cmd.Env = []string{"AFK_PRIVATE_VOICE_MODEL=" + model, "PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GORACE=atexit_sleep_ms=0"}
-			if tc.name == "prompt" {
+			if tc.name == "prompt" || tc.name == "auto" {
 				cmd.Env = append(cmd.Env, "AFK_PRIVATE_VOICE_PROMPT=1")
+			}
+			if tc.name == "auto" {
+				state := t.TempDir()
+				t.Setenv("AFK_STATE_DIR", state)
+				writeVoiceScores(t, dir, model)
+				cmd.Env = append(cmd.Env, "AFK_PRIVATE_VOICE_STATE="+state)
 			}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 			if err := cmd.Start(); err != nil {
@@ -217,6 +227,11 @@ func TestPilotVoiceSession(t *testing.T) {
 			if tc.name == "prompt" {
 				until("or press Enter to cancel › ")
 				send("~/model.bin\n")
+			}
+			if tc.name == "auto" {
+				until("or press Enter to cancel › ")
+				send("auto\n")
+				until("Auto · ")
 			}
 			if unsupported {
 				until("Pilot needs a terminal")

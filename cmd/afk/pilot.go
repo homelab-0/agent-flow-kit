@@ -38,6 +38,7 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot writer --compose
                        choose auto for one reviewed AFK turn or a local Ollama tag
   afk pilot voice      transcribe one short recording on this computer's CPU
+  afk pilot voice bench  compare local speech models for voice --auto
                        (Linux, your own whisper.cpp and model, asks first)
   afk pilot --print    print a private, single-use link instead (valid 2 minutes)
 
