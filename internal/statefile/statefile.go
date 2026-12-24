@@ -51,26 +51,27 @@ func AcquireContext(ctx context.Context, dir string, wait, stale time.Duration) 
 			// A missing or read-only parent: there is no lock to wait for.
 			return nil, err
 		}
+		var reapErr error
 		if fi, serr := os.Stat(dir); serr == nil && old(fi.ModTime(), stale) {
 			if os.Mkdir(dir+".reap", 0o755) == nil {
-				var reapErr error
 				if fi, err := os.Stat(dir); err == nil && old(fi.ModTime(), stale) {
 					reapErr = os.RemoveAll(dir)
 				}
 				_ = os.Remove(dir + ".reap")
-				if reapErr != nil {
-					return nil, reapErr
+				if reapErr == nil {
+					continue
 				}
-				continue
-			}
-			// Another waiter is taking over; a reap lock left by a killed
-			// waiter is cleared once it is stale itself.
-			if fi, err := os.Stat(dir + ".reap"); err == nil && old(fi.ModTime(), stale) {
+				// A temporary failure gets the same bounded wait as a busy lock.
+			} else if fi, err := os.Stat(dir + ".reap"); err == nil && old(fi.ModTime(), stale) {
+				// Clear a stale reap lock left by a killed waiter.
 				_ = os.Remove(dir + ".reap")
 			}
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
+			if reapErr != nil {
+				return nil, reapErr
+			}
 			return nil, ErrBusy
 		}
 		select {

@@ -7,8 +7,54 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestStaleLockRemovalRetry(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions")
+	}
+	for _, recoverable := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "cache.lock")
+		child := filepath.Join(dir, "blocked")
+		if err := os.MkdirAll(child, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(child, "file"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(child, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(child, 0o700)
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			past := start.Add(-time.Hour)
+			if err := os.Chtimes(dir, past, past); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			if recoverable {
+				time.AfterFunc(150*time.Millisecond, func() {
+					if err := os.Chmod(child, 0o700); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			lock, err := AcquireContext(ctx, dir, time.Second, time.Minute)
+			if recoverable {
+				if err != nil || time.Since(start) >= time.Second {
+					t.Fatalf("temporary obstruction: %v after %v", err, time.Since(start))
+				}
+				lock.Release()
+			} else if !errors.Is(err, os.ErrPermission) || time.Since(start) != time.Second {
+				t.Fatalf("permanent obstruction: %v after %v", err, time.Since(start))
+			}
+		})
+	}
+}
 
 func TestAcquireContextStaleOwner(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cache.lock")

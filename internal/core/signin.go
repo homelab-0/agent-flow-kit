@@ -193,20 +193,22 @@ func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry
 // is one given while the CLI itself was replaced (an update): it is the
 // old program's answer, and would be kept as the new one's.
 func (c *Core) keepSignIn(ctx context.Context, key string, a harness.Adapter, e signInEntry, asked signInAsk) {
-	if asked.bin == "" {
+	e.At = c.now().Unix()
+	unchanged := func() bool {
+		bin, mtime := c.binOf(a)
+		return bin != "" && bin == asked.bin && mtime == asked.mtime &&
+			harness.LoginMark(c.Harness, a) == asked.login
+	}
+	// Check both boundaries. A transient change visible now can be
+	// reversed during the wait, or the login can change while queued.
+	if !unchanged() {
 		return
 	}
-	e.At = c.now().Unix()
 	_ = updateSignIns(ctx, signInPath(c.Home, c.Getenv), func(doc *signIns) bool {
-		if doc.Cleared != asked.cleared {
+		if doc.Cleared != asked.cleared || !unchanged() {
 			return false
 		}
-		// The binary or login may have changed while waiting for the lock.
-		e.Bin, e.Mtime = c.binOf(a)
-		e.Login = harness.LoginMark(c.Harness, a)
-		if e.Bin != asked.bin || e.Mtime != asked.mtime || e.Login != asked.login {
-			return false
-		}
+		e.Bin, e.Mtime, e.Login = asked.bin, asked.mtime, asked.login
 		doc.Answers[key] = e
 		return true
 	})

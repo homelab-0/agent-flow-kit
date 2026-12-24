@@ -10,8 +10,88 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
+
+// Cancel deterministically at the first context check inside the disk lock.
+type cancelOnOwnership struct {
+	context.Context
+	cancel context.CancelFunc
+	owner  string
+}
+
+func (c cancelOnOwnership) Err() error {
+	if _, err := os.Stat(c.owner); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestSignInWriterCancelledAfterAcquisition(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "signin.json")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	owned := cancelOnOwnership{ctx, cancel, filepath.Join(path+".lock", "owner")}
+	err := updateSignIns(owned, path, func(*signIns) bool {
+		t.Fatal("cancelled probe modified the cache")
+		return true
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".lock"); !os.IsNotExist(err) {
+		t.Fatal("disk lock was not released", err)
+	}
+}
+
+// A change at probe completion can be undone while another writer holds
+// the lock. A change during the wait is invisible at probe completion.
+func TestSignInWriterFreshness(t *testing.T) {
+	for _, file := range []string{"login", "binary"} {
+		for _, when := range []string{"during-probe", "while-queued"} {
+			t.Run(file+"/"+when, func(t *testing.T) {
+				home, bin, _, _ := loginStub(t, false)
+				c := &Core{Home: home, Harness: harness.Env{Home: home, BinDir: bin}}
+				a, _ := harness.Lookup("claude")
+				path := signInPath(home, nil)
+				target := filepath.Join(home, ".claude", ".credentials.json")
+				if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				asked := c.beforeSignIn(a)
+				if file == "binary" {
+					target = asked.bin
+				}
+				synctest.Test(t, func(t *testing.T) {
+					pending := make(chan struct{})
+					signInWriters.Store(path, pending)
+					if when == "during-probe" {
+						if err := os.Rename(target, target+".old"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					go c.keepSignIn(t.Context(), "claude", a, signInEntry{In: false}, asked)
+					synctest.Wait()
+					from, to := target, target+".old"
+					if when == "during-probe" {
+						from, to = to, from
+					}
+					err := os.Rename(from, to)
+					signInWriters.Delete(path)
+					close(pending)
+					synctest.Wait()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(readSignIns(path).Answers) != 0 {
+						t.Fatal("cached a stale result")
+					}
+				})
+			})
+		}
+	}
+}
 
 func TestSignInWriterHandoff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "signin.json")
