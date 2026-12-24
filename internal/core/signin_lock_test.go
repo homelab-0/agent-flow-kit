@@ -71,7 +71,10 @@ func TestSignInWriterFreshness(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					go c.keepSignIn(t.Context(), "claude", a, signInEntry{In: false}, asked)
+					var fresh bool
+					go func() {
+						fresh = c.keepSignIn(t.Context(), "claude", a, signInEntry{In: false}, asked)
+					}()
 					synctest.Wait()
 					from, to := target, target+".old"
 					if when == "during-probe" {
@@ -84,13 +87,67 @@ func TestSignInWriterFreshness(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(readSignIns(path).Answers) != 0 {
+					if fresh || len(readSignIns(path).Answers) != 0 {
 						t.Fatal("cached a stale result")
 					}
 				})
 			})
 		}
 	}
+}
+
+func TestSignInMemoFreshness(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		home, bin, signOut, calls := loginStub(t, changed)
+		c := &Core{Home: home, Live: true, Harness: harness.Env{Home: home, BinDir: bin}}
+		if !changed {
+			// A regular file cannot contain the cache directory.
+			c.Getenv = func(name string) string {
+				if name == "AFK_SIGNIN_FILE" {
+					return filepath.Join(bin, "claude", "signin.json")
+				}
+				return ""
+			}
+		}
+		signOut(true)
+		probe := c.signedIn(true)
+		probe(t.Context(), "claude")
+		signOut(false)
+		in, known := probe(t.Context(), "claude")
+		if !known || in != changed || (calls() == 2) != changed {
+			t.Fatalf("changed=%v in=%v known=%v calls=%d", changed, in, known, calls())
+		}
+	}
+}
+
+func TestSignInWriterNeverRunsMiseUnderLock(t *testing.T) {
+	home, bin, _, _ := loginStub(t, false)
+	c := &Core{Home: home, Harness: harness.Env{Home: home, BinDir: bin, Path: bin}}
+	a, _ := harness.Lookup("claude")
+	asked := c.beforeSignIn(a)
+	path := signInPath(home, nil)
+	marker := filepath.Join(home, "ran-mise")
+	if err := os.WriteFile(filepath.Join(bin, "mise"), []byte("#!/bin/sh\ntouch \""+marker+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		pending := make(chan struct{})
+		signInWriters.Store(path, pending)
+		go c.keepSignIn(t.Context(), "claude", a, signInEntry{In: true}, asked)
+		synctest.Wait()
+		if err := os.Remove(asked.bin); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("mise", asked.bin); err != nil {
+			t.Fatal(err)
+		}
+		signInWriters.Delete(path)
+		close(pending)
+		synctest.Wait()
+		if _, err := os.Stat(marker); !os.IsNotExist(err) || len(readSignIns(path).Answers) != 0 {
+			t.Fatal("ran mise or accepted a changed binary while locked")
+		}
+	})
 }
 
 func TestSignInWriterHandoff(t *testing.T) {

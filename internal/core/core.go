@@ -191,11 +191,8 @@ func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bo
 		}
 		asked := c.beforeSignIn(a)
 		st, known := harness.StatusSignIn(ctx, c.Harness, a, 5*time.Second)
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && (!known || c.keepSignIn(ctx, h, a, signInEntry{In: st == harness.AuthOK}, asked)) {
 			memo(st == harness.AuthOK, known)
-			if known {
-				c.keepSignIn(ctx, h, a, signInEntry{In: st == harness.AuthOK}, asked)
-			}
 		}
 		return st == harness.AuthOK, known
 	}
