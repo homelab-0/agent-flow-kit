@@ -802,6 +802,8 @@ func (p *Panel) key(k string) tea.Cmd {
 					return p.run("pilot", "inspect")
 				case PilotStopTestKey:
 					return p.run("pilot", "stop-test")
+				case PilotTalkKey:
+					return p.run("pilot", "talk")
 				case PilotVoiceKey:
 					return p.run("pilot", "voice")
 				case PilotWriterKey:

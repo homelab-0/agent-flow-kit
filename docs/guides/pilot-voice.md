@@ -2,7 +2,7 @@
 
 `afk pilot voice` turns one short recording into text on your own computer. It runs on Linux, in a terminal, on the CPU. You get a transcript to read and copy. AFK never sends it, runs it or treats it as an approval.
 
-Voice is optional. The rest of Pilot works without any of the software below, and you can always type into `afk pilot` instead.
+For a back-and-forth conversation, use [`afk pilot talk`](pilot.md#talk-in-a-linux-terminal) and type `/voice`. You can approve sending the transcript with recent context after you review the text and destination. Typing works without speech software in both `afk pilot talk` and the browser companion.
 
 ## What you need
 

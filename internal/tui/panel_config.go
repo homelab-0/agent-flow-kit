@@ -23,6 +23,7 @@ type cfgMeta struct {
 const PilotInspectKey = "pilot.inspect"
 const PilotStopTestKey = "pilot.stop-test"
 const PilotVoiceKey = "pilot.voice"
+const PilotTalkKey = "pilot.talk"
 const PilotWriterKey = "pilot.writer"
 const PilotComposeKey = "pilot.compose"
 
@@ -61,6 +62,7 @@ var cfgKnown = map[string]cfgMeta{
 	"web.control":                      {"Web UI", "What the web UI may do", "look shows everything and changes nothing. manage (the default) also applies or throws away a run's changes, stops runs, rates them and changes everyday settings. manage+start-runs can also start runs. Costly settings, trust, permissions, keys and secrets stay on this tab whatever you pick. Every change made in a browser is written to audit.ndjson."},
 	PilotInspectKey:                    {"Web UI", "Inspect a Linux window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
 	PilotStopTestKey:                   {"Web UI", "Test Pilot Stop", "Try one global shortcut in a Linux test session. The desktop may remember the binding. No app actions or model calls."},
+	PilotTalkKey:                       {"Web UI", "Talk with Pilot", "Start a terminal conversation. Type or choose /voice. Microphone and readback start off. Review each send."},
 	PilotVoiceKey:                      {"Web UI", "Transcribe speech", "Enter bench to compare local English speech models or auto to use the winner. Recording needs approval, pw-record and whisper-cli."},
 	PilotWriterKey:                     {"Web UI", "Insert a note in Writer", "Use a temporary LibreOffice document on Wayland. Press Enter at model selection to skip all model calls. Nothing is saved."},
 	PilotComposeKey:                    {"Web UI", "Draft a note for Writer", "Type auto for one reviewed AFK request or an Ollama tag for local drafting. Uses temporary LibreOffice on Wayland."},

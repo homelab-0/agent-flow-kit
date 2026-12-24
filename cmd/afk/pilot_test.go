@@ -35,7 +35,7 @@ func TestPilotCommand(t *testing.T) {
 }
 
 func TestPilotLocalActionsBlockedOnWeb(t *testing.T) {
-	for _, key := range []string{tui.PilotVoiceKey, tui.PilotWriterKey, tui.PilotComposeKey} {
+	for _, key := range []string{tui.PilotTalkKey, tui.PilotVoiceKey, tui.PilotWriterKey, tui.PilotComposeKey} {
 		if webLock(key, "Routing", tui.ConfigEdit{}) == "" {
 			t.Errorf("%s available through host", key)
 		}

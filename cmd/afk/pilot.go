@@ -31,6 +31,8 @@ import (
 const pilotHelp = `afk pilot — ask AFK from a desktop companion
 
   afk pilot            open Pilot in the default browser
+  afk pilot talk       keep a conversation in this terminal (Linux)
+                       type or use /voice, /speak for optional local readback
   afk pilot inspect    list Linux windows and check controls in one (read-only)
   afk pilot stop-test  test a global Stop shortcut on Linux (asks first)
   afk pilot writer     insert and preview exact text without a model
@@ -55,6 +57,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		fmt.Fprint(out, pilotHelp)
 		return 0
+	}
+	if len(args) > 0 && args[0] == "talk" {
+		return pilotTalk(args[1:], out, errs)
 	}
 	if len(args) > 0 && args[0] == "writer" {
 		switch {

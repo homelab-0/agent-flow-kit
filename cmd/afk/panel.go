@@ -1069,6 +1069,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		v.Edit[tui.PilotInspectKey] = tui.ConfigEdit{Action: "list windows", Confirm: "List local Linux apps and choose one window to inspect? No text or screenshots are collected."}
 		add(tui.PilotStopTestKey, "temporary")
 		v.Edit[tui.PilotStopTestKey] = tui.ConfigEdit{Action: "open test", Confirm: "Open the global Stop test? It asks again before requesting a shortcut."}
+		add(tui.PilotTalkKey, "local first")
+		v.Edit[tui.PilotTalkKey] = tui.ConfigEdit{Action: "start chat", Confirm: "Open Pilot in this terminal? You review each send and recording."}
 		add(tui.PilotVoiceKey, "local CPU")
 		v.Edit[tui.PilotVoiceKey] = tui.ConfigEdit{Action: "choose model", Confirm: "Choose a local speech model? A separate code is required to record."}
 		add(tui.PilotWriterKey, "exact text")
