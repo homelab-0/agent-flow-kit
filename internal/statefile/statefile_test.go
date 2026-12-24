@@ -1,11 +1,43 @@
 package statefile
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
+
+func TestAcquireContextStaleOwner(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cache.lock")
+	first, err := Acquire(dir, 0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(dir, past, past); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := AcquireContext(ctx, dir, time.Second, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "owner")); err != nil {
+		t.Fatal("cancelled writer reaped the lock", err)
+	}
+	second, err := AcquireContext(t.Context(), dir, time.Second, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Release()
+	first.Release()
+	if _, err := Acquire(dir, 0, time.Minute); !errors.Is(err, ErrBusy) {
+		t.Fatal("old writer released the new lock", err)
+	}
+}
 
 func TestNewStateIsPrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {

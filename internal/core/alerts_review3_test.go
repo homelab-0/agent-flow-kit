@@ -199,14 +199,14 @@ func TestASignInFileOfAnotherVersionIsNotRead(t *testing.T) {
 	}
 }
 
-// Many AFK processes keep an answer at once. None is written over.
+// Many simultaneous probes keep an answer at once. None is written over.
 func TestAnswersKeptAtOnceAreAllKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "signin.json")
-	const n = 6 // few: a writer that finds the lock held looks again a tenth of a second later
+	const n = 12
 	done := make(chan error, n)
 	for i := 0; i < n; i++ {
 		go func(i int) {
-			done <- updateSignIns(path, func(doc *signIns) bool {
+			done <- updateSignIns(t.Context(), path, func(doc *signIns) bool {
 				// Long enough between the read and the write that two
 				// writers without the lock would overlap.
 				time.Sleep(2 * time.Millisecond)

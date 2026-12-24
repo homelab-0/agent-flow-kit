@@ -6,6 +6,7 @@ package statefile
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,9 +31,17 @@ var ErrBusy = errors.New("the state file is locked by another writer")
 // killed writer and is taken over; taking over is itself serialized through
 // dir+".reap", so two waiters never both remove it. It waits up to wait.
 func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
+	return AcquireContext(context.Background(), dir, wait, stale)
+}
+
+// AcquireContext is Acquire with a cancellable wait between lock attempts.
+func AcquireContext(ctx context.Context, dir string, wait, stale time.Duration) (*Lock, error) {
 	deadline := time.Now().Add(wait)
 	token := newToken()
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
 			_ = os.WriteFile(filepath.Join(dir, "owner"), []byte(token+"\n"), 0o644)
@@ -44,10 +53,14 @@ func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
 		}
 		if fi, serr := os.Stat(dir); serr == nil && old(fi.ModTime(), stale) {
 			if os.Mkdir(dir+".reap", 0o755) == nil {
+				var reapErr error
 				if fi, err := os.Stat(dir); err == nil && old(fi.ModTime(), stale) {
-					_ = os.RemoveAll(dir)
+					reapErr = os.RemoveAll(dir)
 				}
 				_ = os.Remove(dir + ".reap")
+				if reapErr != nil {
+					return nil, reapErr
+				}
 				continue
 			}
 			// Another waiter is taking over; a reap lock left by a killed
@@ -56,10 +69,15 @@ func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
 				_ = os.Remove(dir + ".reap")
 			}
 		}
-		if time.Now().After(deadline) {
+		left := time.Until(deadline)
+		if left <= 0 {
 			return nil, ErrBusy
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(left, 100*time.Millisecond)):
+		}
 	}
 }
 

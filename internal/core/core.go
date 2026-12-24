@@ -140,7 +140,7 @@ func (c *Core) codexLoginMode(auto bool) func(ctx context.Context) string {
 		asked := c.beforeSignIn(a)
 		mode, answered := harness.CodexLogin(ctx, c.Harness)
 		if answered && ctx.Err() == nil {
-			c.keepSignIn(key, a, signInEntry{Mode: mode}, asked)
+			c.keepSignIn(ctx, key, a, signInEntry{Mode: mode}, asked)
 		}
 		return mode
 	}
@@ -194,7 +194,7 @@ func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bo
 		if ctx.Err() == nil {
 			memo(st == harness.AuthOK, known)
 			if known {
-				c.keepSignIn(h, a, signInEntry{In: st == harness.AuthOK}, asked)
+				c.keepSignIn(ctx, h, a, signInEntry{In: st == harness.AuthOK}, asked)
 			}
 		}
 		return st == harness.AuthOK, known

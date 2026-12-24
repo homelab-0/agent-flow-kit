@@ -156,7 +156,9 @@ Two rules follow from the model list:
 
 A CLI that lists nothing (its command failed, or it has none) is routed from the catalog, as before.
 
-AFK keeps each answer for five minutes. `afk harness scan` asks every installed CLI again at once and prints what each said: its sign-in, how many models it listed, its plan and which limits the plan has. `discovery.auto = false` (the `discovery.auto` row on the Config tab) stops AFK asking by itself: the last answers are then used until you scan. One exception: a "signed in" kept from before the saved login's token ran out (Grok writes when its token expires) is not reused after that time, so AFK asks the CLI again instead of routing to a login that may have expired.
+Frequently repeated commands such as `afk pools --line` can reuse a sign-in answer for five minutes. During route discovery, AFK can check several CLIs in parallel. As each check finishes, it hands the cache to the next waiting writer immediately. Separate AFK processes still use a shared file lock. Cancelling a check also cancels its wait to save the answer.
+
+`afk harness scan` asks every installed CLI again at once and prints what each said, including its sign-in, how many models it listed, its plan and which limits the plan has. With `discovery.auto = false` (the `discovery.auto` row on the Config tab), AFK uses the last answers until you scan. If a CLI binary or its login changes, or a known token expiry passes, AFK discards the outdated sign-in answer.
 
 A plan whose CLI lists its limits and has no 5-hour one is shown as `no 5-hour limit` (`no limit on this plan` on the Usage tab), which is different from `unknown`: AFK says it only when the CLI's own report lists the plan's windows and that one isn't there. For Claude, only the usage service (when you turn it on) lists them; a newer figure from a run, which names just the window it was about, keeps that list, so the card doesn't flip to `unknown` after each run.
 
