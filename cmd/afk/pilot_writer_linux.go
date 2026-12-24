@@ -40,10 +40,19 @@ func (t *writerTerminal) close() {
 // Use a dedicated nonblocking controlling tty in both directions. Output
 // can stall indefinitely under flow control, including during cleanup.
 func (t *writerTerminal) write(ctx context.Context, s string) bool {
+	return t.writeOutput(ctx, s, false)
+}
+
+func (t *writerTerminal) writeOutput(ctx context.Context, s string, discardInput bool) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	data := []byte(s)
 	for len(data) > 0 && ctx.Err() == nil && t.fd >= 0 {
+		// A stalled or partial marker can leave time for another paste.
+		// Flush before each attempt, never after the complete marker.
+		if discardInput && unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
+			return false
+		}
 		n, err := unix.Write(t.fd, data)
 		if err == unix.EAGAIN || err == unix.EINTR {
 			if _, err := unix.Poll([]unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLOUT}}, 40); err != nil && err != unix.EINTR {
@@ -94,16 +103,9 @@ func (t *writerTerminal) readLine(ctx context.Context, prompt string) (string, b
 		return "", false
 	}
 	defer unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
-	// Discard typeahead after writing the full disclosure and challenge.
-	// Publish the ready marker last so an immediate reply or cancellation
-	// cannot race a subsequent input flush.
-	if !t.write(ctx, prompt) || unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH) != nil {
-		return "", false
-	}
-	// If output stalls here, cancel instead of collecting input while
-	// waiting for the marker to become writable.
-	const ready = " › "
-	if n, err := unix.Write(t.fd, []byte(ready)); err != nil || n != len(ready) {
+	// Discard typeahead after the full disclosure and challenge, then
+	// accept immediate replies and cancellation as soon as " › " appears.
+	if !t.write(ctx, prompt) || !t.writeOutput(ctx, " › ", true) {
 		return "", false
 	}
 	var buf [terminalLineBytes]byte
