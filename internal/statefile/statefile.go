@@ -6,6 +6,7 @@ package statefile
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,9 +31,30 @@ var ErrBusy = errors.New("the state file is locked by another writer")
 // killed writer and is taken over; taking over is itself serialized through
 // dir+".reap", so two waiters never both remove it. It waits up to wait.
 func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
+	return AcquireContext(context.Background(), dir, wait, stale)
+}
+
+// AcquireContext is Acquire with a cancellable wait between lock attempts.
+func AcquireContext(ctx context.Context, dir string, wait, stale time.Duration) (*Lock, error) {
 	deadline := time.Now().Add(wait)
 	token := newToken()
+	// A failed RemoveAll may have removed the owner file and updated the
+	// directory timestamp. Retry only that same, still untouched directory.
+	var partial os.FileInfo
+	reapable := func(fi os.FileInfo) bool {
+		if old(fi.ModTime(), stale) {
+			return true
+		}
+		if partial == nil || !os.SameFile(partial, fi) || !partial.ModTime().Equal(fi.ModTime()) {
+			return false
+		}
+		_, err := os.Lstat(filepath.Join(dir, "owner"))
+		return os.IsNotExist(err)
+	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
 			_ = os.WriteFile(filepath.Join(dir, "owner"), []byte(token+"\n"), 0o644)
@@ -42,24 +64,39 @@ func Acquire(dir string, wait, stale time.Duration) (*Lock, error) {
 			// A missing or read-only parent: there is no lock to wait for.
 			return nil, err
 		}
-		if fi, serr := os.Stat(dir); serr == nil && old(fi.ModTime(), stale) {
+		var reapErr error
+		if fi, serr := os.Stat(dir); serr == nil && reapable(fi) {
 			if os.Mkdir(dir+".reap", 0o755) == nil {
-				if fi, err := os.Stat(dir); err == nil && old(fi.ModTime(), stale) {
-					_ = os.RemoveAll(dir)
+				if current, err := os.Stat(dir); err == nil && os.SameFile(fi, current) && reapable(current) {
+					reapErr = os.RemoveAll(dir)
+					if reapErr != nil {
+						if left, err := os.Stat(dir); err == nil && os.SameFile(current, left) {
+							partial = left
+						}
+					}
 				}
 				_ = os.Remove(dir + ".reap")
-				continue
-			}
-			// Another waiter is taking over; a reap lock left by a killed
-			// waiter is cleared once it is stale itself.
-			if fi, err := os.Stat(dir + ".reap"); err == nil && old(fi.ModTime(), stale) {
+				if reapErr == nil {
+					continue
+				}
+				// A temporary failure gets the same bounded wait as a busy lock.
+			} else if fi, err := os.Stat(dir + ".reap"); err == nil && old(fi.ModTime(), stale) {
+				// Clear a stale reap lock left by a killed waiter.
 				_ = os.Remove(dir + ".reap")
 			}
 		}
-		if time.Now().After(deadline) {
+		left := time.Until(deadline)
+		if left <= 0 {
+			if reapErr != nil {
+				return nil, reapErr
+			}
 			return nil, ErrBusy
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(left, 100*time.Millisecond)):
+		}
 	}
 }
 

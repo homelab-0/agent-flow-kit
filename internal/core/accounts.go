@@ -150,6 +150,7 @@ func (c *Core) ForgetAccounts() error {
 		return err
 	}
 	c.signMu.Lock()
+	c.signGeneration++
 	c.signMemo = nil
 	c.signMu.Unlock()
 	c.acctMu.Lock()

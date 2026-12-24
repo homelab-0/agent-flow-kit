@@ -1,14 +1,16 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -69,18 +71,49 @@ func readSignIns(path string) signIns {
 	return doc
 }
 
-// updateSignIns changes signin.json under its lock, so two AFK processes
-// never write over each other.
-func updateSignIns(path string, fn func(doc *signIns) bool) error {
+// Parallel CLI probes in this process can wake each other immediately.
+// Only the current writer for a path competes for the on-disk lock.
+var signInWriters sync.Map // path -> chan struct{}, closed on release
+
+func updateSignIns(ctx context.Context, path string, fn func(doc *signIns) bool) error {
+	deadline := time.Now().Add(2 * time.Second)
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Until(deadline) <= 0 {
+			return statefile.ErrBusy
+		}
+		other, loaded := signInWriters.LoadOrStore(path, done)
+		if !loaded {
+			break
+		}
+		select {
+		case <-other.(chan struct{}):
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(deadline)):
+			return statefile.ErrBusy
+		}
+	}
+	defer func() {
+		signInWriters.Delete(path)
+		close(done)
+	}()
+
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lk, err := statefile.Acquire(path+".lock", 2*time.Second, 10*time.Second)
+	lk, err := statefile.AcquireContext(ctx, path+".lock", time.Until(deadline), 10*time.Second)
 	if err != nil {
 		return err
 	}
 	defer lk.Release()
 	doc := readSignIns(path)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !fn(&doc) {
 		return nil
 	}
@@ -158,31 +191,51 @@ func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry
 // asked for before the answers were last dropped, or while its login
 // file changed, is about a sign-in that may be gone: it isn't kept. Nor
 // is one given while the CLI itself was replaced (an update): it is the
-// old program's answer, and would be kept as the new one's.
-func (c *Core) keepSignIn(key string, a harness.Adapter, e signInEntry, asked signInAsk) {
-	e.Bin, e.Mtime = c.binOf(a)
-	if e.Bin == "" || e.Bin != asked.bin || e.Mtime != asked.mtime {
-		return
-	}
+// old program's answer, and would be kept as the new one's. Return whether
+// the answer is fresh for the in-memory memo, even if saving it failed.
+func (c *Core) keepSignIn(ctx context.Context, key string, a harness.Adapter, e signInEntry, asked signInAsk) bool {
 	e.At = c.now().Unix()
-	e.Login = harness.LoginMark(c.Harness, a)
-	if e.Login != asked.login {
-		return
+	// Check both boundaries. A transient change visible now can be
+	// reversed during the wait, or the login can change while queued.
+	e.Bin = harness.Locate(c.Harness, a)
+	before, err := os.Stat(e.Bin)
+	if err != nil || !before.Mode().IsRegular() {
+		return false
 	}
-	_ = updateSignIns(signInPath(c.Home, c.Getenv), func(doc *signIns) bool {
-		if doc.Cleared != asked.cleared {
+	e.Mtime = strconv.FormatInt(before.ModTime().UnixNano(), 10)
+	e.Login = harness.LoginMark(c.Harness, a)
+	if e.Bin != asked.bin || e.Mtime != asked.mtime || e.Login != asked.login {
+		return false
+	}
+	fresh := false
+	err = updateSignIns(ctx, signInPath(c.Home, c.Getenv), func(doc *signIns) bool {
+		// Recheck the resolved file directly. Resolving the CLI again here
+		// could run mise while every other writer waits for us.
+		fi, err := os.Stat(e.Bin)
+		if doc.Cleared != asked.cleared || err != nil || !os.SameFile(before, fi) ||
+			fi.Mode() != before.Mode() || !fi.ModTime().Equal(before.ModTime()) ||
+			harness.LoginMark(c.Harness, a) != e.Login || ctx.Err() != nil {
 			return false
 		}
+		fresh = true
 		doc.Answers[key] = e
 		return true
 	})
+	if err != nil && !fresh && ctx.Err() == nil {
+		// No lock was acquired. A read-only cache can still use a fresh
+		// memo. Any slow executable lookup is outside both locks.
+		fresh = c.beforeSignIn(a) == asked
+	}
+	// Disk readers resolve the current CLI themselves. The memo must
+	// also reject an earlier PATH match installed while we were queued.
+	return fresh && ctx.Err() == nil && harness.Locate(c.Harness, a) == e.Bin && ctx.Err() == nil
 }
 
 // ForgetSignIns drops every kept sign-in answer, so each CLI is asked
 // again: after a scan, and after a sign-in AFK ran. An answer a CLI is
 // being asked for right now is not kept either.
 func ForgetSignIns(home string, getenv func(string) string) error {
-	return updateSignIns(signInPath(home, getenv), func(doc *signIns) bool {
+	return updateSignIns(context.Background(), signInPath(home, getenv), func(doc *signIns) bool {
 		doc.Cleared++
 		doc.Answers = map[string]signInEntry{}
 		return true
