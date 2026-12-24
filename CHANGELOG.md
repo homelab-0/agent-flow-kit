@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.45.0...v0.46.0) (2026-12-24)
+
+
+### Features
+
+* **pilot:** choose local speech models by measured accuracy and latency ([#497](https://github.com/homelab-0/agent-flow-kit/issues/497)) ([e57379e](https://github.com/homelab-0/agent-flow-kit/commit/e57379e4e77fa733d39c4b5c92d36f335b4f5061)), refs [#496](https://github.com/homelab-0/agent-flow-kit/issues/496)
+
 ## [0.45.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.44.0...v0.45.0) (2026-12-23)
 
 
