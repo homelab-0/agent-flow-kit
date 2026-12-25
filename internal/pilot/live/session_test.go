@@ -250,7 +250,7 @@ func TestFailedHomeIsNotRepeated(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := collect(t)
 			s.act = func(context.Context, string) ([]string, error) { return nil, err }
-			if v := s.listen("Open Google"); v.State != "Listening" || v.Detail == "" || strings.Contains(v.Detail, "is open") || strings.Contains(v.Detail, "private") {
+			if v := s.listen("Open Google"); v.State != "Listening" || v.Detail == "" || strings.Contains(v.Detail, "is open") || strings.Contains(v.Detail, "private") || strings.Contains(v.Detail, err.Error()) {
 				t.Errorf("%v: %+v", err, v)
 			}
 			s.expect(t, "home", "")
