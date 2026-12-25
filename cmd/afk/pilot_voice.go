@@ -25,8 +25,11 @@ Bench saves local scores and model paths for this language. It never records.
 Mark critical references with [exact] and noise clips with [noise].
 Needs whisper.cpp, plus pw-record and pw-dump from PipeWire to use the
 microphone. A recording stays with the microphone that is the default when it
-starts. If AFK can't tell which one that is, or the recorder stops by itself,
-AFK reports an error and keeps no recording. A speaker's monitor doesn't count.
+starts. If AFK can't tell which one that is, or the recorder stops by itself
+or stops delivering audio for 2 seconds, AFK reports an error and keeps no
+recording. If the microphone is lost less than 2 seconds before you press
+Enter or the time runs out, you can still get the part before that. A muted
+microphone counts as silence. A speaker's monitor doesn't count.
 The microphone opens only after you type a fresh code. Enter finishes and
 Ctrl+C discards. AFK runs whisper.cpp on the CPU, uploads nothing and saves
 neither audio nor text. Check the transcript yourself: AFK never sends it

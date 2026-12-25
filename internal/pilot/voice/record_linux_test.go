@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -267,6 +269,113 @@ func TestRecordLookupEnds(t *testing.T) {
 				t.Error("opened a microphone")
 			}
 			gone(t, dir+"/pids")
+		})
+	}
+}
+
+// Finding the microphone and starting the recorder have five seconds each. The
+// recording's own limit covers both and whatever follows.
+func TestRecordDeadlines(t *testing.T) {
+	type result struct {
+		audio   Audio
+		err     error
+		text    string
+		final   error
+		calls   atomic.Int32
+		started bool
+		took    time.Duration
+	}
+	const s = time.Second
+	cases := []struct {
+		name, lookup, body string // lookup is how long pw-dump takes, in seconds
+		limit              time.Duration
+		finish             time.Duration // after the first sample
+		cancel             time.Duration // after the call
+		unopened           bool
+		unheard            bool
+		want               string // the error, or empty for success
+		from, to           time.Duration
+	}{
+		{name: "both slow", lookup: "3", body: onEnter + "sleep 2.5\n" + steady, finish: s / 2, from: 6 * s, to: 8 * s},
+		{name: "recorder never starts", lookup: "2", body: stuck, unheard: true, want: errNoAudio.Error(), from: 7 * s, to: 9 * s},
+		{name: "lookup never ends", lookup: "60", unopened: true, unheard: true, want: errNoList.Error(), from: 5 * s, to: 7 * s},
+		{name: "stall after a slow lookup", lookup: "3", body: onEnter + loud + stuck, want: errStalled.Error(), from: 5 * s, to: 7 * s},
+
+		{name: "time limit while starting", lookup: "2.5", body: stuck, limit: 4 * s, unheard: true, want: errNoAudio.Error(), from: 4 * s, to: 5 * s},
+		{name: "time limit while recording", lookup: "3", body: onEnter + "sleep 1.5\n" + steady, limit: 6 * s, from: 6 * s, to: 7 * s},
+		// Enter alone would leave this recorder another second.
+		{name: "time limit during the final flush", lookup: "2", body: "trap '' INT\n" + steady, limit: 5 * s, finish: 2800 * time.Millisecond, from: 4900 * time.Millisecond, to: 5600 * time.Millisecond},
+
+		{name: "canceled during a slow lookup", lookup: "2", body: steady, cancel: s / 2, unopened: true, unheard: true, want: context.Canceled.Error(), to: 3 * s / 2},
+		{name: "canceled while starting", lookup: "2", body: "sleep 4\n" + steady, cancel: 3 * s, unheard: true, want: context.Canceled.Error(), from: 3 * s, to: 4 * s},
+	}
+	got := make([]result, len(cases))
+	recorders := make([]Recorder, len(cases))
+	dirs := make([]string, len(cases))
+	for i, tc := range cases {
+		if tc.limit == 0 {
+			tc.limit = MaxDuration
+		}
+		dirs[i] = t.TempDir()
+		stubGraph(t, dirs[i], "headset")
+		script(t, dirs[i], "pw-dump", "sleep "+tc.lookup+" & echo $$ $! > "+dirs[i]+"/lookup; wait; cat "+dirs[i]+"/graph")
+		recorders[i] = stubRecorder(t, script(t, dirs[i], "pw-record", "echo $$ > "+dirs[i]+"/ran\n"+tc.body), tc.limit)
+	}
+	var wg sync.WaitGroup
+	for i, tc := range cases {
+		wg.Go(func() {
+			r := &got[i]
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e := NewEarly(ctx, fake(func(context.Context, Audio) (string, error) {
+				r.calls.Add(1)
+				return "stale", nil
+			}))
+			defer e.Cancel()
+			finish := make(chan struct{})
+			if tc.cancel > 0 {
+				time.AfterFunc(tc.cancel, cancel)
+			}
+			began := time.Now()
+			r.audio, r.err = recorders[i].RecordWithEarly(ctx, finish, func() {
+				r.started = true
+				if tc.finish > 0 {
+					time.AfterFunc(tc.finish, func() { close(finish) })
+				}
+			}, e)
+			r.took = time.Since(began)
+			if r.err != nil {
+				r.text, r.final = e.Finish(context.Background(), r.audio)
+			}
+		})
+	}
+	wg.Wait()
+	// The slowest case ends long after a canceled lookup would have.
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &got[i]
+			gone(t, dirs[i]+"/lookup")
+			if exists(dirs[i]+"/ran") == tc.unopened || r.started == tc.unheard {
+				t.Error("opened", !tc.unopened, "started", r.started)
+			}
+			if !tc.unopened {
+				gone(t, dirs[i]+"/ran")
+			}
+			if r.took < tc.from || r.took > tc.to {
+				t.Error("took", r.took)
+			}
+			if tc.want == "" {
+				if r.err != nil || len(r.audio.pcm) < 3200 {
+					t.Error(r.err, len(r.audio.pcm))
+				}
+				return
+			}
+			if r.err == nil || !strings.Contains(r.err.Error(), tc.want) || r.audio.pcm != nil {
+				t.Error("want", tc.want, "got", r.err, len(r.audio.pcm))
+			}
+			if r.text != "" || !errors.Is(r.final, context.Canceled) || r.calls.Load() != 0 {
+				t.Error("recognition went on", r.text, r.final, r.calls.Load())
+			}
 		})
 	}
 }
