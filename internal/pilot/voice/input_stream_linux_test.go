@@ -2,6 +2,7 @@ package voice
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -245,20 +247,28 @@ func TestInputListenChecksPermission(t *testing.T) {
 
 	// Listening that fails by itself also stops the recorder, perhaps before it
 	// has started. That is no refusal, so the error stays. A real one counts more.
+	dir := listening(t, withDefault("headset"), "exec sleep 60")
+	var wg sync.WaitGroup
 	for _, second := range []error{nil, refusal} {
-		listening(t, withDefault("headset"), "exec sleep 60")
-		var checks atomic.Int32
-		allowed := turn.WithCheck(t.Context(), func() error {
-			if checks.Add(1) < 2 {
-				return nil
+		wg.Go(func() {
+			failed := make(chan struct{})
+			var checks atomic.Int32
+			allowed := turn.WithCheck(t.Context(), func() error {
+				if checks.Add(1) < 2 {
+					return nil
+				}
+				<-failed // there is no sample until then
+				return second
+			})
+			err := Input{ID: "headset"}.Listen(allowed, warmStub{wordless, wordless, func() { close(failed) }}, nil)
+			if want := cmp.Or(second, errNoFirst); err != want {
+				t.Errorf("want %v, got %v", want, err)
 			}
-			time.Sleep(50 * time.Millisecond) // until listening has failed
-			return second
 		})
-		err := Input{ID: "headset"}.Listen(allowed, nil, nil)
-		if second != nil && err != second || second == nil && (err == nil || err.Error() != "no local transcriber") {
-			t.Errorf("want %v, got %v", second, err)
-		}
+	}
+	wg.Wait()
+	if got := starts(dir); got != "" {
+		t.Errorf("recorders %q", got)
 	}
 }
 

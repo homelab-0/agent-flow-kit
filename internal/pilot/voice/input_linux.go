@@ -253,8 +253,9 @@ func isTarget(name string) bool {
 // refusal. Later refusals that do not end ctx go unnoticed.
 //
 // Audio stays in memory and only reaches t. The rules for emit are those of
-// ListenPCM. The recorder has exited by the time Listen returns.
-func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) error {
+// ListenPCM. The recorder has exited by the time Listen returns, or a panic in
+// emit leaves it. If listening fails, the microphone closes without waiting for t.
+func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) (err error) {
 	recorder, err := FindRecorder()
 	if err != nil {
 		return err
@@ -273,11 +274,12 @@ func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) erro
 		return fmt.Errorf("the microphone %s is not connected", i.label())
 	case count > 1:
 		return fmt.Errorf("cannot tell which source is the microphone %s, because several share its name. Rename or disconnect the others", i.label())
+	case t == nil:
+		return errNoTranscriber
 	}
 
-	caller := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Only the recorder's. listenLive takes the end of ctx for the caller's.
+	recording, cancel := context.WithCancel(ctx)
 	// pw-record writes in blocks of 4 KiB. As s16 that is 128 ms of delay,
 	// whatever latency it is asked for. As f32 it is half.
 	cmd := recorder.command(i, "f32", "--latency", "20ms")
@@ -287,27 +289,39 @@ func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) erro
 	var refused error // read it only after closed
 	go func() {
 		defer close(closed)
-		// Ask for the caller. ctx also ends when listening fails by itself. A
-		// refusal need not end either, so it must end the reading below.
-		if refused = turn.Check(caller); refused != nil {
+		// Ask for the caller. recording also ends when listening fails by itself.
+		// A refusal need not end either, so it must end the reading below.
+		if refused = turn.Check(ctx); refused != nil {
 			w.CloseWithError(refused)
 			return
 		}
-		_, err := procgroup.Run(ctx, cmd, nil, 0)
+		_, err := procgroup.Run(recording, cmd, nil, 0)
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // it exited with status 0, but another process kept its output open
+		}
 		w.CloseWithError(fmt.Errorf("the microphone %s stopped (%s). Check that it is connected and that pw-record supports --raw", i.label(), outcome(err)))
 	}()
-	err = listenLive(ctx, floats{r}, t, emit)
-	cancel()
-	r.Close()
-	<-closed
-	if caller.Err() != nil { // it can also end while the recorder exits
-		return caller.Err()
-	}
-	if refused != nil {
-		return refused
-	}
-	return err
+	// Closing r also frees the recorder's output, which can be blocked on it.
+	mic := microphone{floats{r}, func() { cancel(); r.Close() }}
+	defer func() { // also if emit panics, which must stay visible, so don't recover
+		mic.Close()
+		<-closed
+		if ctx.Err() != nil { // it can also end while the recorder exits
+			err = ctx.Err()
+		} else if refused != nil {
+			err = refused
+		}
+	}()
+	return listenLive(ctx, mic, t, emit)
 }
+
+// microphone lets listenLive end the recorder, any number of times.
+type microphone struct {
+	io.Reader
+	end func()
+}
+
+func (m microphone) Close() error { m.end(); return nil }
 
 // floats reads native 32-bit float samples as signed 16-bit ones.
 type floats struct{ r io.Reader }
