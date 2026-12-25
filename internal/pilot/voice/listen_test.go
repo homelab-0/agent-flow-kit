@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const pause = time.Second
+const listenPause = time.Second
 
 // near allows for the detector's reaction time at both ends.
 func near(got, want time.Duration) bool { return (got - want).Abs() <= 100*time.Millisecond }
@@ -75,7 +75,7 @@ func TestListenPauseAtLimit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				got, clips, err := paced(t, slices.Concat(hiss(pause), talk, tc.rest, hiss(pause)), 50*ms)
+				got, clips, err := paced(t, slices.Concat(hiss(listenPause), talk, tc.rest, hiss(listenPause)), 50*ms)
 				got = slices.DeleteFunc(got, func(e Event) bool { return e == Event{Partial: "one"} })
 				if want := []Event{{Onset: true}, tc.want}; err != nil || !slices.Equal(got, want) {
 					t.Errorf("got %+v, %v", got, err)
@@ -106,7 +106,7 @@ func TestListenPreRollAfterPause(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				got, clips, err := paced(t, slices.Concat(hiss(pause), one, hiss(640*ms), soft, two, hiss(5*time.Second)), tc.delay)
+				got, clips, err := paced(t, slices.Concat(hiss(listenPause), one, hiss(640*ms), soft, two, hiss(5*time.Second)), tc.delay)
 				if err != nil || !slices.Equal(got, tc.want) {
 					t.Fatalf("got %+v, %v", got, err)
 				}
