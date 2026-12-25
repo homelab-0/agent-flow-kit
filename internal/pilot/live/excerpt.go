@@ -1,0 +1,686 @@
+package live
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The longest sentence and the longest passage to quote, in bytes.
+const (
+	maxPageSentence = 300
+	maxPagePassage  = 2*maxPageSentence + 1
+	// How many sentences to look at for a correction, notices included, and how
+	// many new values are too many to follow.
+	maxPageLook = 4
+)
+
+// pageSentence is a sentence, or a line without one, such as a heading.
+type pageSentence struct {
+	text     string
+	words    int
+	newLine  bool // starts a line
+	complete bool // ends like a sentence
+	wraps    bool // has a line break before a number
+	terms    bool // goes on with the price above it
+	known    bool // clues are set
+	clues    pageClue
+}
+
+// pageClue says what a sentence may do to the ones next to it.
+type pageClue uint16
+
+const (
+	clueNotice pageClue = 1 << iota // about the site and not its subject
+	clueDenial
+	clueDoubt
+	clueIsNot
+	clueContrast
+	clueCorrection
+	clueBack // refers to something said before
+	clueShort
+	clueActual
+	clueReplaces
+	cluePrice // has a value, of whatever kind
+	clueBattery
+	clueLabel // names a fee, an old price or the current one, without a value
+	clueOther // names a fee or an old price
+	clueFee   // is no more than the name of a fee or an old price
+)
+
+type pageText []pageSentence
+
+// pageFact finds prices or times and tells them from others by the words around
+// them.
+type pageFact struct {
+	value *regexp.Regexp
+	// The last of these words before a value says what it is. The first group is
+	// something else, such as a previous price. The second group is only a likely
+	// answer. Without a group it is an answer.
+	before *regexp.Regexp
+	// Words after a value that make it something else.
+	after *regexp.Regexp
+}
+
+type pageAnswer uint8
+
+const (
+	noAnswer pageAnswer = iota
+	likelyAnswer
+	clearAnswer
+)
+
+const (
+	pageNumber = `(?:\d(?:[\d.,]*\d)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?))`
+	pageCode   = `(?:usd|eur|gbp|cad|aud|jpy)`
+	pageUnit   = `(?:months?|mo|mth|years?|yr|annum|weeks?|wk|days?|hours?|hr|nights?|quarters?|users?|seats?|persons?|people|members?|devices?|items?|pairs?|pieces?|units?)`
+	pageFees   = `(?:shipping|delivery|postage|handling costs?|returns?|refunds?|fees?|deposits?|surcharges?)`
+	pageKinds  = `(?: (?:extra|flat[- ]rate|standard|express|return|restocking|handling|gift))*`
+	// First words of a condition or a unit.
+	pageCondition = `(?:(?:only )?(?:with|if|when|for|until|after|before|while)|per|plus|requires?|subject to|then|first|min(?:imum)?|excl(?:uding)?|inc(?:l(?:uding)?)?|ex|or|and|each|every|billed|paid|payable|down payment|renews?|monthly|yearly|annual(?:ly)?|weekly|daily|hourly|nightly|quarterly|ends|expires|valid|limited|vat|tax(?:es)?|an? ` + pageUnit + `|p/?m|pp|` + pageCode + `)`
+	pageGroups    = `\d+(?:(?:[.,] ?| )\d{3})*`
+	pageFree      = `free (?:[\w-]+ ){0,2}(?:shipping|delivery|returns?)`
+	// "Original retail price", "previous Kestrel K2 price".
+	pageOldPrice = `(?:original|previous|former|old|prior|earlier|(?:last (?:week|month|year|season)|yesterday)['’]s)(?: [\w-]+)?(?-i: [A-Z\d][\w-]*)*(?: (?:retail|selling|sale|lowest|list|regular|full|store|online|asking|starting|base))* prices?`
+)
+
+var (
+	pagePrice = pageFact{
+		value: regexp.MustCompile(`(?i)[$£€¥₹] *` + pageNumber + `(?: *` + pageCode + `\b)?|\b` + pageCode + ` *` + pageNumber + `|` + pageNumber + ` *(?:[£€¥₹]|(?:` + pageCode + `|dollars?|euros?|pounds sterling|yen)\b)`),
+		before: regexp.MustCompile(`(?i)(\b(?:` + pageOldPrice + `|(?:was|were|used to|previous(?:ly)?|former(?:ly)?|original(?:ly)?|old price|list price|rrp|msrp|no longer|shipping|delivery|postage|returns?|refunds?)(?: (?:and handling|costs?|priced?|prices|sold|is|the price|only|just|for|at))*` +
+			`|(?:` + pageFree + `|ships? free) (?:from|over|above|on|with|when|if|for)|instead of|(?:down|cut|reduced) from|compared? (?:at|to|with)|sav(?:es?|ings?)|discount|fees?|deposit|orders|order (?:over|above|of|from)|purchases?|spend(?:ing)?|minimum|gift cards?|coupon|voucher|credit)\b` +
+			`|\b(?:over|under|above|below)\W*$)|(\bregular(?:ly)?(?: price)?\b)|\b(?:` + pageFree + `|ships? free|now|today|currently|sale|(?:cut|reduced|lowered|dropped|down|discounted) to|(?:prices?|costs?)(?: (?:is|just|only|over|under|above|below))*)\b`),
+		// Cents may come first: "$5 99 shipping".
+		after: regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,3}(?: (?:for|in)(?: (?:standard|express|return))* ` + pageFees + `\b|` + pageKinds + ` (?:shipping|delivery|postage|off|more|cashback|discount|rebate|savings?|coupon|voucher|cards?|credit|fees?|deposit|minimum|list price|rrp|msrp|million|billion)\b| (?:before|previously|originally|last (?:week|month|year))(?:[.,;!)]|$))`),
+	}
+	pageBattery = pageFact{
+		value: regexp.MustCompile(`(?i)` + pageNumber + `\+?(?: *(?:-|–|to|or) *` + pageNumber + `\+?)?[ -]*(?:h|hours?|hrs?|days?|weeks?|months?)\b`),
+		before: regexp.MustCompile(`(?i)(\b(?:(?:returns?|refunds?|warranty|guarantee|trial|shipping|delivery)(?: (?:period|lasts?|runs?|is))*|returned|ships?|shipped|delivered|arrives?|within|takes?|(?:re)?charg(?:es|ing)|charged in)\b)` +
+			`|\b(?:batter(?:y|ies)|lasts?|lasting|runs?|run-?time|life|reach(?:es)?)\b`),
+		after: regexp.MustCompile(`(?i)^(?:[ -](?:(?:to|for|battery|limited|free|money[- ]back) )*(?:warranty|exchange|guarantee|returns?|refunds?|trial|shipping|delivery)\b|[ -](?:(?:of|to|for|a|full|fully|fast|quick) )*(?:re)?charg(?:e|ing)\b)`),
+	}
+	pageBatteryTopic = regexp.MustCompile(`(?i)\bbatter(?:y|ies)\b|\brun-?time\b|\b(?:per|one|single|full|each|every|between) (?:(?:full|single) )?charges?\b`)
+	pageNow          = regexp.MustCompile(`(?i)\bnow\b`)
+	pageFreeLabel    = regexp.MustCompile(`(?i)\b(?:` + pageFree + `|ships? free)$`)
+	// A line with only the name of a fee or an old price, or with that of a price.
+	pageFeeLabel   = regexp.MustCompile(`(?i)^(?:(?:extra|flat[- ]rate|standard|express|return|restocking|gift) )*(?:shipping|delivery|postage|handling|(?:returns?|refunds?) (?:costs?|fees?|charges?)|fees?|deposits?|surcharges?|discounts?|savings?|you saved?|` + pageOldPrice + `|was|old|previously|formerly|originally|(?:list|old) price|rrp|msrp)(?: (?:(?:and|&) handling|costs?|fees?|charges?|prices?))*[^\w:?]*$`)
+	pagePriceLabel = regexp.MustCompile(`(?i)^(?:now|new|today|(?:[\w'’-]+ ){0,2}(?:price|(?:sub)?total))[^\w:?]*$`)
+	pageNoCharge   = regexp.MustCompile(`(?i)^(?:free|included)\b`)
+	// Both ends of a range mean the same thing.
+	pageRange = regexp.MustCompile(`(?i)^ *(?:-|–|to|or|and|/) *$`)
+)
+
+// A number after an amount is either its cents or thousands, or a count.
+var (
+	pageNumberNext = regexp.MustCompile(`^ ?[.,]? ?\d`)
+	pageHasCents   = regexp.MustCompile(`[.,]\d{1,2}\D*$`)
+	// "$99. 30 more", but not "$5. 99 shipping". No count starts with a zero.
+	pageNewClause = regexp.MustCompile(`^ ?[.,] [1-9]\d{1,2} `)
+	pageClauseFee = regexp.MustCompile(`(?i)^ ?[.,] \d{2}(?: (?:for|in))?` + pageKinds + ` ` + pageFees + `(?: (?:to|for|per|and|is|applies|costs?|fees?|charges?)\b|[^\w ]|$)`)
+	// "$99 25 more in stock". With the group it is money: "$5 99 more for shipping".
+	pageCount = regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,2}? ?[.,]? ?[1-9](?:\d{1,2}(?:` + pageKinds + ` cards\b| more (?:((?:for|to|than|per|an?|each|every|monthly|if|when|with|and|or|on|at|before|until|in ` + pageFees + `)\b)|\w))|\d [mb]illion\b)`)
+)
+
+// pageCounts reports whether rest, the text after an amount, starts with a count.
+// Only a line break puts cents after a stop and a space.
+func pageCounts(amount, rest string, wraps bool) bool {
+	if !pageNumberNext.MatchString(rest) {
+		return false
+	}
+	if pageHasCents.MatchString(amount) || !wraps && pageNewClause.MatchString(rest) && !pageClauseFee.MatchString(rest) {
+		return true
+	}
+	count := pageCount.FindStringSubmatchIndex(rest)
+	return count != nil && count[2] < 0
+}
+
+// Prices that are broken over several lines.
+var (
+	// The start of a line that is part of the price above it.
+	pagePriceRest = regexp.MustCompile(`(?i)^(?:/|[.,] ?(?:\d|$)|` + pageCode + `\b|(?:off|thousand|million|billion)(?: |$))`)
+	// Cents or thousands at the start of a line, alone or before the rest of the
+	// price. "24 hours of support" and "24/7" are neither.
+	pageMoreDigits = regexp.MustCompile(`(?i)^(\d{2}|\d{3}([.,]\d{2})?)(?:[.,!;)]?$|([.,;]? ?(?:[¢£€¥₹*†‡]|/ ?(?:[^\d ]|$)|\+ |[x×] ?\d+(?: (?:pay|month|inst)\w*)?$|(?:[-–—]|to) *[$£€¥₹]|(?:` + pageCondition + `|(?:flat[- ]rate |standard |express )*` + pageFees + `|off|only)\b)))`)
+	// An amount that can go on with them, and one that is likely to have thousands.
+	pageOpenAmount = regexp.MustCompile(`(?i)(?:(?:[$£€¥₹]|\b` + pageCode + `) *` + pageGroups + ` ?[.,]?|(?:^|[^\d.,\s]\s?)` + pageGroups + `(?: ?[£€¥₹][.,]?|[.,]))$`)
+	pageThousands  = regexp.MustCompile(`(?:^|\D)\d(?: ?[£€¥₹])?$|[.,]$`)
+	// What a number on the line above counts.
+	pageCounted = regexp.MustCompile(`(?i)^(?:(?:customer|verified|global|user) )?(?:reviews?|ratings?|votes?|stars?|comments?|questions?|answers?|sold|left|in stock|hours|hour [a-z]+|days|weeks|months|years|people|users|seats|items|pieces|colou?rs|sizes)\b`)
+	// The start of a line with the unit or the conditions of the price above it.
+	// It may also be the label of the price below it.
+	pageTerms = regexp.MustCompile(`(?i)^(?:[/(+*†‡×]|[.,] ?\d|(?:[-–—]|to\b) *(?:$|[$£€¥₹\d])|(?:` + pageCondition + `|x ?\d+|` + pageUnit + `)\b)|\b(?:only|required)\W*$`)
+	// A condition without a subject, which "If you have any questions" is not.
+	pageFragment = regexp.MustCompile(`(?i)^(?:only|requires?|subject to|plus|excl|incl|billed|paid|payable|renews?|ends|expires|valid)`)
+	// What is left of a price and its unit without the value.
+	pageOnlyUnit = regexp.MustCompile(`(?i)^(?:[ .,*/¢\d-]|\b(?:per|an?|each|every|or|order|` + pageUnit + `)\b)*$`)
+)
+
+// pageSubject finds what a clause is about when that is not the current price.
+type pageSubject struct {
+	// The first group, if any, is a mention that is not the subject, "with shipping".
+	words *regexp.Regexp
+	// The start of something else: "Shipping is free and the price is $99."
+	ends *regexp.Regexp
+}
+
+var (
+	pageFee = pageSubject{
+		words: regexp.MustCompile(`(?i)(\b(?:incl(?:\.|uding|udes)|excl(?:\.|uding)|with|without|after|before|plus|no|free)(?: [\w-]+){0,2} ` + pageFees + `\b)|\b` + pageFees + `\b|\bhandling\W*$`),
+		ends: regexp.MustCompile(`(?i)(?:[,;.?!(]|\b(?:and|but|while)) (?:(?:and|but|so|now|yes),? )*(?:price|(?:the|this|our|your|an?|each|every) (?:[\w-]+ ){0,3}price)\b` +
+			`|(?:[;.?!]|\b(?:is|are|was|were|takes?|comes?|costs?|free|included)\b.*(?:,|\b(?:and|but|while))) (?:(?:and|but|so) )*(?:the|this|our|your|an?|each|every) (?:[\w-]+ ){1,3}(?:costs?|now|sells?)\b` +
+			`|^ (?:(?:is|are|comes?|now|also|always) )*(?:free|included)\b.*(?:[,;.!(] (?:(?:and|but|so) )*(?:it|this|now|today|only|just)|\b(?:and|but) (?:it|this))\b` +
+			// Another sentence, but not "St. Louis" or "It costs $5." A time to return
+			// something in has no price.
+			`|^ (?:within|in|after|for) (?:[\w-]+ ){0,2}(?:days|weeks|months|hours)[.!] It\b|[a-z\d]{3}[.!] (?-i:[$£€¥₹A-HJ-Z]|I[^t])`),
+	}
+	pageOld = pageSubject{
+		words: regexp.MustCompile(`(?i)\b` + pageOldPrice + `\b`),
+		ends:  regexp.MustCompile(`(?i)[,;.?!(]|\b(?:and|but|while)\b|\b(?:cut|reduced|lowered|dropped|down|discounted) to\b`),
+	}
+	pageOnce = pageSubject{
+		words: regexp.MustCompile(`(?i)\b(?:(?:previous|former|original)ly|used to (?:be|cost|sell)|(?:was|were) (?:on sale|sold|selling|offered))\b,?`),
+		ends:  regexp.MustCompile(`(?i)[,;.?!(]|\b(?:and|but|while|now|today|currently)\b|\b(?:cut|reduced|lowered|dropped|down|discounted) to\b`),
+	}
+	// Words that say no more about a value than that it is one.
+	pageOnlyCues = regexp.MustCompile(`(?i)^(?:now|today|currently|only|just|from|(?:sale )?price|costs?)\b`)
+	pageIt       = regexp.MustCompile(`(?i)^it\b`)
+	pageFeeIs    = regexp.MustCompile(`(?i)^(?:[\w-]+ ){0,3}` + pageFees + ` (?:[\w-]+ ){0,3}(?:is|are|was|were|costs?)\b`)
+	// Between two values for the same subject: "was $5 and is now $6".
+	pageSameSubject = regexp.MustCompile(`(?i)^(?:[,(]|\. it\b)?(?: ?\b(?:and|but|or|then|it|is|are|was|were|now|today|currently|only|just|costs?|for|from|up|raised|increased|cut|reduced|to|express)\b)+ *$|^\. (?:or|plus) *$`)
+)
+
+// holds reports whether the subject is what the value after lead is for.
+func (s pageSubject) holds(lead string) bool {
+	all := s.words.FindAllStringSubmatchIndex(lead, -1)
+	if all == nil {
+		return false
+	}
+	last := all[len(all)-1]
+	return (len(last) == 2 || last[2] < 0) && !s.ends.MatchString(lead[last[1]:])
+}
+
+var (
+	// Words that take something back or limit it.
+	pageDenial = regexp.MustCompile(`(?i)\b(?:not|never|cannot|none|neither|nor|hardly|no longer)\b|n['’]t\b`)
+	// Words that cast doubt on what is next to them, even in a heading.
+	pageDoubt = regexp.MustCompile(`(?i)\b(?:myths?|false|untrue|not (?:true|so)|incorrect|wrong|misleading|rumou?rs?|mistaken|hoax|debunked|outdated|expired|ended)\b`)
+	// "It is not", as opposed to "Not included".
+	pageItIsNot = regexp.MustCompile(`(?i)^(?:it|this|that|they|these|those)\b.*(?:\b(?:not|never|no)\b|n['’]t\b)`)
+	// First words of a sentence that depends on the one before it.
+	pageContrast = regexp.MustCompile(`(?i)^(?:but|however|yet|except|unless|although|though|actually|instead|unfortunately|sadly|in (?:fact|reality|practice)|otherwise|only (?:if|when|with)|that|those|no|nor|neither|none)\b`)
+	// Words that announce a correction.
+	pageCorrection = regexp.MustCompile(`(?i)^(?:corrections?|corrected|errat(?:um|a)|clarification|retraction)\b|^(?:update|edit)(?: \([^)]*\))?:|\bwe (?:were wrong|made an? (?:mistake|error))\b|\b(?:typo|misprint|inaccurate|exaggerated|out of date)\b`)
+	// Words for what was said before, and for falling short of it.
+	pageBack  = regexp.MustCompile(`(?i)\bit\b|^this (?:is|was|did|does|has|never)|\bthis\W*$`)
+	pageShort = regexp.MustCompile(`(?i)\b(?:that|there|so|last(?:s|ed)?|reach(?:es|ed)?|close|near)\b`)
+	// Words that set a value against an earlier one.
+	pageActual = regexp.MustCompile(`(?i)\b(?:actually|really|in (?:fact|reality|practice)|turn(?:s|ed) out)\b`)
+	// The start of a sentence whose value replaces an earlier one. A sentence with
+	// a subject of its own, such as "The mouse", is not one.
+	pageReplaces = regexp.MustCompile(`(?i)^(?:(?:but|however|yet|so|now|actually|instead|sadly|unfortunately|today|corrections?|update|in (?:fact|reality|practice|our (?:own )?tests?))\W+)*(?:[^a-z\s\pP]|(?:it|they|this|that|expect|only|just|about|closer|(?:we|you) (?:only )?(?:got|get|measured|saw|paid|pay|found|timed)|(?:(?:the|its) )?(?:(?:real|actual|correct|right|true|new|current) )*(?:price|cost|figure|battery (?:life|lasts?|lasted)))\b)`)
+	// Abbreviations with a vowel. Those without one need no list.
+	pageShortWord = regexp.MustCompile(`^(?:approx|max|min|est|incl|excl|avg|etc|nom|typ|ca|inc|co|corp|prof|rev|gov|sen|gen|capt|dept|fig|vol|no|ext|ref|ave|oz|in|sec|mins|secs|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)$`)
+	// Words that no sentence ends with, so a line break after them is no end.
+	pageUnfinished = regexp.MustCompile(`(?i)^(?:the|an?|not|never|of|to|for|is|are|was|were|and|or|but|with|without|than|from|by|at|as|if|when|unless|until|because|while|will|cannot|does|(?:approx|max|min|est|incl|excl|avg|dr|mrs?|ms|vs)\.)$|[,(&/–—-]$`)
+)
+
+// excerpt quotes one continuous passage of the visible page, or says that it
+// found none. A sentence comes with the ones next to it that change its meaning.
+// No model is needed to quote evidence, and no page content goes to the chat
+// router.
+//
+// It knows common English wording and page layouts, not the page. It cannot be
+// interrupted, so a caller must cap the page and keep this off the path of Stop.
+func excerpt(page string, op operation) string {
+	rows := readPage(page)
+	likely := ""
+	for i := range rows {
+		from, to, ok := rows.passage(i, op)
+		if !ok || op == battery && !pageBatteryTopic.MatchString(rows[from:i+1].join()) {
+			continue
+		}
+		quote := "The page says “" + rows[from:to+1].join() + "”"
+		switch rows.answers(from, i, op) {
+		case clearAnswer:
+			return quote
+		case likelyAnswer:
+			if likely == "" {
+				likely = quote
+			}
+		}
+	}
+	switch {
+	case likely != "":
+		return likely
+	case op == price:
+		return "I couldn't find a price on this page."
+	case op == battery:
+		return "I couldn't find battery life on this page."
+	}
+	return "I couldn't find a passage to quote on this page."
+}
+
+// readPage splits a page where a sentence clearly ends. When in doubt it does
+// not split: a longer quotation is better than one that lost its "not".
+func readPage(page string) pageText {
+	var rows pageText
+	var words, lines []string
+	for _, line := range strings.Split(page, "\n") {
+		if line = plain(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, "") // so that each has one after it
+	newLine, wraps := true, false
+	end := func() {
+		if len(words) == 0 {
+			return
+		}
+		last := strings.TrimRight(words[len(words)-1], "”’\"')]")
+		text := strings.Join(words, " ")
+		terms := false
+		if len(rows) > 0 && pageTerms.MatchString(text) {
+			above := &rows[len(rows)-1]
+			// "If you have any questions, please call us." is no condition.
+			terms = (above.terms || above.is(cluePrice)) && (!above.complete || len(words) <= 8 || pageFragment.MatchString(text) || pagePrice.value.MatchString(text))
+		}
+		rows = append(rows, pageSentence{
+			text: text, words: len(words), newLine: newLine, terms: terms, wraps: wraps,
+			complete: strings.HasSuffix(last, "!") || strings.HasSuffix(last, "?") || strings.HasSuffix(last, "…") || strings.HasSuffix(last, ".") && !pageAbbreviation(last),
+		})
+		words, wraps = nil, false
+	}
+	for n, line := range lines {
+		for i, word := range strings.Fields(line) {
+			if i == 0 && !pageLineContinues(words, lines[n:]) || i > 0 && pageSentenceEnds(words, word) {
+				end()
+				newLine = i == 0
+			}
+			wraps = wraps || i == 0 && len(words) > 0 && strings.ContainsAny(line[:1], ".,0123456789")
+			words = append(words, word)
+		}
+	}
+	end()
+	return rows
+}
+
+// pageSentenceEnds reports whether words are a whole sentence before next, on
+// the same line. A number or a lower-case word is not taken for a new sentence.
+func pageSentenceEnds(words []string, next string) bool {
+	last := words[len(words)-1]
+	first, _ := utf8.DecodeRuneInString(strings.TrimLeft(next, "“‘\"'(["))
+	if !strings.HasSuffix(last, ".") || !unicode.IsLetter(first) || unicode.IsLower(first) {
+		return false
+	}
+	return !pageAbbreviation(last) && (len(words) > 1 || strings.Trim(last, "0123456789.") != "")
+}
+
+// pageLineContinues reports whether the first of lines goes on with the sentence
+// in words.
+func pageLineContinues(words, lines []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	next, last := lines[0], words[len(words)-1]
+	// The price is near the end, if there is one.
+	text := strings.Join(words[max(0, len(words)-8):], " ")
+	priced := pagePrice.value.MatchString(text)
+	first, _ := utf8.DecodeRuneInString(next)
+	if unicode.IsLower(first) && (!strings.ContainsAny(last[len(last)-1:], ".!?") || pageAbbreviation(last)) {
+		// "$5", "shipping", "$99": the label may belong to either price.
+		return !priced || !pageFeeLabel.MatchString(next) || !(&pageSentence{text: text}).barePrice()
+	}
+	return priced && pagePriceRest.MatchString(next) || (priced || len(words) > 1) && pageUnfinished.MatchString(last) || pageAmountContinues(text, lines)
+}
+
+// pageAmountContinues reports whether the first of lines has the cents or the
+// thousands of the amount that text ends with. A number alone may instead count
+// what the line after it names.
+func pageAmountContinues(text string, lines []string) bool {
+	digits := pageMoreDigits.FindStringSubmatch(lines[0])
+	if digits == nil || !pageOpenAmount.MatchString(text) {
+		return false
+	}
+	after := lines[1]
+	return digits[3] != "" || !pageCounted.MatchString(after) &&
+		(len(digits[1]) != 3 || pageThousands.MatchString(text) || pagePriceRest.MatchString(after) || pageTerms.MatchString(after))
+}
+
+// pageAbbreviation reports whether a full stop may belong to the word.
+func pageAbbreviation(word string) bool {
+	if !strings.HasSuffix(word, ".") {
+		return false
+	}
+	word = strings.TrimLeft(strings.ToLower(strings.TrimSuffix(word, ".")), "“‘\"'([")
+	if strings.ContainsAny(word, "0123456789") {
+		return false // "$99.99."
+	}
+	if strings.Contains(word, ".") || utf8.RuneCountInString(word) < 2 || pageShortWord.MatchString(word) {
+		return true // "U.S.", "J.", "approx."
+	}
+	// "Dr.", "hrs."
+	return !strings.ContainsFunc(word, func(r rune) bool { return r > unicode.MaxASCII || strings.ContainsRune("aeiou", r) })
+}
+
+// is reports whether a sentence has any of the clues. It reads a sentence once,
+// however many others are next to it.
+func (s *pageSentence) is(clues pageClue) bool {
+	if !s.known {
+		s.known = true
+		lower := strings.ToLower(s.text)
+		priced := pagePrice.value.MatchString(s.text)
+		label := !priced && s.words <= 8
+		fee := label && pageFeeLabel.MatchString(s.text)
+		other := fee || label && !s.complete && !strings.HasSuffix(s.text, ":") && (pageFee.holds(s.text) || pageOld.holds(s.text))
+		for clue, found := range map[pageClue]bool{
+			clueNotice:     strings.Contains(lower, "use cookies") || strings.Contains(lower, "accept cookies") || strings.Contains(lower, "cookie settings") || strings.Contains(lower, "subscribe to"),
+			clueDenial:     pageDenial.MatchString(s.text),
+			clueDoubt:      pageDoubt.MatchString(s.text),
+			clueIsNot:      pageItIsNot.MatchString(s.text),
+			clueContrast:   pageContrast.MatchString(s.text),
+			clueCorrection: pageCorrection.MatchString(s.text),
+			clueBack:       pageBack.MatchString(s.text),
+			clueShort:      pageShort.MatchString(s.text),
+			clueActual:     pageActual.MatchString(s.text),
+			clueReplaces:   pageReplaces.MatchString(s.text),
+			cluePrice:      priced,
+			clueBattery:    pageBattery.value.MatchString(s.text),
+			clueLabel:      other || label && pagePriceLabel.MatchString(s.text),
+			clueOther:      other,
+			clueFee:        fee,
+		} {
+			if found {
+				s.clues |= clue
+			}
+		}
+	}
+	return s.clues&clues != 0
+}
+
+func (s *pageSentence) has(op operation) bool {
+	return op == price && s.is(cluePrice) || op == battery && s.is(clueBattery)
+}
+
+// barePrice reports whether a sentence is a price with or without its unit, and
+// nothing else.
+func (s *pageSentence) barePrice() bool {
+	return pageOnlyUnit.MatchString(pagePrice.value.ReplaceAllString(s.text, ""))
+}
+
+// passage returns the first and last sentence to quote for sentence i. It fails
+// when i is no evidence, or is too long to quote with all that it depends on.
+func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
+	fact := op == price || op == battery
+	if rows[i].is(clueNotice) || fact && !rows[i].has(op) || !fact && rows[i].words < 4 {
+		return 0, 0, false
+	}
+	from, to = i, i
+	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].is(clueNotice) && rows[from].leansOn(&rows[from-1], op); from-- {
+		size += len(rows[from-1].text)
+	}
+	if op == price && rows[from:i+1].quotable() {
+		if to, ok = rows.prices(from, i); !ok {
+			return 0, 0, false
+		}
+	}
+	to = rows.settle(to, op)
+	if !rows[from : to+1].quotable() {
+		return 0, 0, false
+	}
+	if op != summarize || !rows[to].complete {
+		return from, to, true
+	}
+	// A summary has a second statement if one follows directly.
+	statements := 0
+	for _, row := range rows[i : to+1] {
+		if row.words >= 4 {
+			statements++
+		}
+	}
+	next := to + 1
+	if statements > 1 || next == len(rows) || rows[next].words < 4 || rows[next].is(clueNotice) || rows[next].newLine && !rows[next].complete {
+		return from, to, true
+	}
+	if next = rows.settle(next, op); rows[from : next+1].quotable() {
+		to = next
+	}
+	return from, to, true
+}
+
+// prices returns the last sentence to quote with the price in i for the prices
+// and labels below it. A label between two prices may belong to either, so none
+// of them is quoted alone. It fails when the only label is that of a fee or an
+// old price, or when there are too many prices to sort out.
+func (rows pageText) prices(from, i int) (to int, ok bool) {
+	to = i
+	unnamed := rows.unnamed(from, i)
+	for range maxPageLook {
+		label := to + 1
+		for label < len(rows) && rows[label].terms && !rows[label].is(cluePrice) {
+			label++
+		}
+		next := label
+		for next <= label+1 && rows.labels(next) {
+			next++
+		}
+		switch {
+		case unnamed && next > label && next < len(rows) && rows[next].is(cluePrice) && rows.answers(next, next, price) != noAnswer:
+		case to == i:
+			if next = rows.laterPrice(i); next > i {
+				break
+			}
+			if !unnamed || !rows.labels(label) || !rows[label].is(clueOther) {
+				return i, true
+			}
+			return label, !rows[label].is(clueFee) || !rows[i].barePrice()
+		case unnamed && rows.labels(label): // "$120", "Original price", "$99", "Current price"
+			return label, true
+		default:
+			return to, true
+		}
+		if to = next; len(rows[to].text) > maxPageSentence {
+			return to, false
+		}
+		unnamed = unnamed && rows.unnamed(to, to)
+	}
+	return to, false
+}
+
+// laterPrice returns the current price right below the one in i, or i. A
+// crossed-out price is often above the current one, without words.
+func (rows pageText) laterPrice(i int) int {
+	bare := rows[i].barePrice()
+	for next := i + 1; next < len(rows) && next <= i+2 && !rows[next].is(clueNotice); next++ {
+		if rows[next].is(cluePrice) && (bare || pageNow.MatchString(rows[next].text)) && rows.answers(i+1, next, price) == clearAnswer {
+			return next
+		}
+	}
+	return i
+}
+
+// labels reports whether sentence i only names a price above or below it.
+func (rows pageText) labels(i int) bool {
+	return i < len(rows) && rows[i].is(clueLabel) && (i+1 == len(rows) || !pageNoCharge.MatchString(rows[i+1].text))
+}
+
+// unnamed reports whether sentence i, read from sentence "from" on, ends with a
+// price and no word before it says what it is.
+func (rows pageText) unnamed(from, i int) bool {
+	text := rows[from : i+1].join()
+	all := pagePrice.value.FindAllStringIndex(text, -1)
+	last := all[len(all)-1]
+	return (!rows[i].complete || rows[i].barePrice()) && pageOnlyUnit.MatchString(text[last[1]:]) && !pagePrice.before.MatchString(text[:last[0]])
+}
+
+// leansOn reports whether a sentence may mean something else without the one
+// before it.
+func (s *pageSentence) leansOn(before *pageSentence, op operation) bool {
+	if s.terms || strings.HasSuffix(before.text, "?") || strings.HasSuffix(before.text, ":") || before.is(clueDoubt) {
+		return true
+	}
+	if before.complete {
+		// "Shipping is not free. It costs $5."
+		if op == price && !s.newLine && pageIt.MatchString(s.text) && pageFeeIs.MatchString(before.text) {
+			return true
+		}
+		return s.is(clueContrast) || before.words < 4 && before.is(clueDenial) ||
+			s.complete && s.words < 4 && !s.has(op)
+	}
+	if !s.newLine || before.has(op) || op == price && pageFreeLabel.MatchString(before.text) {
+		return false
+	}
+	// "Shipping" above "Now $5".
+	if op == price && pageOnlyCues.MatchString(s.text) && (pageFee.holds(before.text) || pageOld.holds(before.text)) {
+		return true
+	}
+	// "Was" above "$120", or a sentence with a line break before its number.
+	first, _ := utf8.DecodeRuneInString(s.text)
+	number := !unicode.IsLetter(first)
+	switch op {
+	case price:
+		return s.has(op) && (number || s.barePrice())
+	case battery:
+		return s.has(op) && (number || !pageBatteryTopic.MatchString(s.text))
+	}
+	return number && before.is(clueDenial)
+}
+
+// settle returns the last of the sentences after i that change what it says.
+func (rows pageText) settle(i int, op operation) int {
+	claim, values, denied, jumped := i, 0, false, false
+	for size := 0; size <= maxPagePassage; {
+		denied = denied || rows[i].is(clueDenial|clueDoubt|clueCorrection)
+		to := i + 1
+		if !rows.continues(i, op) {
+			var value bool
+			if to, value = rows.correction(claim, i, denied, jumped, op); to == i {
+				return i
+			}
+			jumped = !value
+			if value { // which may be taken back in turn
+				if values++; values == maxPageLook {
+					return len(rows) - 1 // too much to sort out: all of the rest, if it fits
+				}
+				claim, denied = to, false
+			}
+		}
+		for ; i < to; i++ {
+			size += len(rows[i+1].text)
+		}
+	}
+	return i
+}
+
+// continues reports whether the sentence right after i changes what it says.
+func (rows pageText) continues(i int, op operation) bool {
+	if i+1 == len(rows) || rows[i+1].is(clueNotice) {
+		return false
+	}
+	next := &rows[i+1]
+	if next.terms || rows[i].terms && !rows[i].complete && !rows[i].is(cluePrice) && next.newLine && next.is(cluePrice) {
+		return true // "$9", "per month", "$90"
+	}
+	switch {
+	case strings.HasSuffix(rows[i].text, "?") || strings.HasSuffix(rows[i].text, ":") || next.is(clueDoubt|clueIsNot):
+		return true
+	case !next.complete && next.words < 4: // a heading
+		return false
+	}
+	return next.words < 4 && !next.newLine && !next.has(op) || // "Think again."
+		next.is(clueContrast|clueDenial)
+}
+
+// correction returns the sentence after i that takes back the value in claim, or
+// replaces it once it is denied. One other sentence may come before it. A notice
+// may too, although no quotation can then have both. Without one it returns i.
+func (rows pageText) correction(claim, i int, denied, jumped bool, op operation) (to int, value bool) {
+	if op != price && op != battery {
+		return i, false
+	}
+	others, heading := 0, false
+	for to = i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
+		next := &rows[to]
+		if next.is(clueNotice) {
+			continue
+		}
+		if next.has(op) && (denied || next.is(clueContrast|clueActual)) && next.replaces(&rows[claim]) &&
+			(!rows[i+1:to+1].quotable() || rows.answers(i+1, to, op) != noAnswer) {
+			return to, true
+		}
+		refers := next.has(op) || next.is(clueShort) || !heading && next.is(clueBack)
+		if !jumped && (next.is(clueCorrection) || next.is(clueDoubt) && (next.complete || refers) || next.is(clueDenial) && refers) {
+			return to, false
+		}
+		others++
+		heading = !next.complete && next.words < 4
+	}
+	return i, false
+}
+
+// replaces reports whether the value in a sentence is for the same thing as the
+// one in claim: it names nothing else, or starts with the same two words.
+func (s *pageSentence) replaces(claim *pageSentence) bool {
+	a, b := strings.SplitN(s.text, " ", 3), strings.SplitN(claim.text, " ", 3)
+	return s.is(clueReplaces) || len(a) == 3 && len(b) == 3 && strings.EqualFold(a[0]+" "+a[1], b[0]+" "+b[1])
+}
+
+func (rows pageText) quotable() bool {
+	size := len(rows) - 1
+	for _, row := range rows {
+		size += len(row.text)
+		if len(row.text) > maxPageSentence || size > maxPagePassage || row.is(clueNotice) {
+			return false
+		}
+	}
+	return true
+}
+
+func (rows pageText) join() string {
+	var text []string
+	for _, row := range rows {
+		text = append(text, row.text)
+	}
+	return strings.Join(text, " ")
+}
+
+// answers reports whether sentence i, read from sentence "from" on, says what op
+// asks for and not something like it.
+func (rows pageText) answers(from, i int, op operation) pageAnswer {
+	fact := pagePrice
+	switch op {
+	case price:
+	case battery:
+		fact = pageBattery
+	default:
+		return clearAnswer
+	}
+	text := rows[from : i+1].join()
+	wraps := slices.ContainsFunc(rows[from:i+1], func(row pageSentence) bool { return row.wraps })
+	best, this, end, fee := noAnswer, clearAnswer, 0, false
+	for _, m := range fact.value.FindAllStringIndex(text, -1) {
+		if lead := text[end:m[0]]; end == 0 || !pageRange.MatchString(lead) {
+			this = clearAnswer
+			if words := fact.before.FindAllStringSubmatchIndex(lead, -1); words != nil {
+				last := words[len(words)-1]
+				if last[2] >= 0 {
+					this = noAnswer
+				} else if len(last) > 4 && last[4] >= 0 {
+					this = likelyAnswer
+				}
+			}
+			fee = op == price && (pageFee.holds(lead) || fee && pageSameSubject.MatchString(lead))
+			if fee || op == price && (pageOld.holds(lead) || pageOnce.holds(lead)) {
+				this = noAnswer
+			}
+		}
+		end = m[1]
+		if after := fact.after.FindStringIndex(text[end:]); after != nil && (op != price || !pageCounts(text[m[0]:end], text[end:], wraps)) {
+			end += after[1] // "$5 shipping, $99 keyboard"
+		} else if m[0] >= len(text)-len(rows[i].text) && this > best {
+			best = this
+		}
+	}
+	return best
+}
