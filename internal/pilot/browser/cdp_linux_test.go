@@ -286,6 +286,26 @@ func TestCancellationWinsOverAReply(t *testing.T) {
 	}
 }
 
+// shut wakes callers before it closes the pipe. A waiting post can get its
+// turn in between, and a caller that woke up can already make another call.
+func TestClosingBeforeThePipeCloses(t *testing.T) {
+	p := openPipes(t)
+	first := make(chan struct{})
+	c := &conn{w: p.w, last: first, done: make(chan struct{}),
+		posts: make(chan struct{}, 1), pending: map[int]chan message{}}
+	c.post("", "Test.waiting", nil)
+	close(c.done)
+	close(first)
+	allSlotsFree(t, c)
+	if err := receive(t, start(t.Context(), c, "Test.after")); !errors.Is(err, ErrClosed) {
+		t.Errorf("later call: %v", err)
+	}
+	p.w.Close()
+	if rest, err := io.ReadAll(p.in); err != nil || len(rest) != 0 {
+		t.Errorf("sent %q after closing: %v", rest, err)
+	}
+}
+
 func TestClosingEndsEveryCall(t *testing.T) {
 	for name, closing := range map[string]func(*conn, *peer){
 		"peer": func(_ *conn, p *peer) { p.out.Close() },
