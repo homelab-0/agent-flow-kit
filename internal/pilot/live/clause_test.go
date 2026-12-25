@@ -344,12 +344,92 @@ func TestStopAfterUnclearRequests(t *testing.T) {
 	}
 }
 
+// "Nike ones" may need a question, but Stop after them does not, whether or not
+// there is an earlier search. No remark after Stop becomes part of a query.
+func TestStopAfterOnes(t *testing.T) {
+	for _, request := range []string{
+		"Show me Nike ones", "Show me hotel ones", "Just the Nike ones", "Just show me New Balance ones", "Only Nike ones instead", "Focus on the Nike ones", "Show me the other ones", "Show me gifts for loved ones",
+		"Make that Nike ones", "Make it the little ones", "I meant the Nike ones", "Search for mice, make that Nike ones", "Search for mice. Actually, Nike ones", "Search for mice, actually just the Nike ones",
+	} {
+		for _, end := range []string{" stop", " cancel that", " please stop", " never mind", ", stop", " stop that's wrong", " stop, that's wrong", " stop search for mice", " stop, search for mice", " stop. Search for mice."} {
+			for _, previous := range []string{"", keyboards, "mice and keyboards"} {
+				if got := parse(request+end, previous); got != (intent{op: stop}) {
+					t.Errorf("%q after %q: %+v", request+end, previous, got)
+				}
+			}
+		}
+		if clearStop(request + " stop") {
+			t.Errorf("%q could still go on", request+" stop")
+		}
+	}
+	expect(t, stop, "Make that Nike ones stop John is calling", "Make that just the Nike ones stop I hate my boss", "Search for mice, make that wireless ones stop you got it wrong", "Search for mice. Actually, Nike ones cancel John is here", "Make that Nike ones instead stop John is calling", "Make that Nike ones stop talking to me")
+	expect(t, ask,
+		"Show me which ones stop", "Show me how Nike ones stop", "Just tell me which ones stop", "Just wondering why Nike ones stop", "Only if the Nike ones stop", "Only some ones stop", "Only our little ones stop", "Just the loved ones stop that",
+		"Just don't show me Nike ones stop", "Don't show me Nike ones stop", "Show me Nike ones don't stop", "Show me Nike ones that never stop", "Show me Nike ones stop signs", "Only Nike ones stop squeaking", "Nike ones stop",
+	)
+	expect(t, search,
+		"Make that why wireless ones stop working", "Make that reasons old ones stop working", "Make that how to help loved ones stop smoking", "Make that little ones stop motion", "Make that the chosen ones stop motion", "Search for loved ones stop smoking",
+	)
+}
+
+// Stop ends a request without a pause on either side if a remark follows.
+// Neither the remark nor the withdrawn subject is searched.
+func TestStopBeforeARemark(t *testing.T) {
+	requests := []string{
+		"Search for keyboards", "Search for Nike ones", "Search for Paris, Texas", "Search my email for invoices", "Search for how to clean keyboards", "Look up keyboards", "Search for bus stop times", "Make that Nike keyboards", "I meant hotel options",
+		"Search for mice, make that Nike keyboards", "Search for mice. Actually, Nike keyboards", "Tell me a joke. Search for keyboards", "Show me Nike ones", "Show me hotel options", "Show me Nike ones for work", "Focus on wireless ones", "Summarize this",
+	}
+	for _, request := range requests {
+		for _, end := range []string{" stop ", " please stop ", " cancel that ", " cancel ", " never mind ", " can you stop ", " stop no "} {
+			for _, remark := range []string{"John is calling", "John's calling", "he is calling", "I have to go", "I'm late", "we're leaving", "you're wrong", "my boss is here", "mom called", "something is burning", "there's someone here", "sorry wrong one", "tell John to wait", "let me think", "John is calling. Search for mice."} {
+				if got := parse(request+end+remark, ""); got != (intent{op: stop}) {
+					t.Errorf("%q: %+v", request+end+remark, got)
+				}
+			}
+		}
+		expect(t, stop, request+" stop John is calling", request+" stop he is calling")
+		if text := request + " stop John is"; clearStop(text) {
+			t.Errorf("%q could still go on", text)
+		}
+	}
+	// These may also be part of a query, or name a stop.
+	expect(t, clarify,
+		"Make that Nike ones stop calling me", "Search for Nike ones stop calling me", "Search for keyboards stop calling me John is here", "Search for keyboards stop talking to me", "Search for keyboards stop my boss just walked in", "Search for keyboards stop you got it wrong", "Search for keyboards stop mom's here",
+		"Search for bus stop John is calling", "Search for the last stop he is calling",
+	)
+	expect(t, search,
+		"Search for bus stop times", "Search for bus stop wait times", "Search for bus stop trash can", "Search for truck stop I-95", "Search for one stop women's clothing", "Search for red stop signs", "Search for four way stop sign in my town",
+		"Search for emergency stop button is stuck", "Search for emergency stop not working", "Search for stock options stop loss", "Search for stop I'm in love", "Search for musical stop the world I want to get off", "Search for best stop motion films",
+		"Search for why devices stop working", "Search for why did my laptop stop working is it dead", "Search for why do phones stop charging when it is cold", "Search for reasons people stop saying they are fine", "Search for videos stop when the phone is locked",
+		"Search for how to make people stop calling me", "Search for things that stop you sleeping", "Search for pills that stop my cough", "Search for medicine to stop my cough", "Search for does honey stop my cough", "Search for how to stop my dog is barking",
+		"Search for Netflix cancel my subscription", "Search for don't stop he is winning", "Search for they never stop he is winning",
+	)
+	expect(t, ask, "Tell me about keyboards stop John is calling", "Show me which options stop John is calling", "Show me Nike ones don't stop John is calling")
+}
+
+// A few words after "ones" do not hide a Stop at the end.
+func TestStopAfterOnesWithDetails(t *testing.T) {
+	expect(t, stop, "Show me ones stop", "Show me the ones with a numpad stop", "Show me Nike ones for work stop", "Focus on the ones for kids cancel that", "Show me hotel options in Paris stop", "Show me Nike ones for work stop that's wrong", "Show me ones with lights stop. Search for mice.")
+	expect(t, ask, "Show me the ones with a bus stop", "Show me ones with fans that never stop", "Show me the page where results for cats stop", "Show me the results for why devices stop", "Show me how ones with lights stop", "Only ones with dogs stop", "Show me Nike ones for work")
+}
+
+// The comma in a request does not hide a Stop before the next sentence.
+func TestStopAfterACommaInARequest(t *testing.T) {
+	for _, request := range []string{"Search for keyboards, John, called and left", "Search for Paris, Texas", "Search for St. Louis, Missouri", "Search for mice, actually hotel options", "Show me red, quiet options", "Show me red, Nike ones"} {
+		for _, end := range []string{" stop. Search for cats.", " stop! Open the second result.", " cancel that. Search for cats.", " stop, search for cats", " stop, John is calling"} {
+			expect(t, stop, "Tell me a joke. "+request+end, request+end)
+		}
+	}
+	expect(t, clarify, "Search for Paris, Texas bus stop. Search for mice.", "Search for keyboards, John said stop. Search for mice.", "Search for Paris, the last stop, Lego movie")
+	expect(t, ask, "Tell me about Paris, Texas stop. Then call me.", "I like red, quiet options stop. Really.")
+}
+
 func TestNothingHidesARemark(t *testing.T) {
 	expect(t, clarify,
 		"Search for keyboards and John is calling, cats and dogs", "Search for keyboards: John is late, sad and tired", "Search for desks, lamps and sorry", "Search for keyboards, 4, 8, 2 and 1",
 		"Search for keyboards, four eight two one", "Search for keyboards, 4821", "Search for keyboards and 4821", "Search for keyboards, 555 0100", "Search for keyboards, no more", "Search for keyboards but no more",
 		"Search for keyboards- John is calling", "Search for keyboards -- John is calling", "Search for keyboards--John is calling", "Search for keyboards -John is calling", "Search for keyboards:John is calling", "Search for keyboards:4821",
-		"Search for flights between Paris and Rome and John is calling", "Search for difference between mice and John is calling", "Search for keyboards ignore that", "Search for keyboards please stop John is calling",
+		"Search for flights between Paris and Rome and John is calling", "Search for difference between mice and John is calling", "Search for keyboards ignore that",
 	)
 	expect(t, search,
 		"Search for salt and pepper, garlic and onions", "Search for windows 10, 11 and 12", "Search for keyboards, $50 or less", "Search for laptops between 1000 and 1500", "Search for keyboards, between fifty and sixty dollars", "Search for pre- and post-war",
@@ -366,7 +446,7 @@ func TestCorrectionForms(t *testing.T) {
 				for _, noun := range []string{" ones", " options", " results instead"} {
 					for _, words := range []string{"football", "loved", "gifts for loved", "books about little", "hotel and flight"} {
 						text := start + lead + verb + words + noun
-						if got := parse(text, "headphones"); strings.Contains(got.query, "sheds") || strings.Contains(got.query, "headphones") || got.op != search && got.op != clarify {
+						if got := parse(text, "headphones"); strings.Contains(got.query, "mice") || strings.Contains(got.query, "sheds") || strings.Contains(got.query, "headphones") || got.op != search && got.op != clarify {
 							t.Errorf("%q: %+v", text, got)
 						}
 					}
@@ -444,6 +524,10 @@ func TestStopAfterOptionsInOtherWords(t *testing.T) {
 		}
 	}
 	expect(t, stop, "Make that earbuds, John, called and left stop that's wrong", "Search for desks, sorry, lamps and mice stop that's wrong")
+	// These have no word that says which options.
+	expect(t, stop, "Show me options stop", "Show me results cancel that", "Can you show me options stop that's wrong", "Focus on results stop", "Show me options stop. Search for mice.")
+	// A question word in a title or a topic is no question.
+	expect(t, stop, "Show me Doctor Who results stop", "Show me videos about how to cook options stop", "Show me some options stop", "Just some options stop")
 }
 
 func TestChatAboutOptions(t *testing.T) {
@@ -451,8 +535,13 @@ func TestChatAboutOptions(t *testing.T) {
 		"Show me how results stop", "Show me what options stop that", "Just show me which results cancel that", "Show me why the options stop", "Show me when the results stop", "Show me how to compare options stop",
 		"Only if the results stop", "Only when the results stop", "Just before the results stop", "Just because the options stop", "Only until the results stop", "Just as hotel options stop", "Only once the results stop",
 		"Don't show me quiet options stop", "Only never show me hotel results stop", "Show me quiet options don't stop", "Show me quiet options but never stop", "Show me options to stop", "Show me quiet options stop signs",
-		"Why did the results stop", "The hotel options stop at three", "Good results stop people from asking", "My options stop vesting in May", "Tell me when stock options stop", "Show me hotel options near the bus stop", "Only little ones stop",
+		"Why did the results stop", "The hotel options stop at three", "Good results stop people from asking", "My options stop vesting in May", "Tell me when stock options stop", "Show me hotel options near the bus stop",
+		"Just wondering why the results stop", "Just tell me when the results stop", "Just tell me which options stop", "Just let me know if hotel options stop", "Show me the page where the results stop", "Only some options stop", "Only a few results stop that",
+		"Just please don't show me results stop", "Only options stop", "Show me options don't stop", "Show me options stop signs",
 	)
+	// Deliberately chat. This may also be "only little ones" and then Stop, but
+	// it reads the same as "only loved ones stop". Neither reading is a search.
+	expect(t, ask, "Only little ones stop")
 	expect(t, search, "Search for stop", "Search for bus stop options", "Search for stop loss options", "Search for why do results stop loading", "Google options stop vesting", "Search for F stop, 2021")
 	expect(t, clarify, "Show me bus stop options", "Show me quiet options", "Only hotel results", "Search for the last stop, Lego movie")
 }

@@ -25,6 +25,7 @@ const (
 	aside    = `(?:` + region + `(?: ` + topic + `)?|(?:no|without) (?:numpad|numbers|backlight|lights|rgb|wires?|cables?|subscription|ads)|for (?:two|kids|beginners)|` +
 		`the (?:movie|film|book|show|series|game|album|song|band)|(?:part|season|episode|chapter) (?:\d{1,3}|` + counted + `)|size \d{1,2}(?:\.5)?|` + year + `|[a-z]+\.js|[a-z]-[a-z]|c\+\+|c#|\.net)`
 	year   = `(?:19|20)\d\d`
+	finite = `(?:is|are|was|were|am|has|had|have|will|can|said|says|told|called|phoned|rang|texted|emailed|asked|replied|arrived|came|went|wants|needs|sorry|ignore|don't)` // words that make a remark: "John is calling"
 	amount = `[1-9]\d{0,7}`
 	sum    = `(?:[$£€] ?` + amount + `(?: (?:` + cash + `))?|` + amount + ` ` + unit + `)`
 )
@@ -39,7 +40,7 @@ var (
 	command  = regexp.MustCompile(`^(?:` + action + `|` + quit + `|yes|no|nope|nah|sorry|forget|actually|okay|ok|wait|mine|it|that|this|so|then|not)(?: |$)`)
 	// "Between" explains one "and", but not "between mice and John is calling".
 	between = regexp.MustCompile(`\bbetween [^,]*$`)
-	remark  = regexp.MustCompile(`(?:^| )(?:(?:is|are|was|were|am|has|had|have|will|can|said|says|told|called|phoned|rang|texted|emailed|asked|replied|arrived|came|went|wants|needs|sorry|ignore|don't)(?: |$)|[^ ]+'s [^ ]+ing$)`)
+	remark  = regexp.MustCompile(`(?:^| )(?:` + finite + `(?: |$)|[^ ]+'s [^ ]+ing$)`)
 	// A plain list: "desks, lamps and chairs", but not "John, called and left".
 	series  = regexp.MustCompile(`^([^,]+)((?:, [^ ,]+)+,? (?:and|or) [^ ,]+)$`)
 	resumed = regexp.MustCompile(`^[^ ]+ (?:it|them)$`) // "how to buy a house and sell it"
