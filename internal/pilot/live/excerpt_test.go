@@ -679,9 +679,9 @@ func TestExcerptCountLayouts(t *testing.T) {
 // What follows an amount is read up to the number and the words that matter,
 // however many numbers there are.
 func TestExcerptReadsFewNumbersAfterAnAmount(t *testing.T) {
-	for _, pattern := range []*regexp.Regexp{pagePrice.after, pageNumberNext, pageNewClause, pageClauseFee, pageCount} {
-		for _, part := range []string{" 25", ". 25", " 250.00", "z"} {
-			text := strings.NewReader(strings.Repeat(part, 4096))
+	for _, pattern := range []*regexp.Regexp{pagePrice.after, pageNumberNext, pageNewClause, pageNextNumber, pageCount, pageCountedThings, pageCentsOnly, pageCentsOrCount, pageMoreStock} {
+		for _, part := range []string{" 25", ". 25", " 250.00", "z", " more at our z", " more for z", " off z", " shipping z"} {
+			text := strings.NewReader(part + strings.Repeat(part[len(part)-1:], 64) + strings.Repeat(part, 4096))
 			size := text.Len()
 			pattern.FindReaderIndex(text)
 			if read := size - text.Len(); read > 64 {
@@ -689,4 +689,115 @@ func TestExcerptReadsFewNumbersAfterAnAmount(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The first statement after a notice may deny something and still say what that
+// is. One that leaves it to the text above the notice is not quoted.
+func TestExcerptAfterANotice(t *testing.T) {
+	const cookies, mail = "We use cookies on this website.\n", "Subscribe to our weekly mail.\n"
+	const claim, end = "This cable is safe to touch.\n", "The box is made of paper."
+	for _, page := range []string{
+		"The idea that fish never sleep is a common myth. Fish do rest at night.", "Nobody knows who wrote this book.", "The store has never been this busy. Sales rose by half in May.",
+		"The belief that the earth is flat is wrong. It is round.", "It is a common myth that fish never sleep. Fish do rest at night.", "It isn't true that the lake is deep. A child can stand in it.", "The story of Atlantis is a myth.", "This store has never been this busy. Sales rose by half in May.",
+		"Many old maps are wrong. This one is from 1820.", "However, no one knows who built that bridge.", "The store says it has never been this busy.", "We have never seen a winter like this one.", "The line has never been this long.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{"cookies: " + page, cookies + page, summarize, page},
+			{"mail: " + page, mail + page + "\nMenu", summarize, page},
+			{"no notice: " + page, page, summarize, page},
+		})
+	}
+	for _, denial := range []string{
+		"That is not true.", "But that is not true at all.", "It is not.", "This is false.", "This isn't correct.", "Not true at all.", "Completely and utterly false.", "Not the case at all.", "None of it was ever true.", "Nothing about this is true.",
+		"This claim is false.", "The advice is dangerously wrong for most cables.", "The label isn't correct.", "The claim that was made above is false.", "The claim that it is safe is wrong.", "The claim of the seller is false.", "Nobody should believe that claim.", "Nobody should believe this story.", "Nobody can trust it.",
+		"We checked the facts, and it is wrong.", "Experts say that is not true.", "It is not true that it is safe.", "We were wrong about the cable.", "That offer has ended.", "Do not believe this.",
+		"The above is not true.", "None of the above is true.", "The previous sentence is false.", "Claims like that are false.", "Every one of these claims is false.", "What we said about the cable is not true.", "Neither statement is correct.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{"alone: " + denial, cookies + denial, summarize, noPassage},
+			{"after a claim: " + denial, claim + cookies + denial, summarize, noPassage},
+			{"before a fact: " + denial, claim + mail + denial + "\nMenu\n" + end, summarize, end},
+			{"too long: " + denial, claim + cookies + strings.TrimRight(denial, ".") + ", as we" + strings.Repeat(" really", 45) + " know, and that is not true.", summarize, noPassage},
+			{"no notice: " + denial, claim + "We checked the facts. " + denial, summarize, strings.TrimSpace(claim) + " We checked the facts. " + denial},
+		})
+	}
+	const opening = "The idea that fish never sleep is a common myth"
+	long := opening + strings.Repeat(" today", 42) // 299 bytes
+	checkExcerpts(t, []excerptCase{
+		{"300 bytes", cookies + long + ".", summarize, long + "."},
+		{"301 bytes", cookies + long + "s. Fish do rest at night.", summarize, noPassage},
+		{"short", cookies + "Kestrel is wrong. However, the lake is deep in the north.", summarize, noPassage},
+		{"taken back in turn", cookies + opening + ". We checked the facts. That is not true. " + end, summarize, opening + ". We checked the facts. That is not true."},
+		{"taken back after another notice", cookies + opening + ".\n" + mail + "That is not true.", summarize, noPassage},
+		{"about the claim above", claim + cookies + "The idea that this cable is safe is a common myth.", summarize, "The idea that this cable is safe is a common myth."},
+	})
+}
+
+// A legal footer is neither what the page says nor takes that back, unless the
+// page is about copying.
+func TestExcerptLeavesOutALegalFooter(t *testing.T) {
+	const museum, door, mail, cookies = "The museum opens at nine every day.", " Tickets are sold at the door.", "\nSubscribe to our weekly mail.\n", "\nAccept cookies\n"
+	for _, footer := range []string{
+		"Do not reproduce this content.", "No part of it may be used without permission. You cannot copy this.", "You may not copy or redistribute these photos without written consent.", "No part of this website may be reproduced in any form.", "Our articles can't be copied or republished.", "Please don't copy any part of this page.",
+	} {
+		for _, between := range []string{mail, cookies} {
+			checkExcerpts(t, []excerptCase{
+				{"one: " + footer, museum + between + footer, summarize, museum},
+				{"two: " + footer, museum + door + between + footer, summarize, museum + door},
+				{"above: " + footer, strings.TrimSpace(between) + "\n" + footer + "\n" + museum, summarize, museum},
+				{"taken back later: " + footer, museum + between + footer + cookies + "That is not true.", summarize, noPassage},
+			})
+			if got := excerpt(museum+between+footer+" That is not true.", summarize); strings.Contains(got, "museum") {
+				t.Errorf("%q lost its denial", got)
+			}
+		}
+	}
+	for _, page := range []string{ // the first sentence is not quoted without the last one
+		"You may copy this article freely.\nAccept cookies\nDo not reproduce this content.", "Anyone can use these photos for free.\nAccept cookies\nDo not reproduce this content.", "These photos are free.\nAccept cookies\nDo not reproduce these photos.", "You can copy this key at home.\nAccept cookies\nYou cannot copy this.",
+	} {
+		checkExcerpts(t, []excerptCase{{page, page, summarize, noPassage}})
+	}
+	checkExcerpts(t, []excerptCase{
+		{"no notice", museum + "\nDo not reproduce this content.", summarize, museum},
+		{"taken back, no notice", museum + " Do not reproduce this content. That is not true.", summarize, museum + " Do not reproduce this content. That is not true."},
+		{"contrast", museum + " Do not reproduce this content. However, that has changed.", summarize, museum + " Do not reproduce this content. However, that has changed."},
+		{"about its subject", "Visitors may walk in the lab at night. No part of it may be used without permission.", summarize, "Visitors may walk in the lab at night. No part of it may be used without permission."},
+		{"about copying", "Do not copy this article. You may copy the photos.", summarize, "Do not copy this article. You may copy the photos."},
+		{"another denial", museum + mail + "Nobody may enter without permission. It is a rule.", summarize, museum},
+		{"only a footer", "Do not reproduce this content.", summarize, noPassage},
+	})
+}
+
+// A number after an amount and a stop is the cents of a fee, a saving or an old
+// price when the words after it say so.
+func TestExcerptTellsCentsFromACountOnTheSameLine(t *testing.T) {
+	for _, line := range []string{
+		"$5. 99 off", "$5, 99 off", "Get $5 . 99 off today", "$199. 99 off", "$5. 99 off the list price", "$5. 99 coupon", "$5. 99 discount code", "$5. 99 credit", "$5. 99 cashback", "$5 . 99 minimum", "$20. 95 gift card", "$1, 299 off", "$99 . 20 off", "$20. 25 off", "$99.\n20 off",
+		"$5. 99 shipping on all orders", "$5. 99 shipping in the US", "$5. 99 shipping within Canada", "$25. 10 shipping on all orders", "$5. 99 shipping this week", "$5. 99 delivery with Prime", "$1, 299 shipping on all orders", "5 €. 99 shipping on all orders", "€5, 99 express shipping worldwide", "$5. 99 return fee",
+		"$119. 99 list price", "$120. 50 MSRP", "$120. 99 previously.", "$120. 99 last week.", "$5. 99 million raised", "$5 99 million raised", "$99 25 million in sales",
+		"Add $5. 99 more for free shipping", "Add $25. 10 more for free shipping", "$5. 99 more to get free delivery", "$5 99 more gets you free shipping", "Only $5 99 more unlocks free shipping", "$5. 99 more than the mouse", "$5. 99 more on orders under $35", "$5 99 more at our Boston store",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, noPrice},
+			{line + " then the price", line + "\nKestrel keyboard $99", price, "Kestrel keyboard $99"},
+			{line + " and a sentence", "Kestrel\n\n" + line + "\nThe price is $79 a month. Requires a two-year contract.", price, "The price is $79 a month. Requires a two-year contract."},
+		})
+	}
+	for _, line := range []string{
+		"$99. 30 more in stock.", "Kestrel $99. 30 more in stock with free shipping.", "Kestrel $5. 99 more in stock.", "Kestrel $20. 99 gift cards left.", "Kestrel $5. 99 delivery slots left.", "Kestrel $5. 99 discount codes left.", "Kestrel $5. 99 off the line today.", "Kestrel $99. 30 shipping today.", "Kestrel $99. 20 off with code.", "Kestrel ninety-nine dollars. 20 off with code.",
+		"Kestrel keyboard $99 30 more on the way", "Kestrel keyboard $99 30 more at our Boston store", "Get the\n2-pack for $99. 24 delivery slots left.", "Get the\n2-pack for $99. 30 more in stock.", "Kestrel $99. 25 million sold.", "Kestrel $5. 99 off-white keyboards left.", "Kestrel $99. 24 delivery slots left for\n3 days.",
+		// Cents, units, conditions and corrections stay with the price.
+		"Kestrel $9. 99 per month", "Kestrel $9. 99 a month with a two-year contract", "Kestrel $5. 99", "Kestrel $99. 30 more in stock. Requires a two-year contract.", "Kestrel $99. 30 more in stock. That is wrong. It costs $199.", "It does not cost $99. 30 more in stock.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, plain(line)},
+			{line + " then another price", line + "\nMouse $20", price, plain(line)},
+		})
+	}
+	// Only a line break next to the amount puts its cents on another line.
+	checkExcerpts(t, []excerptCase{
+		{"break next to the amount", "Get the\n2-pack with $5.\n99 shipping today\nMouse $20", price, "Mouse $20"},
+		{"break next to the amount in a later sentence", "Is it in stock? Kestrel $99.\n20 off\nMouse $20", price, "Mouse $20"},
+		{"break in the sentence before", "Is the\n2-pack in stock? Kestrel $99. 24 delivery slots left.", price, "Is the 2-pack in stock? Kestrel $99. 24 delivery slots left."},
+	})
 }

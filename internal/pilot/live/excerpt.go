@@ -21,11 +21,12 @@ const (
 type pageSentence struct {
 	text     string
 	words    int
-	newLine  bool // starts a line
-	complete bool // ends like a sentence
-	wraps    bool // has a line break before a number
-	terms    bool // goes on with the price above it
-	known    bool // clues are set
+	newLine  bool  // starts a line
+	complete bool  // ends like a sentence
+	wraps    []int // where a number starts a line
+	terms    bool  // goes on with the price above it
+	footer   bool  // only forbids copying the page
+	known    bool  // clues are set
 	clues    pageClue
 }
 
@@ -118,23 +119,73 @@ var (
 	pageNumberNext = regexp.MustCompile(`^ ?[.,]? ?\d`)
 	pageHasCents   = regexp.MustCompile(`[.,]\d{1,2}\D*$`)
 	// "$99. 30 more", but not "$5. 99 shipping". No count starts with a zero.
-	pageNewClause = regexp.MustCompile(`^ ?[.,] [1-9]\d{1,2} `)
-	pageClauseFee = regexp.MustCompile(`(?i)^ ?[.,] \d{2}(?: (?:for|in))?` + pageKinds + ` ` + pageFees + `(?: (?:to|for|per|and|is|applies|costs?|fees?|charges?)\b|[^\w ]|$)`)
-	// "$99 25 more in stock". With the group it is money: "$5 99 more for shipping".
-	pageCount = regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,2}? ?[.,]? ?[1-9](?:\d{1,2}(?:` + pageKinds + ` cards\b| more (?:((?:for|to|than|per|an?|each|every|monthly|if|when|with|and|or|on|at|before|until|in ` + pageFees + `)\b)|\w))|\d [mb]illion\b)`)
+	pageNewClause  = regexp.MustCompile(`^ ?[.,] [1-9]\d{1,2} `)
+	pageNextNumber = regexp.MustCompile(`^(?:( [.,])|[.,])? ?([1-9]\d{1,2})\b`)
+	// "$99 25 more in stock". With a group it is money: "$5 99 more for shipping".
+	pageCount = regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,2}? ?[.,]? ?[1-9](?:\d{1,2}(?:` + pageKinds + ` cards\b| more (?:((?:for|to|than|per|an?|each|every|monthly|if|when|with|and|or|on|at|before|until|in ` + pageFees + `)\b)|\w))|\d [mb]illion\b( ` + pageRaised + `\b)?)`)
+)
+
+const pageRaised = `(?:raised|in (?:sales|revenue|funding|funds|profits?|damages|debt)|budget|deal|lawsuit|settlement|valuation)`
+
+// What the words after a number make of it, when an amount and perhaps a stop
+// come before it.
+var (
+	// Things that are counted, whatever their first word.
+	pageCountedThings = regexp.MustCompile(`(?i)^` + pageKinds + ` (?:` + pageFees + `|discount|coupon|voucher|credit|cashback|gift|off the) (?:time )?(?:slots|windows|labels|codes|cards|options|boxes|bags|vans|trucks|drivers|partners|points|spots|locations|notes|tokens|line|shelf|press)\b`)
+	// A fee or an old price, which nobody counts.
+	pageCentsOnly = regexp.MustCompile(`(?i)^(?:(?: (?:for|in))?` + pageKinds + ` ` + pageFees + `(?: (?:to|for|per|and|or|is|applies|costs?|fees?|charges?|on|in|within|with|at|across|via|by|anywhere|worldwide|nationwide|only|extra|when|if|over|under|included)\b|[^\w -]|$)` +
+		`| (?:list price|rrp|msrp)\b| (?:before|previously|originally)(?:[.,;!)]|$))`)
+	// A fee, a saving or a sum of money, or else a count next to the price:
+	// "$5. 99 off", "$99. 20 off with code".
+	pageCentsOrCount = regexp.MustCompile(`(?i)^(?:(?: (?:for|in))?` + pageKinds + ` (?:` + pageFees + `|off|cashback|discount|rebate|savings?|coupon|voucher|cards?|credit|minimum)(?:[^\w-]|$)| last (?:week|month|year)\b| \w?illion ` + pageRaised + `\b` +
+		`| more (?:than|per|each|on orders)\b| more (?:(?:to|and|will|that) )?(?:for|gets?|unlocks?|earns?|qualif(?:y|ies) for|until|towards?|reach(?:es)?)(?: (?:you|your|this|us))?(?: [\w-]{1,20})? free (?:shipping|delivery|returns?)\b)`)
+	// "$99 30 more on the way", "$99 30 more at our Boston store".
+	pageMoreStock = regexp.MustCompile(`(?i)^ more (?:on (?:the way|order|hand|display|(?:the |our )?shelves)|at (?:the|our) (?:[\w-]{1,20} ){0,2}(?:stores?|shops?|warehouses?|branch(?:es)?))\b`)
+	pageAdd       = regexp.MustCompile(`(?i)\badd(?: (?:only|just|another))? $`)
 )
 
 // pageCounts reports whether rest, the text after an amount, starts with a count.
-// Only a line break puts cents after a stop and a space.
-func pageCounts(amount, rest string, wraps bool) bool {
+// lead is what comes before the amount. Only a line break right after an amount
+// and its stop puts cents there.
+func pageCounts(lead, amount, rest string, wrapped bool) bool {
 	if !pageNumberNext.MatchString(rest) {
 		return false
 	}
-	if pageHasCents.MatchString(amount) || !wraps && pageNewClause.MatchString(rest) && !pageClauseFee.MatchString(rest) {
+	if pageHasCents.MatchString(amount) {
 		return true
 	}
+	if next := pageNextNumber.FindStringSubmatch(rest); next != nil {
+		tail, clause := rest[len(next[0]):], !wrapped && pageNewClause.MatchString(rest)
+		cents := next[1] != "" || pageAdd.MatchString(lead) || pageLikeCents(amount, next[2])
+		switch {
+		case pageCountedThings.MatchString(tail):
+			if clause {
+				return true
+			}
+		case clause && pageCentsOnly.MatchString(tail) || cents && pageCentsOrCount.MatchString(tail):
+			return false
+		case clause || !cents && pageMoreStock.MatchString(tail):
+			return true
+		}
+	}
 	count := pageCount.FindStringSubmatchIndex(rest)
-	return count != nil && count[2] < 0
+	return count != nil && count[2] < 0 && count[4] < 0
+}
+
+// pageLikeCents reports whether number looks like the cents or the thousands of
+// amount: it is a usual ending, or too much to be taken off that price.
+func pageLikeCents(amount, number string) bool {
+	digits := strings.Map(func(r rune) rune {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		return r
+	}, amount)
+	if digits == "" {
+		return false // "ninety-nine dollars"
+	}
+	digits = strings.TrimLeft(digits, "0")
+	return number == "99" || number == "95" || len(number) > len(digits) || len(number) == len(digits) && number >= digits
 }
 
 // Prices that are broken over several lines.
@@ -204,10 +255,21 @@ func (s pageSubject) holds(lead string) bool {
 
 // Parts of the pattern for a sentence that takes back another one.
 const (
-	pageNot   = `(?:\b(?:not|never|cannot|none|neither|nor|hardly|no longer|nobody|no one|nothing)\b|n['’]t\b)`
-	pageLead  = `^\W*(?:(?:but|no|and|yet|well|so|actually|sadly|however|unfortunately|in (?:fact|reality|practice))\W+)*`
-	pageEnds  = `(?: (?:at all|either|really|now|yet|so|any ?more))?\W*$`
-	pageWrong = `(?:false|untrue|incorrect|wrong|misleading|mistaken|debunked|outdated|not (?:true|so))`
+	pageNot     = `(?:\b(?:not|never|cannot|none|neither|nor|hardly|no longer|nobody|no one|nothing)\b|n['’]t\b)`
+	pageLead    = `^\W*(?:(?:but|no|and|yet|well|so|actually|sadly|however|unfortunately|in (?:fact|reality|practice))\W+)*`
+	pageEnds    = `(?: (?:at all|either|really|now|yet|so|any ?more))?\W*$`
+	pageWrong   = `(?:false|untrue|incorrect|wrong|misleading|mistaken|debunked|outdated|not (?:true|so))`
+	pageAux     = `(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|proved|turned)`
+	pageVerdict = `(?:` + pageWrong + `|(?:true|correct|right|accurate|the case|myth|hoax|rumou?r|lie)\b)`
+	// What somebody said, or where it is written.
+	pageSaid = `(?:claims?|advice|statements?|stor(?:y|ies)|reports?|rumou?rs?|myths?|ideas?|beliefs?|notions?|theor(?:y|ies)|assumptions?|answers?|labels?|box|headlines?|sentences?|paragraphs?|texts?|lines?|articles?|numbers?|figures?|estimates?|information|instructions?|warnings?|quotes?|descriptions?|sellers?|makers?|manufacturers?|authors?|offers?|deals?)`
+)
+
+// Parts of the pattern for a legal footer.
+const (
+	pageCopy      = `(?:cop(?:y|ied)|reproduced?|republish(?:ed)?|(?:re)?distributed?|repost(?:ed)?|duplicated?)`
+	pageContent   = `(?:contents?|web ?(?:sites?|pages?)|site|pages?|articles?|texts?|materials?|publications?|images?|photos?|photographs?)`
+	pageRightsEnd = `(?: (?:in any|in whole|in part|without|elsewhere|for commercial|on other)\b.*)?\W*$`
 )
 
 var (
@@ -238,6 +300,30 @@ var (
 		`|` + pageNot + `.*\b(?:that|this|these|those)(?: [\w-]+)?` + pageEnds +
 		`|\b(?:nobody|no one|nothing)\b.*\b(?:it|them)` + pageEnds +
 		`|` + pageLead + `(?:that|this|these|those)\b.*\b(?:ended|expired)\b`)
+	// A sentence that takes something back without saying what: "But that is wrong.",
+	// "The advice is wrong.", "Nobody should believe that claim."
+	pageRefersBack = regexp.MustCompile(`(?i)` + pageLead + `(?:(?:it|they|he|she|that|those)\b` +
+		`|(?:this|these)(?:['’]| (?:` + pageAux + `|not|never|no|also|still|now|just|only|[\w-]+ly)\b)` +
+		`|(?:none|neither|nothing|nobody|no one|not (?:all|any|one|a word)) (?:of|in|about) (?:it|them|that|this|these|those)\b` +
+		`|(?:(?:[\w-]+ly|not|all|just|quite|still|even|also|too|very|and)[ ,]+)*(?:` + pageWrong + `|(?:not|never|hardly) (?:[\w-]+ly |even |quite )?(?:true|correct|right|accurate|the case))(?: (?:for|in|at|about|to|on|as|when|if|either|really|now|yet|so|any ?more)\b|\W*$)` +
+		`|what (?:i|we|you|he|she|they|it)\b` +
+		`|(?:the|this|these|such|both|all|every|no|neither|our|your|their|his|her|its)(?: [\w'’-]+){0,2}? ` + pageSaid + ` (?:[\w'’-]+ ){0,5}?` + pageVerdict + `)` +
+		`|\b(?:(?:above|preceding)(?: [\w-]+)?|like (?:that|this|these|those)) ` + pageAux + `\b` +
+		`|\b(?:that|those|such|of (?:this|these)|(?:believe|trust|accept|follow|repeat|rely on|fall for|listen to) (?:the|this|these))(?: [\w'’-]+)? ` + pageSaid + `\b` +
+		`|\b(?:it|them|that|this|these|those)(?: (?:at all|either|really|now|yet|so|any ?more|again|alone|yourself|today))?\W*$` +
+		`|(?:[,;:]|\b(?:and|but|so|says?|said|know|knew|found|think|thought|believe|agree|shows?|showed)(?: that)?) (?:it|this|that|they|these|those)(?:['’](?:s|re)| ` + pageAux + `(?:n['’]t)?)(?: [\w'’-]+){0,4}? ` + pageVerdict)
+	// "The idea that fish never sleep", "It is a myth that fish never sleep".
+	pageOwnClaim = regexp.MustCompile(`(?i)` + pageLead + `(?:it(?:['’]s| (?:is|was)(?:n['’]t)?)(?: [\w'’-]+){0,4}? (?:myth|true|false|untrue|incorrect|wrong|the case|correct) (that (?:th(?:is|ese) )?[\w'’-]+)|(?:the|an?|this)(?: [\w'’-]+){0,3}? ` + pageSaid + ` ((?:that(?: th(?:is|ese))?|of) [\w'’-]+))`)
+	// "The claim that was made", "the claim that it is safe" and "the claim of the
+	// seller" do not say what the claim is.
+	pageNoClaim = regexp.MustCompile(`(?i)^(?:that (?:th(?:is|ese) )?(?:` + pageAux + `|it|its|this|that|these|those|they|them|he|she|appear\w*|came|comes|started|began|spread|went|goes|follow\w*)|of (?:the|this|that|these|those|it|its|our|your|their|his|her))$`)
+	// A legal footer: "Do not reproduce this content." With the group it may be
+	// about something else: "You cannot copy this."
+	pageRights = regexp.MustCompile(`(?i)^(?:please )?(?:(?:do not|don['’]t|never|you (?:(?:may|must|can|should)(?: ?not|n['’]t)|can['’]t|are not (?:allowed|permitted) to)) ` + pageCopy + `(?:(?:,|,? (?:or|and)) ` + pageCopy + `)* (?:(this|it)|(?:any part of )?(?:this|these|the|our|any) (?:[\w-]+ )??` + pageContent + `)` + pageRightsEnd +
+		`|no part of (?:(it)|(?:this|the|our) (?:[\w-]+ )??` + pageContent + `) (?:may|can|must|should) be (?:used|` + pageCopy + `)(?:(?:,|,? (?:or|and)) ` + pageCopy + `)*(?: (?:in any|without)\b.*)\W*$` +
+		`|(?:this|these|the|our|all) (?:[\w-]+ )??` + pageContent + ` (?:(?:may|must|can|should)(?: ?not|n['’]t)|can['’]t) be ` + pageCopy + `(?:(?:,|,? (?:or|and)) ` + pageCopy + `)*` + pageRightsEnd + `)`)
+	// What such a footer could take back.
+	pageCopying = regexp.MustCompile(`(?i)\b(?:` + pageCopy + `|cop(?:ies|ying)|reproduc(?:ing|tions?)|licen[cs]\w*|permission|public domain|(?:may|can|could|(?:free|allowed|able|welcome) to) (?:re)?use|us(?:e|ing) (?:this|these|our|the|any) (?:[\w-]+ )?` + pageContent + `)\b`)
 	// First words that stand for what the sentence before is about.
 	pagePronoun = regexp.MustCompile(`(?i)^(?:it|they|this|that|these|those|he|she)\b`)
 	pageWord    = regexp.MustCompile(`[\pL\d]{3,}`)
@@ -263,6 +349,9 @@ var (
 // interrupted, so a caller must cap the page and keep this off the path of Stop.
 func excerpt(page string, op operation) string {
 	rows := readPage(page)
+	if op != price && op != battery {
+		rows.markFooters()
+	}
 	likely := ""
 	for i := range rows {
 		from, to, ok := rows.passage(i, op)
@@ -301,7 +390,8 @@ func readPage(page string) pageText {
 		}
 	}
 	lines = append(lines, "") // so that each has one after it
-	newLine, wraps := true, false
+	newLine, size := true, 0  // of words, with a space after each
+	var wraps []int
 	end := func() {
 		if len(words) == 0 {
 			return
@@ -318,7 +408,7 @@ func readPage(page string) pageText {
 			text: text, words: len(words), newLine: newLine, terms: terms, wraps: wraps,
 			complete: strings.HasSuffix(last, "!") || strings.HasSuffix(last, "?") || strings.HasSuffix(last, "…") || strings.HasSuffix(last, ".") && !pageAbbreviation(last),
 		})
-		words, wraps = nil, false
+		words, wraps, size = nil, nil, 0
 	}
 	for n, line := range lines {
 		for i, word := range strings.Fields(line) {
@@ -326,8 +416,10 @@ func readPage(page string) pageText {
 				end()
 				newLine = i == 0
 			}
-			wraps = wraps || i == 0 && len(words) > 0 && strings.ContainsAny(line[:1], ".,0123456789")
-			words = append(words, word)
+			if i == 0 && len(words) > 0 && strings.ContainsAny(line[:1], ".,0123456789") {
+				wraps = append(wraps, size)
+			}
+			words, size = append(words, word), size+len(word)+1
 		}
 	}
 	end()
@@ -438,19 +530,56 @@ func (s *pageSentence) barePrice() bool {
 	return pageOnlyUnit.MatchString(pagePrice.value.ReplaceAllString(s.text, ""))
 }
 
+// markFooters finds the sentences that are about copying the page and not about
+// its subject. A sentence that could be meant for its neighbors is not one, and
+// neither is one that the next sentence may refer to.
+func (rows pageText) markFooters() {
+	for i := range rows {
+		rights := pageRights.FindStringSubmatch(rows[i].text)
+		if rights == nil || rights[1]+rights[2] != "" && (i == 0 || !rows[i-1].aside()) {
+			continue
+		}
+		rule, _, _ := strings.Cut(rows[i].text, " without ")
+		related, after := false, false
+		for k := max(0, i-2*maxPageLook); k < min(len(rows), i+maxPageLook) && !related; k++ {
+			if row := &rows[k]; !row.aside() && !pageRights.MatchString(row.text) {
+				related = pageCopying.MatchString(row.text) || (&pageSentence{text: rule}).shares(row) ||
+					k > i && !after && row.is(clueContrast|clueDoubt|clueIsNot|clueTakesBack)
+				after = k > i
+			}
+		}
+		rows[i].footer = !related
+	}
+}
+
+// aside reports whether a sentence is about the site and not its subject.
+func (s *pageSentence) aside() bool {
+	return s.footer || s.is(clueNotice)
+}
+
+// refersBack reports whether a sentence that takes something back leaves it to
+// the ones before it to say what.
+func (s *pageSentence) refersBack() bool {
+	if own := pageOwnClaim.FindStringSubmatch(s.text); own != nil && !pageNoClaim.MatchString(own[1]+own[2]) {
+		return false
+	}
+	return s.words < 4 || s.is(clueCorrection) || pageRights.MatchString(s.text) || pageRefersBack.MatchString(s.text)
+}
+
 // passage returns the first and last sentence to quote for sentence i. It fails
 // when i is no evidence, or is too long to quote with all that it depends on.
 func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 	fact := op == price || op == battery
-	if rows[i].is(clueNotice) || fact && !rows[i].has(op) || !fact && rows[i].words < 4 {
+	if rows[i].aside() || fact && !rows[i].has(op) || !fact && rows[i].words < 4 {
 		return 0, 0, false
 	}
 	from, to = i, i
-	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].is(clueNotice) && rows[from].leansOn(&rows[from-1], op); from-- {
+	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].aside() && rows[from].leansOn(&rows[from-1], op); from-- {
 		size += len(rows[from-1].text)
 	}
 	// "That is not true." right after a notice: what it is about cannot be quoted.
-	if !fact && from > 0 && rows[from-1].is(clueNotice) && rows[from].is(clueTakesBack) {
+	// "Nobody knows who wrote this book." says it.
+	if !fact && from > 0 && rows[from-1].aside() && rows[from].is(clueTakesBack) && rows[from].refersBack() {
 		return 0, 0, false
 	}
 	if op == price && rows[from:i+1].quotable() {
@@ -473,7 +602,7 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 		}
 	}
 	next := to + 1
-	if statements > 1 || next == len(rows) || rows[next].words < 4 || rows[next].is(clueNotice) || rows[next].newLine && !rows[next].complete {
+	if statements > 1 || next == len(rows) || rows[next].words < 4 || rows[next].aside() || rows[next].newLine && !rows[next].complete {
 		return from, to, true
 	}
 	if next = rows.settle(next, op); rows[from : next+1].quotable() {
@@ -608,7 +737,7 @@ func (rows pageText) settle(i int, op operation) int {
 
 // continues reports whether the sentence right after i changes what it says.
 func (rows pageText) continues(i int, op operation) bool {
-	if i+1 == len(rows) || rows[i+1].is(clueNotice) {
+	if i+1 == len(rows) || rows[i+1].aside() {
 		return false
 	}
 	next := &rows[i+1]
@@ -664,7 +793,7 @@ func (rows pageText) retraction(claim, i int, jumped bool) int {
 	others, heading := 0, false
 	for to := i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
 		next := &rows[to]
-		if next.is(clueNotice) {
+		if next.aside() {
 			continue
 		}
 		if next.is(clueTakesBack | clueCorrection) {
@@ -729,10 +858,18 @@ func (rows pageText) answers(from, i int, op operation) pageAnswer {
 		return clearAnswer
 	}
 	text := rows[from : i+1].join()
-	wraps := slices.ContainsFunc(rows[from:i+1], func(row pageSentence) bool { return row.wraps })
+	var wraps []int
+	size := 0
+	for _, row := range rows[from : i+1] {
+		for _, at := range row.wraps {
+			wraps = append(wraps, size+at)
+		}
+		size += len(row.text) + 1
+	}
 	best, this, end, fee := noAnswer, clearAnswer, 0, false
 	for _, m := range fact.value.FindAllStringIndex(text, -1) {
-		if lead := text[end:m[0]]; end == 0 || !pageRange.MatchString(lead) {
+		lead := text[end:m[0]]
+		if end == 0 || !pageRange.MatchString(lead) {
 			this = clearAnswer
 			if words := fact.before.FindAllStringSubmatchIndex(lead, -1); words != nil {
 				last := words[len(words)-1]
@@ -748,7 +885,11 @@ func (rows pageText) answers(from, i int, op operation) pageAnswer {
 			}
 		}
 		end = m[1]
-		if after := fact.after.FindStringIndex(text[end:]); after != nil && (op != price || !pageCounts(text[m[0]:end], text[end:], wraps)) {
+		for len(wraps) > 0 && wraps[0] < end {
+			wraps = wraps[1:]
+		}
+		wrapped := len(wraps) > 0 && wraps[0] <= end+len(" . ")
+		if after := fact.after.FindStringIndex(text[end:]); after != nil && (op != price || !pageCounts(lead, text[m[0]:end], text[end:], wrapped)) {
 			end += after[1] // "$5 shipping, $99 keyboard"
 		} else if m[0] >= len(text)-len(rows[i].text) && this > best {
 			best = this
