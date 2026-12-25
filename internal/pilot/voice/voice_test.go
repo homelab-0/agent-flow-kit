@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,13 +119,15 @@ func TestReadWAV(t *testing.T) {
 
 // The package must stay unable to open a connection of its own.
 func TestNoNetworkImports(t *testing.T) {
-	// Inspect both voice and its only shared AFK dependency. The process
-	// helper itself must stay independent of configuration and routing.
-	checkOffline(t, ".", "github.com/homelab-0/agent-flow-kit/internal/procgroup")
-	checkOffline(t, "../../procgroup", "")
+	// Inspect voice and its only shared AFK dependencies. The process and
+	// suspend helpers must stay independent of configuration and routing.
+	const afk = "github.com/homelab-0/agent-flow-kit/"
+	checkOffline(t, ".", afk+"internal/procgroup", afk+"internal/pilot/suspend")
+	checkOffline(t, "../../procgroup")
+	checkOffline(t, "../suspend")
 }
 
-func checkOffline(t *testing.T, dir, allowed string) {
+func checkOffline(t *testing.T, dir string, allowed ...string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -141,7 +144,7 @@ func checkOffline(t *testing.T, dir, allowed string) {
 		}
 		for _, i := range f.Imports {
 			path := strings.Trim(i.Path.Value, `"`)
-			if path == "net" || strings.HasPrefix(path, "net/") || strings.Contains(path, "agent-flow-kit") && path != allowed {
+			if path == "net" || strings.HasPrefix(path, "net/") || strings.Contains(path, "agent-flow-kit") && !slices.Contains(allowed, path) {
 				t.Error(file, "imports", path)
 			}
 		}
