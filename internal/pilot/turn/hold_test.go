@@ -1,0 +1,101 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"testing/synctest"
+)
+
+func TestSubmitWaitsForTheHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, h := New(t.Context())
+		h.Set(true)
+		var err error
+		returned := false
+		go func() { err = Submit(ctx); returned = true }()
+		synctest.Wait()
+		if returned || !h.Unsent() {
+			t.Fatal("left during a hold")
+		}
+		h.Set(false)
+		synctest.Wait()
+		if !returned || err != nil || h.Unsent() {
+			t.Fatal(returned, err, h.Unsent())
+		}
+		// It cannot be taken back.
+		h.Set(true)
+		WillSubmit(ctx)
+		if h.Unsent() {
+			t.Fatal("a sent request became unsent")
+		}
+	})
+}
+
+func TestCancelledRequestIsNeverSubmitted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithCancel(t.Context())
+		ctx, h := New(parent)
+		h.Set(true)
+		var err error
+		go func() { err = Submit(ctx) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if !errors.Is(err, context.Canceled) || !h.Unsent() {
+			t.Fatal(err, h.Unsent())
+		}
+		h.Set(false)
+		if err := Submit(ctx); !errors.Is(err, context.Canceled) || !h.Unsent() {
+			t.Fatal(err, h.Unsent())
+		}
+	})
+}
+
+func TestUnsentNeedsAPromise(t *testing.T) {
+	ctx, h := New(t.Context())
+	if !h.Unsent() {
+		t.Error("nobody has seen it yet")
+	}
+	HandOver(ctx)
+	if h.Unsent() {
+		t.Error("whoever has it said nothing")
+	}
+	WillSubmit(ctx)
+	if !h.Unsent() {
+		t.Error("the promise does not count")
+	}
+	HandOver(ctx)
+	if h.Unsent() {
+		t.Error("the promise outlived the action")
+	}
+	if (*Hold)(nil).Unsent() {
+		t.Error("no request")
+	}
+	// Callers outside a conversation have no hold.
+	WillSubmit(t.Context())
+	HandOver(t.Context())
+	if err := Submit(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// Whatever the order, a request seen as unsent under a hold has not left, and
+// does not leave until the hold ends.
+func TestHoldAndSubmitAgree(t *testing.T) {
+	for range 2000 {
+		ctx, cancel := context.WithCancel(t.Context())
+		ctx, h := New(ctx)
+		var left error
+		var all sync.WaitGroup
+		all.Go(func() { left = Submit(ctx) })
+		h.Set(true)
+		unsent := h.Unsent()
+		cancel()
+		all.Wait()
+		if unsent != (left != nil) {
+			t.Fatalf("seen as unsent: %v, but Submit returned %v", unsent, left)
+		}
+	}
+}
