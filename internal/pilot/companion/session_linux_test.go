@@ -2,6 +2,7 @@ package companion
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -104,6 +105,15 @@ func (s *session) result(t *testing.T) (rest []string, err error) {
 	return rest, s.err
 }
 
+// state is how the panel's process ended, once run has returned.
+func (s *session) state(t *testing.T) *os.ProcessState {
+	t.Helper()
+	if s.panel == nil || s.panel.ProcessState == nil {
+		t.Fatal("run returned without waiting for the panel's process")
+	}
+	return s.panel.ProcessState
+}
+
 func TestOnlyKnownActionsPass(t *testing.T) {
 	s := start(t, "")
 	s.send(t, View{Transcript: "start,rm -rf,START,mute,quit now,unmute,shown,stop,allow,decline,end,quit"})
@@ -115,8 +125,8 @@ func TestOnlyKnownActionsPass(t *testing.T) {
 	if rest, err := s.result(t); err != nil || len(rest) != 0 {
 		t.Errorf("%v, then %q", err, rest)
 	}
-	if !s.panel.ProcessState.Success() {
-		t.Errorf("the panel had to be stopped: %v", s.panel.ProcessState)
+	if state := s.state(t); !state.Success() {
+		t.Errorf("the panel had to be stopped: %v", state)
 	}
 }
 
@@ -150,8 +160,8 @@ func TestCancelNeverWaitsForThePanel(t *testing.T) {
 		if d := time.Since(began); d >= writeTimeout {
 			t.Errorf("%q: took %v", mode, d)
 		}
-		if s.panel.ProcessState.Exited() {
-			t.Errorf("%q: the panel left by itself: %v", mode, s.panel.ProcessState)
+		if state := s.state(t); state.Exited() {
+			t.Errorf("%q: the panel left by itself: %v", mode, state)
 		}
 	}
 }

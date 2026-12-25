@@ -7,8 +7,55 @@ import (
 	"time"
 )
 
-// This waits out the real openTimeout, once for all three panels.
+// ending is how run gave up on a panel.
+type ending struct {
+	words []string
+	quit  time.Duration // from the start to the last word
+	views int
+	err   error
+}
+
+// levels sends views all the time, as a microphone does, until run returns. It
+// gives up at the limit, however many views were taken, and then returns no
+// ending.
+func (s *session) levels(began time.Time, limit time.Duration) <-chan ending {
+	result := make(chan ending, 1)
+	go func() {
+		defer close(result)
+		late := time.NewTimer(time.Until(began.Add(limit)))
+		defer late.Stop()
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		var e ending
+		var views chan View // s.views, while a level is due
+		for {
+			select {
+			case <-tick.C:
+				views = s.views
+			case views <- View{Active: true, Level: .5}:
+				views = nil
+				e.views++
+			case word := <-s.actions:
+				e.words, e.quit = append(e.words, word), time.Since(began)
+			case <-s.done:
+				for len(s.actions) > 0 {
+					e.words, e.quit = append(e.words, <-s.actions), time.Since(began)
+				}
+				e.err = s.err
+				result <- e
+				return
+			case <-late.C:
+				return
+			}
+		}
+	}()
+	return result
+}
+
+// This waits out the real openTimeout, once for all three panels. The levels
+// that arrive meanwhile give no panel more time.
 func TestPanelHasToAppearInTime(t *testing.T) {
+	const limit = openTimeout + 5*time.Second
 	runtimeDir(t)
 	// The time of this one runs from before it was shown, so it is up before
 	// that of the others, which start later.
@@ -16,25 +63,36 @@ func TestPanelHasToAppearInTime(t *testing.T) {
 	shown.send(t, View{})
 	shown.want(t, "shown")
 
-	began := time.Now()
-	silent, unseen := open(t, "silent"), open(t, "unseen")
+	silentBegan := time.Now()
+	silent := open(t, "silent")
 	silent.send(t, View{})
+	silentEnds := silent.levels(silentBegan, limit)
+	unseenBegan := time.Now()
+	unseen := open(t, "unseen")
 	unseen.send(t, View{Transcript: "start"})
 	unseen.want(t, "start") // it is connected, but a button is not enough
-	for name, s := range map[string]*session{"never connects": silent, "never says shown": unseen} {
-		rest, err := s.result(t)
-		if err == nil || !strings.Contains(err.Error(), "did not appear") {
-			t.Errorf("%s: run returned %v", name, err)
+	unseenEnds := unseen.levels(unseenBegan, limit)
+	for name, ends := range map[string]<-chan ending{"never connects": silentEnds, "never says shown": unseenEnds} {
+		e, ok := <-ends
+		if !ok {
+			t.Errorf("%s: still waiting after %v", name, limit)
+			continue
 		}
-		if !slices.Equal(rest, []string{"quit"}) {
-			t.Errorf("%s: got %q", name, rest)
+		t.Logf("%s: gave up after %v and %d views", name, e.quit, e.views)
+		if e.err == nil || !strings.Contains(e.err.Error(), "did not appear") {
+			t.Errorf("%s: run returned %v", name, e.err)
 		}
-		if d := time.Since(began); d < openTimeout {
-			t.Errorf("%s: gave up after %v", name, d)
+		if !slices.Equal(e.words, []string{"quit"}) {
+			t.Errorf("%s: got %q", name, e.words)
 		}
-	}
-	if silent.panel.ProcessState.Exited() {
-		t.Errorf("the silent panel left by itself: %v", silent.panel.ProcessState)
+		if e.quit < openTimeout {
+			t.Errorf("%s: gave up after only %v", name, e.quit)
+		}
+		if name == "never connects" {
+			if state := silent.state(t); state.Exited() {
+				t.Errorf("the silent panel left by itself: %v", state)
+			}
+		}
 	}
 
 	// Each of these goes through run's loop, where a timer could still end it.

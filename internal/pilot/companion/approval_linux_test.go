@@ -117,10 +117,18 @@ func TestQuestionThatIsHeldUpCannotBeAnswered(t *testing.T) {
 	stuck := func(id int) bool {
 		allow := fmt.Sprint("allow ", id)
 		s.send(t, View{ApprovalID: id, Approval: "send", Scope: big, Transcript: big, Detail: big})
-		for rounds := 0; rounds < 8; { // of all its buttons, well over a few frameGaps
+		// When this process is held up itself, the presses pile up and then
+		// come all at once, before the writer has had its turn. So a Stop
+		// counts only if it is more than a frameGap after the last that did.
+		sent := time.Now()
+		last := sent
+		for rounds := 0; rounds < 8 || last.Sub(sent) < writeTimeout/4; {
 			switch got := s.next(t); got {
 			case "stop":
-				rounds++
+				if now := time.Now(); now.Sub(last) > frameGap {
+					rounds++
+					last = now
+				}
 			case allow:
 				return false
 			default:
@@ -145,7 +153,9 @@ func TestQuestionThatIsHeldUpCannotBeAnswered(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	if d := time.Since(began); d >= writeTimeout {
+	// The panel gets exitTimeout to leave. The stuck write began before the
+	// presses were counted, so it would normally last two seconds more.
+	if d := time.Since(began); d >= writeTimeout/2 {
 		t.Errorf("took %v", d)
 	}
 	for _, word := range rest {
