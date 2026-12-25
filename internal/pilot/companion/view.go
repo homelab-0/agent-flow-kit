@@ -35,6 +35,10 @@ type View struct {
 	// long blank runs noticeable. Quotes are not escaped and don't mark
 	// where the text ends. Text that is already quoted shows its backslashes
 	// doubled. Lookalike letters are not marked.
+	//
+	// A left-to-right paragraph is not enough for right-to-left letters:
+	// "1 \u05d0" and "\u05d0 1" differ but have the same visual order. Show such
+	// text in its stored order as well before it can be approved.
 	ApprovalID int    `json:"-"`
 	Approval   string `json:"approval"`
 	// Level is the microphone level, 0 to 1. clean zeroes it unless the
@@ -86,7 +90,7 @@ func (v View) clean() View {
 // an approval would otherwise hide. Spaces and line breaks are shown as they are.
 func hidden(r rune) bool {
 	return r != '\n' && r != ' ' && (r == utf8.RuneError || !unicode.IsGraphic(r) || unicode.In(r, unicode.Variation_Selector, unicode.Zs) ||
-		strings.ContainsRune("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0", r))
+		strings.ContainsRune("\u034f\u115f\u1160\u17b4\u17b5\u2800\u2d7f\u3164\uffa0\ufffc\U0001107f\U00013440\U00013441\U00013442\U00016fe4\U0001d159", r))
 }
 
 // reveal spells out hidden characters. It doubles a literal backslash, so

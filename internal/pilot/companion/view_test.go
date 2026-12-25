@@ -185,3 +185,39 @@ func TestViewJSON(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// These have a graphic category in Unicode, but nothing to see of their own.
+func TestApprovalShowsBlankCharacters(t *testing.T) {
+	for _, r := range []rune{0x1d159, 0x13441, 0x13442, 0x16fe4, 0x2d7f, 0x1107f, 0x13440, 0xfffc} {
+		code := strconv.QuoteRuneToASCII(r)
+		code = code[1 : len(code)-1]
+		if got := (View{Approval: "rm a" + string(r) + "b"}).clean().Approval; got != "rm a"+code+"b" {
+			t.Errorf("%U shown as %q", r, got)
+		}
+		if !FitsApproval("rm a" + string(r) + "b") {
+			t.Errorf("%U cannot be part of an approval", r)
+		}
+		if FitsApproval(string(r)) || FitsApproval(" "+string(r)+"\n") {
+			t.Errorf("%U by itself fits", r)
+		}
+	}
+	// Their visible neighbors stay as they are.
+	const seen = "\U0001d158\U0001d15a\U0001342f\U00013443\u2422\u2d30\U00011066"
+	if got := (View{Approval: seen}).clean().Approval; got != seen || !FitsApproval(seen) {
+		t.Errorf("%q shown as %q", seen, got)
+	}
+	// Other text is not spelled out.
+	if got := (View{Transcript: "a\U0001d159b"}).clean().Transcript; got != "a\U0001d159b" {
+		t.Errorf("transcript %q", got)
+	}
+}
+
+// Right-to-left text can be approved and is passed on as it is. The first two
+// can look the same when laid out: only the panel can keep them apart.
+func TestApprovalKeepsRightToLeftText(t *testing.T) {
+	for _, in := range []string{"1 \u05d0", "\u05d0 1", "Send \u05dc\u05d0, \u05de\u05d7\u05e7 2?", "\u0633\u0644\u0627\u0645 \u0663"} {
+		if got := (View{Approval: in}).clean().Approval; got != in || !FitsApproval(in) {
+			t.Errorf("%+q shown as %+q", in, got)
+		}
+	}
+}
