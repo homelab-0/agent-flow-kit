@@ -29,6 +29,7 @@ type pageSentence struct {
 	limits   bool  // forbids copying, and may limit what is above it
 	unclear  bool  // does not say what it limits
 	apart    bool  // is not quoted without what it limits
+	corrects bool  // is a copying rule that also takes something back
 	limit    int   // how many sentences below is the rule that limits it, if any
 	known    bool  // clues are set
 	clues    pageClue
@@ -276,9 +277,10 @@ const (
 
 // Parts of the pattern for a legal footer.
 const (
-	pageCopy      = `(?:cop(?:y|ied)|reproduced?|republish(?:ed)?|(?:re)?distributed?|repost(?:ed)?|duplicated?)`
-	pageContent   = `(?:contents?|web ?(?:sites?|pages?)|site|pages?|articles?|texts?|materials?|publications?|images?|photos?|photographs?)`
-	pageRightsEnd = `(?: (?:in any|in whole|in part|without|elsewhere|for commercial|on other)\b.*)?\W*$`
+	pageCopy       = `(?:cop(?:y|ied)|reproduced?|republish(?:ed)?|(?:re)?distributed?|repost(?:ed)?|duplicated?)`
+	pageContent    = `(?:contents?|web ?(?:sites?|pages?)|site|pages?|articles?|texts?|materials?|publications?|images?|photos?|photographs?)`
+	pageRightsMore = ` (?:in any|in whole|in part|without|elsewhere|for commercial|on other)\b`
+	pageRightsEnd  = `(?:` + pageRightsMore + `.*)?\W*$`
 )
 
 var (
@@ -333,6 +335,15 @@ var (
 	// "The claim that was made", "the claim that it is safe", "the claim that these
 	// help" and "the claim of the seller" do not say what the claim is.
 	pageNoClaim = regexp.MustCompile(`(?i)^(?:that (?:th(?:is|ese) )?(?:` + pageAux + `|it|its|this|that|these|those|they|them|he|she|appear\w*|came|comes|started|began|spread|went|goes|follow\w*|works?|helps?|happens?|matters?|lasts?|protects?|hurts?|causes?|cures?|kills?|makes?|means?|prevents?)|of (?:the|this|that|these|those|it|its|our|your|their|his|her))$`)
+	// "The claim that we made is wrong", "the story you were told about the cable".
+	// What completes the claim must not follow the verb: "that we made our own
+	// cables", "that we used to live in caves", "that we had to close".
+	pageSomeonesClaim = regexp.MustCompile(`(?i)\b` + pageSaid + ` (?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d|re|m))?(?: (?:have|had|did|do|both|all|just|already|once|first|also|even|never|[\w-]+ly))* (?:` +
+		`(?:made|said|wrote|written|gave|given|heard|saw|read|(?:publish|print|post|report|repeat|quot|cit|shar|releas|mention|stat|describ)ed|(?:was|were|are|been) (?:told|given|sent|shown))(?: (?:in|on|for|from|by|during|after|when|while|(?:at|to) (?:the|an?|our|your))| about [a-z][\w'’-]*) ` +
+		`|(?:(?:was|were|are|am|been) )?(?:ma(?:ke|de|king)|say|said|wr(?:ite|ote|itten)|g(?:ave|iven?|et|ot)|t(?:ell|old)|had|heard|read|s(?:ee|aw|een)|found|received|sent|show(?:ed|n)|used|ran|followed|(?:publish|print|post|report|repeat|quot|cit|shar|releas|mention|stat|describ)ed)(?: (?:you|us|people|readers))?` +
+		`(?:,| (?:` + pageAux + `|above|here|before|earlier|previously|today|yesterday|(?:last|this) (?:week|month|year|time|morning|spring|summer|autumn|fall|winter)|(?:(?:an?|a few|some|many|several|` + pageNumber + `) )?(?:hour|day|week|month|year)s? ago)\b))`)
+	// Where a copying rule may go on with a statement: "without noting that ..."
+	pageRuleSays = regexp.MustCompile(`(?i)` + pageRightsMore + `(?:(?:,? [\w'’-]+){1,8}?,? (?:that|because|since|as)\b)?|\b(?:that|because|since|as)\b`)
 	// A legal footer: "Do not reproduce this content." With the group it may be
 	// about something else: "You cannot copy this."
 	pageRights = regexp.MustCompile(`(?i)^(?:please )?(?:(?:do not|don['’]t|never|you (?:(?:may|must|can|should)(?: ?not|n['’]t)|can['’]t|are not (?:allowed|permitted) to)) ` + pageCopy + `(?:(?:,|,? (?:or|and)) ` + pageCopy + `)* (?:(this|it)|(?:any part of )?(?:this|these|the|our|any) (?:[\w-]+ )??` + pageContent + `)` + pageRightsEnd +
@@ -576,6 +587,7 @@ func (rows pageText) markFooters() {
 		if rights == nil {
 			continue
 		}
+		rows[i].corrects = rows[i].takesBackInRule()
 		rows[i].unclear = rights[1]+rights[2] != "" && !rows.namesThePage(i, rights[2] != "")
 		if i > 0 && rows[i-1].limits { // rules in a row stay together
 			rows[i].limits, rows[i].unclear = true, rows[i].unclear || rows[i-1].unclear
@@ -584,6 +596,19 @@ func (rows pageText) markFooters() {
 		}
 		rows[i].apart = rows[i].apart || rows[i].limits && i > 0 && (rows[i-1].aside() || rows[i-1].apart)
 	}
+}
+
+// takesBackInRule reports whether a copying rule takes back something other than
+// the right to copy: "Do not copy this text without noting that the claim is false."
+func (s *pageSentence) takesBackInRule() bool {
+	for _, at := range pageRuleSays.FindAllStringIndex(s.text, 2*maxPageLook) {
+		says, _, _ := strings.Cut(s.text[at[1]:], " nor ") // more of the rule
+		rest := pageSentence{text: says, words: s.words}
+		if rest.is(clueTakesBack|clueCorrection) && rest.refersBack() {
+			return true
+		}
+	}
+	return false
 }
 
 // namesThePage reports whether "it" or "this" in the rule in i is the page: the
@@ -601,17 +626,14 @@ func (rows pageText) relate(i int) {
 	rule := pageSentence{text: text}
 	about := func(other *pageSentence) bool { return pageCopying.MatchString(other.text) || rule.shares(other) }
 	related, above := row.unclear, true
-	for k, seen := i-1, 0; k >= max(0, i-2*maxPageLook) && (seen < 3 || !related); k-- {
+	for k, seen := i-1, 0; k >= max(0, i-2*maxPageLook); k-- {
 		above = above && !rows[k].is(clueNotice)
 		if rows[k].aside() || pageRights.MatchString(rows[k].text) {
 			continue
 		}
 		heading := !rows[k].complete && rows[k].words < 4
 		if about(&rows[k]) || seen < 3 && (above && !heading || rows[k].directs(!row.complete)) {
-			related = true
-			if seen < 3 {
-				row.limits, row.apart, rows[k].limit = true, row.apart || !heading, i-k
-			}
+			related, row.limits, row.apart, rows[k].limit = true, true, row.apart || !heading, i-k
 		}
 		above = above && !rows[k].complete // a line without a full stop may be a heading
 		seen++
@@ -667,6 +689,9 @@ func (s *pageSentence) aside() bool {
 // refersBack reports whether a sentence that takes something back leaves it to
 // the ones before it to say what.
 func (s *pageSentence) refersBack() bool {
+	if pageSomeonesClaim.MatchString(s.text) {
+		return true
+	}
 	if own := pageOwnClaim.FindStringSubmatch(s.text); own != nil && !pageNoClaim.MatchString(own[1]+own[2]) {
 		return false
 	}
@@ -905,6 +930,9 @@ func (rows pageText) retraction(claim, i int, jumped bool) int {
 	others, heading := 0, false
 	for to := i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
 		next := &rows[to]
+		if next.corrects {
+			return to
+		}
 		if next.aside() {
 			continue
 		}
