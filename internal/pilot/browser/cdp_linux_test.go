@@ -301,7 +301,8 @@ func TestClosingBeforeThePipeCloses(t *testing.T) {
 	close(c.done)
 	close(first)
 	allSlotsFree(t, c)
-	if err := receive(t, start(t.Context(), c, "Test.after")); !errors.Is(err, ErrClosed) {
+	checked := turn.WithCheck(t.Context(), func() error { t.Error("asked after closing"); return nil })
+	if err := receive(t, start(checked, c, "Test.after")); !errors.Is(err, ErrClosed) {
 		t.Errorf("later call: %v", err)
 	}
 	p.w.Close()

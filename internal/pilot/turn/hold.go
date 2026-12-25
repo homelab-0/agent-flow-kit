@@ -15,10 +15,36 @@ type (
 
 // WithCheck adds a permission check to ctx. Wait and Submit call it after any
 // hold ends, even if they never had to wait. Check calls it without waiting.
+// A check that ctx already has still counts. It is asked first, and its refusal
+// is final.
+//
 // The function must be non-nil and safe for concurrent calls. It can use the
-// hold, but must not block or send a request itself.
+// hold, but must not block or send a request itself. It can run while a pipe is
+// locked for writing, and closing that pipe waits for it. So it deadlocks if it
+// closes the pipe or its owner, or waits for a lock held by whoever does.
+//
+// A check that refuses for good should also cancel ctx, which ends the waits that
+// don't ask again. Unless it does, its error must not be a context's own, because
+// callers take that for the end of ctx.
 func WithCheck(ctx context.Context, check func() error) context.Context {
+	if check == nil { // or it would allow everything
+		panic("turn: nil check")
+	}
+	if outer := checkOf(ctx); outer != nil {
+		inner := check
+		check = func() error {
+			if err := outer(); err != nil {
+				return err
+			}
+			return inner()
+		}
+	}
 	return context.WithValue(ctx, checkKey{}, check)
+}
+
+func checkOf(ctx context.Context) func() error {
+	check, _ := ctx.Value(checkKey{}).(func() error)
+	return check
 }
 
 // Check reports whether a request may still go on at this moment. It returns the
@@ -26,9 +52,11 @@ func WithCheck(ctx context.Context, check func() error) context.Context {
 // it ignores the hold and never waits, so it is for a request that has passed
 // Wait or Submit and then had to wait for something else, such as its place in
 // a pipe.
-func Check(ctx context.Context) error {
+func Check(ctx context.Context) error { return ask(ctx, checkOf(ctx)) }
+
+func ask(ctx context.Context, check func() error) error {
 	var err error
-	if check, ok := ctx.Value(checkKey{}).(func() error); ok {
+	if check != nil {
 		err = check()
 	}
 	if ctx.Err() != nil {
@@ -131,12 +159,25 @@ func Submit(ctx context.Context) error {
 	}
 }
 
+// Wait returns once no hold is set and the check of ctx, if any, allows the request.
+// A hold that begins during the check counts too, and the check is asked again after
+// it. One that begins later does not.
 func Wait(ctx context.Context) error {
+	check := checkOf(ctx)
+	allowed := false // since the last hold
 	for {
 		paused, changed := State(ctx)
 		if !paused {
-			return Check(ctx)
+			if allowed {
+				return nil
+			}
+			if err := ask(ctx, check); err != nil || check == nil {
+				return err
+			}
+			allowed = true
+			continue
 		}
+		allowed = false
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

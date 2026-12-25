@@ -52,6 +52,12 @@ type message struct {
 
 var errProtocol = errors.New("the browser refused a command")
 
+// unusable is parameters or an answer that JSON could not encode or decode. Its text
+// can quote them.
+type unusable struct{ error }
+
+func (u unusable) Unwrap() error { return u.error }
+
 // maxFrame is the longest frame accepted from the browser, counting its NUL.
 const maxFrame = 32 << 20
 
@@ -208,8 +214,9 @@ func (c *conn) send(ctx context.Context, q *command) error {
 
 // write is like Write on the pipe, but asks turn.Check right before every attempt,
 // also after waiting for room, and stops with its error in refused. The check must
-// not close the pipe, which would wait for this write. What the pipe has taken
-// can't be called back, nor can an attempt whose check came just before a sleep.
+// not close the pipe, which would wait for this write. If shut began meanwhile,
+// refused is ErrClosed. What the pipe has taken can't be called back, nor can an
+// attempt whose check came just before a sleep or a shut.
 func (c *conn) write(ctx context.Context, data []byte) (n int, refused, err error) {
 	raw, err := c.w.SyscallConn()
 	for err == nil && n < len(data) {
@@ -220,6 +227,12 @@ func (c *conn) write(ctx context.Context, data []byte) (n int, refused, err erro
 		err = raw.Write(func(fd uintptr) bool {
 			if refused = turn.Check(ctx); refused != nil {
 				return true
+			}
+			select {
+			case <-c.done: // shut still waits to close the pipe
+				refused = ErrClosed
+				return true
+			default:
 			}
 			wrote, failed = syscall.Write(int(fd), data[n:])
 			return failed != syscall.EAGAIN // or wait for room and come back
@@ -258,11 +271,14 @@ func (c *conn) post(session, method string, params any) {
 // call sends a command and waits for its reply. Only errProtocol says what became
 // of the command. After any other error it may have run, so never repeat an action
 // automatically. ctx is the only limit on the wait for a reply.
+//
+// Besides errProtocol its errors are ErrClosed, unusable, the error of ctx, and that
+// of its check, unchanged. Browser.call relies on this.
 func (c *conn) call(ctx context.Context, session, method string, params, out any) error {
 	reply := make(chan message, 1)
 	q, err := c.queue(session, method, params, reply)
 	if err != nil {
-		return err
+		return unusable{err}
 	}
 	defer func() {
 		c.mu.Lock()
@@ -291,7 +307,9 @@ func (c *conn) call(ctx context.Context, session, method string, params, out any
 		return fmt.Errorf("%w (%s)", errProtocol, method)
 	}
 	if out != nil {
-		return json.Unmarshal(m.Result, out)
+		if err := json.Unmarshal(m.Result, out); err != nil {
+			return unusable{err}
+		}
 	}
 	return nil
 }

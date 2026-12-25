@@ -16,9 +16,17 @@ const (
 	poll       = 40 * time.Millisecond
 )
 
+// denial marks the error of a context's own check, so that do still reports it if the
+// browser has closed too.
+type denial struct{ error }
+
+func (d denial) Unwrap() error { return d.error }
+
 // do runs one action at a time. When it returns, no permit is left and no release
 // can still be written. After a failure the page has also been told to stop loading,
-// or the browser is closed. ErrClosed leaves the action's result unknown.
+// or the browser is closed. ErrClosed leaves the action's result unknown. It comes
+// with the refusal if a command was refused first, which closes the browser when part
+// of the command had left. The end of parent hides both.
 //
 // An action may load several documents, one after another. Each needs its own grant,
 // just before the input that causes it, and its own arrive. Success means that the
@@ -63,7 +71,12 @@ func (b *Browser) do(parent context.Context, takeOver bool, fn func(context.Cont
 	var left error
 	if b.ended() {
 		left = b.Cleanup()
-		err = ErrClosed
+		var why denial
+		if errors.As(err, &why) {
+			err = fmt.Errorf("%w: %w", ErrClosed, why)
+		} else {
+			err = ErrClosed
+		}
 	}
 	switch {
 	case err == nil:
@@ -195,10 +208,14 @@ func (b *Browser) visible(ctx context.Context) error {
 	return nil
 }
 
-// call sends a command to the page once no hold is set.
+// call sends a command to the page once no hold is set. If the check of ctx refuses it,
+// before or during the write, the error is a denial.
 func (b *Browser) call(ctx context.Context, method string, params, out any) error {
 	if err := turn.Wait(ctx); err != nil {
-		return err
+		if err == ctx.Err() {
+			return err
+		}
+		return denial{err}
 	}
 	b.mu.Lock()
 	session := b.session
@@ -207,10 +224,14 @@ func (b *Browser) call(ctx context.Context, method string, params, out any) erro
 		return fmt.Errorf("%w: no page is attached", ErrUnverified)
 	}
 	err := b.conn.call(ctx, session, method, params, out)
-	if err == nil || ctx.Err() != nil || errors.Is(err, errProtocol) || errors.Is(err, ErrClosed) {
+	// An encoder's error may wrap another error and still quote the data.
+	if _, bad := err.(unusable); bad {
+		return fmt.Errorf("%w: the browser gave an unusable answer", ErrUnverified)
+	}
+	if err == nil || err == ctx.Err() || errors.Is(err, errProtocol) || errors.Is(err, ErrClosed) {
 		return err
 	}
-	return fmt.Errorf("%w: the browser gave an unusable answer", ErrUnverified)
+	return denial{err} // conn.call has no other error
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
