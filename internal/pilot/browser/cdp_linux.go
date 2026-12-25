@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,10 +48,16 @@ type message struct {
 
 var errProtocol = errors.New("the browser refused a command")
 
-// newConn takes ownership of both pipe ends, which must come from os.Pipe so that
-// closing them interrupts a read or write. event runs on the reader goroutine and
-// holds up every reply until it returns. It may use post and shut, but not call,
-// whose reply it would keep from being read.
+// maxFrame is the longest frame accepted from the browser, counting its NUL.
+const maxFrame = 32 << 20
+
+// newConn takes ownership of both pipe ends. They must come from os.Pipe, and Fd
+// must never have been called on them: it makes an end blocking, and then neither
+// a deadline nor shut can interrupt a read or write. A frame that is malformed or
+// longer than maxFrame closes the conn.
+//
+// event runs on the reader goroutine and holds up every reply until it returns. It
+// may use post and shut, but not call, whose reply it would keep from being read.
 func newConn(r, w *os.File, event func(message)) *conn {
 	c := &conn{r: r, w: w, pending: map[int]chan message{}, last: make(chan struct{}),
 		posts: make(chan struct{}, 256), done: make(chan struct{}), event: event}
@@ -63,15 +70,8 @@ func (c *conn) read(r *os.File) {
 	defer r.Close()
 	defer c.shut()
 	in := bufio.NewScanner(r)
-	in.Buffer(make([]byte, 64<<10), 32<<20)
-	in.Split(func(data []byte, eof bool) (int, []byte, error) {
-		for i, b := range data {
-			if b == 0 {
-				return i + 1, data[:i], nil
-			}
-		}
-		return 0, nil, nil
-	})
+	in.Buffer(make([]byte, 64<<10), maxFrame)
+	in.Split(splitFrames())
 	for in.Scan() {
 		select {
 		case <-c.done: // frames may remain in the buffer
@@ -93,6 +93,24 @@ func (c *conn) read(r *os.File) {
 		if ch != nil {
 			ch <- m
 		}
+	}
+}
+
+// splitFrames returns a split function for one Scanner that cuts its input at each
+// NUL. The Scanner passes an unfinished frame again after every read, so this
+// remembers how much of it was searched. Starting over each time would make the
+// work grow with the square of the frame's length.
+func splitFrames() bufio.SplitFunc {
+	searched := 0
+	return func(data []byte, _ bool) (int, []byte, error) {
+		i := bytes.IndexByte(data[searched:], 0)
+		if i < 0 {
+			searched = len(data)
+			return 0, nil, nil
+		}
+		i += searched
+		searched = 0
+		return i + 1, data[:i], nil
 	}
 }
 
@@ -142,7 +160,8 @@ func (c *conn) send(ctx context.Context, q *command) error {
 	}
 	defer close(q.after)
 	if c.w.SetWriteDeadline(time.Now().Add(2*time.Second)) != nil {
-		// Already closed, or a pipe whose writes could block forever.
+		// Already closed, or a file without deadlines. This does not notice a
+		// pipe made blocking by Fd, where setting one succeeds but has no effect.
 		c.shut()
 		return ErrClosed
 	}

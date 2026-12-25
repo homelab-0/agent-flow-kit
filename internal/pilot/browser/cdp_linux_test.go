@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -562,5 +563,209 @@ func TestOwnCloseEndsTheReader(t *testing.T) {
 		if len(events) != min(sent, 1) {
 			t.Errorf("%d of %d events after closing", len(events), sent)
 		}
+	}
+}
+
+// chunks is input that arrives at most size bytes at a time.
+type chunks struct {
+	data string
+	size int
+}
+
+func (c *chunks) Read(b []byte) (int, error) {
+	if c.data == "" {
+		return 0, io.EOF
+	}
+	n := copy(b[:min(c.size, len(b))], c.data)
+	c.data = c.data[n:]
+	return n, nil
+}
+
+func TestFramesSplitAcrossReads(t *testing.T) {
+	const most = 8 // with its NUL
+	want := []string{"a", "bb", "", "largest", "largest", "c"}
+	input := strings.Join(want, "\x00") + "\x00" + "too long\x00" + "after\x00"
+	for size := 1; size <= len(input); size++ {
+		in := bufio.NewScanner(&chunks{input, size})
+		in.Buffer(make([]byte, 2), most)
+		in.Split(splitFrames())
+		var got []string
+		for in.Scan() {
+			got = append(got, in.Text())
+		}
+		if !slices.Equal(got, want) || !errors.Is(in.Err(), bufio.ErrTooLong) {
+			t.Errorf("%d bytes at a time: %q, %v", size, got, in.Err())
+		}
+	}
+}
+
+// A long frame takes hundreds of reads. Searching all of it after each one would
+// be quadratic, so a NUL put where the search has already been must go unseen.
+func TestFrameIsSearchedOnce(t *testing.T) {
+	split := splitFrames()
+	data := []byte("first\x00next\x00")
+	for n := 1; n <= len("first"); n++ {
+		if advance, frame, err := split(data[:n], false); advance != 0 || frame != nil || err != nil {
+			t.Fatalf("%d bytes: %d, %q, %v", n, advance, frame, err)
+		}
+		data[n-1] = 0
+	}
+	advance, frame, err := split(data, false)
+	if advance != len("first")+1 || len(frame) != len("first") || err != nil {
+		t.Fatalf("searched again: %d, %q, %v", advance, frame, err)
+	}
+	// The next frame is searched from its own start.
+	if advance, frame, err := split(data[advance:], false); advance != len("next")+1 || string(frame) != "next" || err != nil {
+		t.Errorf("next frame: %d, %q, %v", advance, frame, err)
+	}
+}
+
+func TestFrameSizeLimit(t *testing.T) {
+	const most = 32 << 20 // with its NUL
+	events := make(chan message, 8)
+	c, p := connect(t, func(m message) { events <- m })
+	waiting := start(t.Context(), c, "Test.wait")
+	p.next(t)
+	spaces := bytes.Repeat([]byte(" "), 1<<20)
+	// begin writes a frame of n bytes, all but its NUL. No NUL comes before the
+	// limit, so the reader has to take every byte of it.
+	begin := func(method string, n int) {
+		body := fmt.Sprintf(`{"method":%q}`, method)
+		for n -= len(body) + 1; n > 0; n -= len(spaces) {
+			// The time limit is for each part, however slow the whole is.
+			if err := p.out.SetDeadline(time.Now().Add(limit)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.out.Write(spaces[:min(n, len(spaces))]); err != nil {
+				t.Fatalf("%s: %v", method, err)
+			}
+		}
+		if _, err := p.out.WriteString(body); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	begin("largest", most)
+	p.send(t, "\x00"+`{"method":"next"}`)
+	for _, want := range []string{"largest", "next"} {
+		if m := receive(t, events); m.Method != want {
+			t.Errorf("event %q, want %q", m.Method, want)
+		}
+	}
+	begin("too long", most+1)
+	// The reader may already have given up on it.
+	if _, err := p.out.WriteString("\x00" + `{"method":"after"}` + "\x00"); err != nil && !errors.Is(err, syscall.EPIPE) {
+		t.Fatal(err)
+	}
+	if err := receive(t, waiting); !errors.Is(err, ErrClosed) {
+		t.Errorf("waiting call: %v", err)
+	}
+	if len(events) != 0 {
+		t.Errorf("%q came after the limit", (<-events).Method)
+	}
+}
+
+// allSlotsFree checks that no finished post kept its slot. It takes them all, so
+// nothing can be posted afterwards.
+func allSlotsFree(t *testing.T, c *conn) {
+	t.Helper()
+	timeout := time.After(limit)
+	for n := range cap(c.posts) {
+		select {
+		case c.posts <- struct{}{}:
+		case <-timeout:
+			t.Fatalf("only %d of %d slots were free", n, cap(c.posts))
+		}
+	}
+}
+
+// fill stalls a write and queues as many posts behind it as may be unfinished.
+func fill(t *testing.T, c *conn, p *peer) (stalled <-chan error) {
+	t.Helper()
+	stalled = stall(t, t.Context(), c, p)
+	posted := make(chan struct{})
+	go func() {
+		defer close(posted)
+		for i := range 256 {
+			c.post("", "Test.posted", i)
+		}
+	}()
+	receive(t, posted)
+	return stalled
+}
+
+// postWaits waits until a post is held up for want of a slot. encoded reports
+// that the post went ahead instead.
+func postWaits(t *testing.T, encoded <-chan struct{}) {
+	t.Helper()
+	stacks := make([]byte, 1<<20)
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		select {
+		case <-encoded:
+			t.Fatal("a post did not wait for a slot")
+		default:
+		}
+		for _, g := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			header, frames, _ := strings.Cut(g, "\n")
+			if strings.Contains(header, "[chan send") && strings.Contains(frames, "browser.(*conn).post(") {
+				return
+			}
+		}
+	}
+	t.Fatal("no post is waiting")
+}
+
+func TestPostWaitsOnlyWhenTheQueueIsFull(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	stalled := fill(t, c, p)
+	encoded := make(chan struct{})
+	go c.post("", "Test.posted", marshalFunc(func() ([]byte, error) { close(encoded); return []byte("256"), nil }))
+	postWaits(t, encoded)
+	// Every command arrives once and in order, the late one included.
+	f := p.next(t)
+	if f.Method != "Test.stalled" {
+		t.Errorf("sent %s first", f.Method)
+	}
+	p.send(t, `{"id":%d}`, f.ID)
+	if err := receive(t, stalled); err != nil {
+		t.Errorf("stalled call: %v", err)
+	}
+	for i := range 257 {
+		if f := p.next(t); f.Method != "Test.posted" || string(f.Params) != fmt.Sprint(i) {
+			t.Fatalf("post %d: %s %s", i, f.Method, f.Params)
+		}
+	}
+	allSlotsFree(t, c)
+	c.shut()
+	p.ended(t)
+}
+
+func TestUnencodablePostFreesItsSlot(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	c.post("", "Test.broken", marshalFunc(func() ([]byte, error) { return nil, errors.New("broken") }))
+	allSlotsFree(t, c)
+	c.shut()
+	p.ended(t)
+}
+
+// Even the reader, held up by an event that cannot post its answer, is released.
+func TestClosingReleasesAFullQueue(t *testing.T) {
+	ready, encoded := make(chan *conn, 1), make(chan struct{})
+	c, p := connect(t, func(message) {
+		(<-ready).post("", "Test.answer", marshalFunc(func() ([]byte, error) { close(encoded); return []byte("{}"), nil }))
+	})
+	ready <- c
+	stalled := fill(t, c, p)
+	p.send(t, `{"method":"Test.event"}`)
+	postWaits(t, encoded)
+	// The stalled write has no time limit left, so only closing can end it.
+	c.shut()
+	if err := receive(t, stalled); !errors.Is(err, ErrClosed) {
+		t.Errorf("stalled call: %v", err)
+	}
+	receive(t, encoded)
+	allSlotsFree(t, c)
+	rest, err := io.ReadAll(p.in)
+	if err != nil || bytes.IndexByte(rest, 0) >= 0 || bytes.Contains(rest, []byte("Test.posted")) {
+		t.Errorf("a command followed the partial one, or the pipe is open: %v", err)
 	}
 }
