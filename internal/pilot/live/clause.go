@@ -12,31 +12,40 @@ import (
 // Anything else is a question to the user. That is wrong for some titles and
 // names, and words that run on without any pause or joining word can still pass.
 const (
-	trait = `(?:quiet|silent|small|large|big|compact|light|lightweight|slim|thin|thick|soft|fast|slow|cheap|cheaper|affordable|best|new|used|old|modern|vintage|wireless|wired|bluetooth|usb|mechanical|ergonomic|` +
+	trait = `(?:(?:quiet|small|light|slim|thick|soft|fast|slow|cheap|new|old)(?:er|est)?|silent|larger?|big(?:ger)?|compact|lightweight|thin|affordable|best|used|modern|noise cancell?ing|vintage|wireless|wired|bluetooth|usb|mechanical|ergonomic|` +
 		`portable|waterproof|rechargeable|backlit|gaming|electric|digital|smart|black|white|red|blue|green|yellow|orange|pink|purple|gr[ae]y|brown|silver|gold|wooden|metal|plastic|leather|cotton|organic|vegan|easy|healthy)`
 	thing = `(?:keyboards?|mice|mouse|monitors?|headphones|headsets?|earbuds|speakers?|microphones?|webcams?|cameras?|printers?|laptops?|tablets?|phones?|chargers?|cables?|desks?|chairs?|shoes|cats?|dogs?)`
 	// Places that follow a comma: "Paris, Texas" and "Rome, Italy".
 	region = `(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|` +
 		`missouri|montana|nebraska|nevada|new (?:hampshire|jersey|mexico|york|zealand)|(?:north|south) (?:carolina|dakota|korea|africa)|ohio|oklahoma|oregon|pennsylvania|rhode island|tennessee|texas|utah|vermont|virginia|washington|` +
-		`west virginia|wisconsin|wyoming|d\.?c\.?|usa|canada|england|scotland|wales|ireland|france|germany|italy|spain|portugal|greece|austria|switzerland|belgium|netherlands|denmark|norway|sweden|finland|poland|japan|china|india|australia|brazil|argentina)`
-	topic    = `(?:reviews?|recipes?|songs?|lyrics|movies?|books?|games?|tools|plans|ideas|jobs|hotels|restaurants|flights|stores?|hours|tickets|prices|deals|news|weather|maps?|tips|trends|template|summary|shakers)`
+		`west virginia|wisconsin|wyoming|d\.?c\.?|usa|canada|england|scotland|wales|ireland|france|germany|italy|spain|portugal|greece|austria|switzerland|belgium|netherlands|denmark|norway|sweden|finland|poland|japan|china|india|australia|brazil|argentina|uk|ontario|quebec|british columbia|alberta)`
+	topic    = `(?:reviews?|recipes?|songs?|lyrics|movies?|books?|games?|tools|plans|ideas|jobs|hotels|restaurants|flights|stores?|hours|tickets|prices|deals|news|weather|maps?|tips|trends|template|summary|shakers|cartoons|photography|chips|combo|breweries|sandwich(?:es)?)`
 	audience = `(?: (?:for (?:kids|children|beginners|adults|seniors|students|gaming|work|home|sale|two)|near me|nearby|in ` + region + `))?`
-	item     = `(?:(?:` + trait + ` )*(?:` + trait + `|` + thing + `)|` + region + `(?: ` + topic + `)?|(?:no|without) (?:numpad|numbers|backlight|lights|rgb|wires?|cables?|subscription|ads)|for (?:two|kids|beginners)|` +
-		`the (?:movie|film|book|show|series|game|album|song|band)|(?:part|season|episode|chapter) (?:\d+|` + counted + `)|size \d+|\d{4}|[a-z]+\.js|[a-z]-[a-z]|c\+\+|c#|\.net)` + audience
+	item     = `(?:(?:` + trait + ` )*(?:` + trait + `|` + thing + `)|` + aside + `)` + audience
+	aside    = `(?:` + region + `(?: ` + topic + `)?|(?:no|without) (?:numpad|numbers|backlight|lights|rgb|wires?|cables?|subscription|ads)|for (?:two|kids|beginners)|` +
+		`the (?:movie|film|book|show|series|game|album|song|band)|(?:part|season|episode|chapter) (?:\d{1,3}|` + counted + `)|size \d{1,2}(?:\.5)?|` + year + `|[a-z]+\.js|[a-z]-[a-z]|c\+\+|c#|\.net)`
+	year = `(?:19|20)\d\d`
 )
 
 var (
 	// Fixed phrases with a comma or a joining word, or with a verb after one.
-	idiom = regexp.MustCompile(`\b(?:rock, paper, scissors|eat, pray, love|talk and text|point and click|buy one and get one|drag and drop|find and replace|search and rescue|now and then|open source)\b`)
+	idiom = regexp.MustCompile(`\b(?:rock, paper, scissors|eat, pray, love|talk and text|point and click|buy one and get one|drag and drop|find and replace|search and rescue|now and then|open source|black and white|law and order|buy or rent)\b`)
 	link  = regexp.MustCompile(`[,:] (?:(?:and|or) )?| ?[(\[]| (?:and|or|but|then|also|because)(?: |$)`)
 	only  = regexp.MustCompile(`^` + item + `$`)
 	// After "and": one word, or a few words that have no room for a verb.
 	joinedTo = regexp.MustCompile(`^(?:[^ ]+|[^ ]+ ` + topic + `|the [^ ]+(?: of [^ ]+)?|[^ ]+ of (?:` + trait + ` )*[^ ]+)` + audience + `$`)
-	command  = regexp.MustCompile(`^(?:` + action + `|` + quit + `|yes|no|okay|ok|wait|mine|it|that|this|so|then|not)(?: |$)`)
-	between  = regexp.MustCompile(`\bbetween [^,]*$`)
+	command  = regexp.MustCompile(`^(?:` + action + `|` + quit + `|yes|no|nope|nah|sorry|forget|actually|okay|ok|wait|mine|it|that|this|so|then|not)(?: |$)`)
+	// "Between" explains one "and", but not "between mice and John is calling".
+	between = regexp.MustCompile(`\bbetween [^,]*$`)
+	remark  = regexp.MustCompile(`(?:^| )(?:(?:is|are|was|were|am|has|had|have|will|can|said|says|told|called|wants|needs|sorry|ignore|don't)(?: |$)|[^ ]+'s [^ ]+ing$)`)
 	// A plain list: "desks, lamps and chairs".
-	series  = regexp.MustCompile(`^[^,]+((?:, [^ ,]+)+,? (?:and|or) [^ ,]+)$`)
+	series  = regexp.MustCompile(`^([^,]+)((?:, [^ ,]+)+,? (?:and|or) [^ ,]+)$`)
 	resumed = regexp.MustCompile(`^[^ ]+ (?:it|them)$`) // "how to buy a house and sell it"
+	// A limit has a number and says what it limits. Other numbers may be codes.
+	number   = regexp.MustCompile(`(?:^| )(?:\d+|zero|oh|` + counted + `)$`)
+	quantity = regexp.MustCompile(`[$£€] ?\d|\d ?%|(?:\d|\b` + counted + `\b).*\b(?:` + unit + `|` + bound + `|percent)\b|\b(?:` + compared + `|between) .*(?:\d|\b` + counted + `\b)`)
+	code     = regexp.MustCompile(`\d{7}|\d{3}[ -]\d{3}|^\d{4,}$|\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)(?: |$)){3}|(?:\b\d ){3}`)
+	years    = regexp.MustCompile(`^` + year + `$`)
 )
 
 // oneThing reports whether everything after the first pause or joining word of
@@ -44,8 +53,11 @@ var (
 func oneThing(query string) bool {
 	s := abbreviation.ReplaceAllStringFunc(query, func(match string) string { return strings.ReplaceAll(match, ". ", " ") })
 	s = idiom.ReplaceAllString(s, "phrase")
-	if m := series.FindStringSubmatch(s); m != nil && !slices.ContainsFunc(link.Split(m[1], -1), command.MatchString) {
-		return true
+	if m := series.FindStringSubmatch(s); m != nil && !slices.ContainsFunc(link.Split(m[2], -1), func(item string) bool {
+		// "Phone 12, 13 and 14", but not "keyboards, 4, 8 and 2".
+		return command.MatchString(item) || isCode(item) || number.MatchString(item) && !number.MatchString(m[1])
+	}) {
+		return oneThing(m[1])
 	}
 	links := link.FindAllStringIndex(s, -1)
 	for i, at := range links {
@@ -54,18 +66,25 @@ func oneThing(query string) bool {
 			end = links[i+1][0]
 		}
 		word, rest := strings.Trim(s[at[0]:at[1]], " ,:(["), strings.Trim(s[at[1]:end], ` ,:)]"”`)
-		if only.MatchString(rest) || limitsOnly(rest) || rest == "" && word == "" {
+		if isCode(rest) && !(word == "and" && number.MatchString(s[:at[0]])) { // "between 1000 and 1500"
+			return false
+		}
+		if only.MatchString(rest) || limitsOnly(rest) && quantity.MatchString(rest) || rest == "" && word == "" {
 			continue
 		}
 		if word != "and" && word != "or" || command.MatchString(rest) {
 			return false
 		}
-		if !joinedTo.MatchString(rest) && !(between.MatchString(s[:at[0]]) && strings.Count(rest, " ") < 4) && !(question.MatchString(s) && resumed.MatchString(rest)) {
+		pair := between.FindString(s[:at[0]])
+		paired := pair != "" && !strings.Contains(pair, " and ") && strings.Count(rest, " ") < 4 && !remark.MatchString(rest)
+		if !joinedTo.MatchString(rest) && !paired && !(question.MatchString(s) && resumed.MatchString(rest)) {
 			return false
 		}
 	}
 	return true
 }
+
+func isCode(s string) bool { return code.MatchString(s) && !years.MatchString(s) }
 
 const (
 	secret = `(?:pass ?(?:words?|codes?|phrases?)|pin(?: (?:code|number))?|(?:security|access|verification|login|door|gate|alarm|entry|recovery|backup|unlock|one time) (?:code|key|pin|phrase)|` +
@@ -77,15 +96,16 @@ const (
 var (
 	// Questions about secrets that do not contain one.
 	aboutSecrets = regexp.MustCompile(`\b` + secret + ` (?:managers?|generators?|reviews?|rules|requirements|protectors?|reset|strength|polic(?:y|ies)|checkers?)\b|` +
-		`\b` + secret + ` ` + are + ` (?:wrong|incorrect|invalid|expired|stolen|leaked|compromised|lost|forgotten|hacked|required|rejected|not (?:working|accepted|recognized)|too (?:short|long|weak))(?: (?:on|in|for|after)\b|$)|` +
-		`^(?:what|where|which|who|how(?: [^ ]+)?)(?:'s| ` + are + `) (?:` + someone + ` )?(?:[^ ]+ ){0,2}` + secret + `(?: (?:for|on|at|in|of|to)\b|$)`)
+		`\b` + secret + ` ` + are + ` (?:wrong|incorrect|invalid|expired|stolen|leaked|compromised|lost|forgotten|hacked|required|rejected|disabled|locked|not (?:working|accepted|recognized)|too (?:short|long|weak))(?: (?:on|in|for|after)\b|$)|` +
+		`^(?:what|where|which|who|how(?: many)?(?: [^ ]+)?)(?:'s| ` + are + `) (?:` + someone + ` )?(?:[^ ]+ ){0,2}` + secret + `(?: (?:for|on|at|in|of|to)\b|$)|` +
+		`\b(?:arduino|gpio|hdmi|usb) pin \d{1,2}\b`)
 	// The secret before or after its value: "the password for the door is ...",
 	// "... is John's password", "using ... as my password" and "pin 1234".
 	disclosed = regexp.MustCompile(`\b` + secret + `(?:'s [^ ]| (?:(?:for|to|of|on|at|in|from) (?:[^ ]+ ){1,5}?)?` + are + `(?: |$))|` +
 		`[^ ] (?:` + are + `|as) (?:` + someone + ` )?(?:[^ ]+ ){0,2}` + secret + `\b|` +
 		`\b` + secret + `(?: [^ ]+)? (?:\d[\d -]*|` + counted + `(?: ` + counted + `)*)$|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[ -]){3}\d{4}\b`)
 	// "Jobs at" a site is no address. "Someone at example dot org" is one.
-	business = regexp.MustCompile(`\b(?:jobs|careers|deals|sales?|prices|coupons?|discounts?|returns?|shopping) at `)
+	business = regexp.MustCompile(`\b(?:jobs|careers|deals|sales?|prices|coupons?|discounts?|returns?|shopping) at |\bpolka dot\b`)
 	mailbox  = regexp.MustCompile(`\bat (?:sign )?(?:(?:[^ ]+ ){1,3}?dot [a-z]{2,}|[^ ]+\.[a-z]{2,}|gmail|hotmail|outlook|yahoo|icloud|proton ?mail)\b`)
 )
 
@@ -98,9 +118,9 @@ func discloses(query string) bool {
 }
 
 var (
-	unspaced = regexp.MustCompile(`(?i)([^ .!?,]{2}[.!?])([a-z]{2}|i\b)|([^ .!?,]{2},)([a-z])`)
+	unspaced = regexp.MustCompile(`(?i)([^ .!?,]{2}[.!?])(\pL{2}|i\b)|([^ .!?,:]{2}[,:])(\pL)|(\pL{2}[,:])(\d)|(\pL{2}[.!?])(\d{3})`)
 	// Names with a full stop inside, such as "node.js" and "docs.example.org".
-	dotted  = regexp.MustCompile(`(?i)^["“(]*(?:[a-z0-9-]+\.)+(?:js|ts|py|net|com|org|edu|gov|io|ai|app|dev|pdf|txt|exe|md)(?:[/:?].*)?["”).,!?]*$`)
+	dotted  = regexp.MustCompile(`(?i)^["“(]*(?:[a-z0-9-]+\.)+(?:js|ts|py|net|com|org|edu|gov|io|ai|app|dev|(?-i:uk|eu|tv|fm)|html|css|json|pdf|txt|exe|md)(?:[/:?].*)?["”).,!?]*$`)
 	wrapped = regexp.MustCompile(`^[\pL'’-]+[.!?,]*$`)
 )
 
@@ -110,7 +130,7 @@ func spaced(text string) string {
 	for i, word := range words {
 		if !dotted.MatchString(word) {
 			for range 2 { // matches may share letters
-				word = unspaced.ReplaceAllString(word, "$1$3 $2$4")
+				word = unspaced.ReplaceAllString(word, "$1$3$5$7 $2$4$6$8")
 			}
 			words[i] = word
 		}

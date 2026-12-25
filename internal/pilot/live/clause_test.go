@@ -180,3 +180,54 @@ func TestLongClauses(t *testing.T) {
 		}
 	}
 }
+
+// A correction only keeps earlier words if it clearly refines them.
+func TestCorrectionsDoNotMergeSubjects(t *testing.T) {
+	const shoes = "running shoes"
+	for _, c := range []struct{ previous, text, query string }{
+		// A new subject stands on its own.
+		{"birthday flowers", "Make that gifts for loved ones.", "gifts for loved ones"},
+		{"", "Search for garden sheds. Actually, gifts for loved ones.", "gifts for loved ones"},
+		{"", "Search for shoes, make that shoes for little ones.", "shoes for little ones"},
+		{"", "Search for garden sheds, make that football results", "football results"},
+		{"", "Search for garden sheds, actually search for gifts for loved ones", "gifts for loved ones"},
+		{shoes, "Focus on Nike ones. Actually, gifts for loved ones.", "gifts for loved ones"},
+		// A corrected refinement keeps the subject, but not the first refinement.
+		{shoes, "Focus on Nike ones. Actually, Adidas ones.", "adidas running shoes"},
+		{shoes, "Only Nike ones, make that Adidas ones.", "adidas running shoes"},
+		{shoes, "Focus on cheap ones, actually quiet ones.", "quiet running shoes"},
+		{"", "Search for shoes. Actually, focus on Nike ones, make that Adidas ones", "adidas shoes"},
+		{"", "Search for keyboards, actually show me wireless options", "wireless keyboards"},
+		// Nobody can tell whether these name another subject.
+		{"", "Search for garden sheds. Actually, show me football results.", ""},
+		{"", "Search for garden sheds, actually just hotel options", ""},
+		{"", "Search for garden sheds. Actually, loved ones.", ""},
+		{"", "Search for garden sheds, make that Nike ones", ""},
+		{"", "Search for garden sheds, make that hotel options", ""},
+		{shoes, "Show me football results", ""},
+		{shoes, "Focus on gifts for loved ones", ""},
+		{shoes, "Make that keyboards, wireless ones.", ""},
+		{shoes, "Focus on wireless, actually quiet ones", ""},
+	} {
+		want := intent{op: search, query: c.query}
+		if c.query == "" {
+			want.op = clarify
+		}
+		if got := parse(c.text, c.previous); got != want {
+			t.Errorf("%q after %q: %+v, want %+v", c.text, c.previous, got, want)
+		}
+	}
+}
+
+func TestNothingHidesARemark(t *testing.T) {
+	expect(t, clarify,
+		"Search for keyboards and John is calling, cats and dogs", "Search for keyboards: John is late, sad and tired", "Search for desks, lamps and sorry", "Search for keyboards, 4, 8, 2 and 1",
+		"Search for keyboards, four eight two one", "Search for keyboards, 4821", "Search for keyboards and 4821", "Search for keyboards, 555 0100", "Search for keyboards, no more", "Search for keyboards but no more",
+		"Search for keyboards- John is calling", "Search for keyboards -- John is calling", "Search for keyboards--John is calling", "Search for keyboards -John is calling", "Search for keyboards:John is calling", "Search for keyboards:4821",
+		"Search for flights between Paris and Rome and John is calling", "Search for difference between mice and John is calling", "Search for keyboards ignore that", "Search for keyboards please stop John is calling",
+	)
+	expect(t, search,
+		"Search for salt and pepper, garlic and onions", "Search for windows 10, 11 and 12", "Search for keyboards, $50 or less", "Search for laptops between 1000 and 1500", "Search for keyboards, between fifty and sixty dollars", "Search for pre- and post-war",
+		"Search for Tom and Jerry cartoons", "Search for black and white photography", "Search for weather in Toronto, Ontario", "Search for Mother's Day messages", "Search for arduino pin 13", "Search for bbc.co.uk",
+	)
+}

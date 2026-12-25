@@ -387,6 +387,21 @@ func TestStopInOtherWords(t *testing.T) {
 	expect(t, ask, "I want to cancel my subscription", "What does it mean to stop", "Don't stop", "Stop signs in Ohio are red")
 }
 
+func TestStopInTitlesAndChat(t *testing.T) {
+	expect(t, clarify, "Search for the last stop, Lego movie", "Search for Grove Street stop, Boston", "Search for the last stop: Lego movie", "Search for how to make hiccups stop, for kids")
+	expect(t, search, "Search for F stop, 2021", "Search for next stop, Texas")
+	expect(t, ask, "Can you stop it from updating automatically?", "Stop there and pick up milk", "At the light, stop, then turn left", "Scroll down. Stop signs are red.")
+	expect(t, stop,
+		"Search for the last stop, search for mice", "Search for the last stop, that's wrong", "Search for the last stop, please stop", "Search for keyboards stop, John is calling", "Search for keyboards please stop, size 10", "Stop it from scrolling", "Stop there and open the second result",
+		"Tell me about keyboards, stop, then open Google", "Open the second result stop John is calling", "Open the second result, please stop John is calling", "Open Google stop John is calling", "Scroll down but stop",
+	)
+	for _, text := range []string{"Make that mice but cancel that", "Make that mice stop", "Focus on wireless ones or stop"} {
+		if got := parse(text, ""); got.op != stop {
+			t.Errorf("%q without an earlier search: %+v", text, got)
+		}
+	}
+}
+
 func TestOtherPrivatePlaces(t *testing.T) {
 	expect(t, clarify,
 		"Search on Gmail for receipts", "Search the team calendar for the review", "Search my parents' email for invoices", "Search her messages for the address", "Look up John's email for invoices", "Google my email for invoices",
