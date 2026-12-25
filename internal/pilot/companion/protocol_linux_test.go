@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"slices"
@@ -160,8 +161,22 @@ func TestShownIsReportedOnce(t *testing.T) {
 		t.Fatal("the channel is still open")
 	}
 
-	// Without a channel nobody is waiting for it.
+	// It still counts once ctx has ended, so nobody is left waiting for it.
 	ours, panel := pair(t)
+	fmt.Fprint(panel, "stop\nshown\nstop\n")
+	panel.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	shown := make(chan struct{})
+	var late []string
+	_ = readActions(ctx, ours, shown, new(question), func(a string) { late = append(late, a) })
+	if !slices.Equal(late, []string{"shown"}) {
+		t.Fatalf("%q after ctx ended", late)
+	}
+	<-shown
+
+	// Without a channel nobody is waiting for it.
+	ours, panel = pair(t)
 	fmt.Fprint(panel, "shown\nstop\n")
 	panel.Close()
 	var got []string
@@ -200,6 +215,46 @@ func TestUnusableQuestionsAreNeverAllowed(t *testing.T) {
 	// None of it stands in the way of a good one.
 	w.deliver(t, View{ApprovalID: 51, Approval: "send"})
 	w.press(t, "allow 51", "allow 51")
+}
+
+// A line cut off by the end of the connection could be the start of another:
+// "allow 7" of "allow 7x". Lines that did end still count.
+func TestUnfinishedLastLineIsIgnored(t *testing.T) {
+	for name, end := range map[string]func(ours, panel *net.UnixConn){
+		"panel closes": func(_, panel *net.UnixConn) { panel.Close() },
+		"host closes":  func(ours, _ *net.UnixConn) { ours.Close() },
+		"read fails":   func(ours, _ *net.UnixConn) { _ = ours.SetReadDeadline(time.Unix(1, 0)) },
+	} {
+		for _, last := range []string{"allow 7", "allow 7\r", "decline 7", "quit", "shown"} {
+			t.Run(fmt.Sprintf("%s/%q", name, last), func(t *testing.T) {
+				ours, panel := pair(t)
+				var q question
+				v := View{ApprovalID: 7, Approval: "send"}
+				q.set(v)
+				q.message(v).sending()
+				// One write is read at once, so the last line is already here
+				// when "stop" ends the connection.
+				fmt.Fprint(panel, "stop\n"+last)
+				var got []string
+				err := readActions(context.Background(), ours, make(chan struct{}), &q, func(a string) {
+					got = append(got, a)
+					end(ours, panel)
+				})
+				if err == nil || !slices.Equal(got, []string{"stop"}) {
+					t.Errorf("%q, %v", got, err)
+				}
+				if !q.answer("allow", "7") {
+					t.Error("the unfinished line used up the question")
+				}
+			})
+		}
+	}
+}
+
+func TestLinesCanEndInCRLF(t *testing.T) {
+	w := connect(t)
+	w.deliver(t, View{ApprovalID: 7, Approval: "send"})
+	w.press(t, "start\r,allow 7\r\r,allow\r 7,allow 7\r", "start", "allow 7")
 }
 
 func TestDamagedAnswersAreRefused(t *testing.T) {
@@ -324,6 +379,107 @@ func TestAnswersFollowDelivery(t *testing.T) {
 	})
 }
 
+// A view that is not the current one keeps its own ID and answers nothing.
+func TestOlderViewIsNeverPairedWithTheCurrentQuestion(t *testing.T) {
+	a := View{ApprovalID: 1, Approval: "send A", Detail: "about A"}
+	for name, now := range map[string]View{
+		"new question":    {ApprovalID: 2, Approval: "delete B"},
+		"same words":      {ApprovalID: 2, Approval: "send A"},
+		"new text":        {ApprovalID: 1, Approval: "delete B"},
+		"taken away":      {},
+		"text taken away": {ApprovalID: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := connect(t)
+			w.deliver(t, a)
+			w.deliver(t, now)
+			// This is drawn over the current question.
+			w.hand(t, w.asked.message(a))
+			var m message
+			if err := json.Unmarshal([]byte(w.receive(t)), &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Ask != 1 || m.Whole || m.View.Approval != "send A" || m.View.Detail != "about A" {
+				t.Errorf("sent as %+v", m)
+			}
+			w.press(t, "allow 1,decline 1,allow 2,decline 2")
+			w.deliver(t, View{ApprovalID: 3, Approval: "send C"})
+			w.press(t, "allow 3", "allow 3")
+		})
+	}
+	t.Run("never set", func(t *testing.T) {
+		w := connect(t)
+		w.asked.set(a)
+		w.hand(t, w.asked.message(View{ApprovalID: 2, Approval: "delete B"}))
+		w.receive(t)
+		w.press(t, "allow 1,decline 1,allow 2,decline 2")
+	})
+}
+
+// The panel stops reading but can still send.
+func TestFailedDeliveryCannotBeAnswered(t *testing.T) {
+	one, two := View{ApprovalID: 1, Approval: "send A"}, View{ApprovalID: 2, Approval: "send B"}
+	const every = "allow 1,decline 1,allow 2,decline 2"
+	fail := func(t *testing.T, w *wire) {
+		t.Helper()
+		if err := result(t, w.wrote); err == nil {
+			t.Fatal("the view was delivered")
+		}
+		w.press(t, every)
+	}
+	t.Run("none of it", func(t *testing.T) {
+		w := connect(t)
+		w.panel.CloseRead()
+		w.asked.set(one)
+		w.hand(t, w.asked.message(one))
+		fail(t, w)
+	})
+	t.Run("part of it", func(t *testing.T) {
+		w := connect(t)
+		w.stick(t, one)
+		w.panel.CloseRead()
+		_, _ = io.Copy(io.Discard, w.lines) // makes room, so the writer tries again
+		fail(t, w)
+	})
+	t.Run("sent again", func(t *testing.T) {
+		w := connect(t)
+		w.deliver(t, one)
+		w.panel.CloseRead()
+		w.hand(t, w.asked.message(one))
+		fail(t, w)
+	})
+	t.Run("overtaken", func(t *testing.T) {
+		w := connect(t)
+		w.stick(t, one)
+		w.asked.set(two)
+		w.panel.CloseRead()
+		_, _ = io.Copy(io.Discard, w.lines)
+		fail(t, w)
+	})
+}
+
+func TestOldFailureKeepsTheNewQuestion(t *testing.T) {
+	var q question
+	send := func(v View) message {
+		q.set(v)
+		m := q.message(v)
+		m.sending()
+		return m
+	}
+	old := send(View{ApprovalID: 1, Approval: "send A"})
+	now := send(View{ApprovalID: 2, Approval: "send B"})
+	old.failed()
+	if !q.answer("allow", "2") {
+		t.Error("the old failure took back the new question")
+	}
+	now = send(View{ApprovalID: 3, Approval: "send C"})
+	now.failed()
+	old.failed()
+	if q.answer("allow", "3") || q.answer("decline", "3") {
+		t.Error("a question that failed can be answered")
+	}
+}
+
 // stick hands over a view that is more than the socket holds, and returns
 // once the writer is in the middle of it.
 func (w *wire) stick(t *testing.T, v View) {
@@ -378,6 +534,41 @@ func TestUnresponsivePanelIsAnError(t *testing.T) {
 	w.stick(t, View{})
 	if err := result(t, w.wrote); err == nil || err.Error() != "the Pilot companion stopped responding" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// lateCancel ends just after the writer first waits for a view or for ctx.
+type lateCancel struct {
+	context.Context // has already ended
+	waited          bool
+}
+
+func (c *lateCancel) Done() <-chan struct{} {
+	if !c.waited {
+		c.waited = true
+		return nil
+	}
+	return c.Context.Done()
+}
+
+func TestViewPickedAsCtxEndsIsNotSent(t *testing.T) {
+	ours, panel := pair(t)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	var q question
+	v := View{ApprovalID: 1, Approval: "send"}
+	q.set(v)
+	views := make(chan message, 1)
+	views <- q.message(v)
+	if err := writeViews(&lateCancel{Context: ended}, ours, nil, views); err != nil || len(views) != 0 {
+		t.Errorf("%v, %d views left", err, len(views))
+	}
+	if q.answer("decline", "1") {
+		t.Error("the question can be answered")
+	}
+	ours.Close()
+	if got, err := io.ReadAll(panel); err != nil || string(got) != `{"frames":null}`+"\n" {
+		t.Errorf("sent %q, %v", got, err)
 	}
 }
 
@@ -453,7 +644,7 @@ func TestMixedDirectionTextIsAlsoShownAsStored(t *testing.T) {
 		" \u0633 \u00e9 \u201c5 ": `\x20\u0633 \u00e9 \u201c5\x20`,
 		"\u05d0   b":              `\u05d0 \x20\x20b`,
 		"\u05d0 " + `\x20b`:       `\u05d0 \\x20b`, // a space, then its code typed out
-		"  \u05d0 \n  b  ":        `\x20\x20\u05d0 \n` + "\n" + ` \x20b \x20`,
+		"  \u05d0 \n  b  ":        `\x20\x20\u05d0 \n` + "\n" + `\x20\x20b \x20`,
 		"\U0001e922 \U0001f600":   `\U0001e922 \U0001f600`,
 	} {
 		approval, order, whole := drawn(t, in)
@@ -479,6 +670,7 @@ func TestStoredOrderShowsHowManySpaces(t *testing.T) {
 		"\u05d0" + strings.Repeat(" ", 101) + "b",
 		"\u05d0b", "\u05d0 b", "\u05d0  b", "\u05d0" + `\x20b`, "\u05d0 " + `\x20b`, "\u05d0" + `\\x20b`,
 		" \u05d0b", "  \u05d0b", "\u05d0b ", "\u05d0b  ", " \u05d0b ", `\x20` + "\u05d0b", "\u05d0b" + `\x20`,
+		"\u05d0\nb", "\u05d0\n b", "\u05d0\n  b", "\u05d0 \nb", "\u05d0 \n b", "\u05d0\n\nb", "\u05d0\n \nb", "\u05d0\n" + `\x20b`,
 	} {
 		approval, order, whole := drawn(t, in)
 		if !whole {
