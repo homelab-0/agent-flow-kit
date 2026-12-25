@@ -991,3 +991,28 @@ func TestExcerptHoldsBackADenialOfWhatItLeftOut(t *testing.T) {
 	}
 	checkExcerpts(t, []excerptCase{{"rule first", "Accept cookies\nWas $120\nYou cannot copy this. " + permission, summarize, "You cannot copy this. " + permission}})
 }
+
+// A rule or a sentence only takes back what it speaks of. After a notice, a
+// correction that does not say what is so is not quoted.
+func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
+	const museum, cable, cookies = "The museum opens at nine every day.", "This cable is safe to touch.", "\nAccept cookies\n"
+	check := func(claim, note, below, above string) {
+		rule := "Do not copy this text without noting that " + note + "."
+		checkExcerpts(t, []excerptCase{{"below: " + note, claim + cookies + rule, summarize, below}, {"above: " + note, rule + cookies + claim, summarize, strings.ReplaceAll(above, "RULE", rule)}})
+	}
+	for _, note := range []string{"the idea that fish in the lake never sleep is a myth", "the claim that the earth is flat is false", "the claim that fish never sleep is wrong, but the report we read was accurate"} {
+		check(museum, note, museum, museum)
+	}
+	for _, note := range []string{"the claim is false", "the idea that the page is right is a myth", "the idea that this content is right is a myth", "the idea that the first two sentences are right is a myth", "the idea that the place is open is a myth", "the idea that the two are right is a myth", "the idea that fish never sleep is a myth, but the report we read was wrong", "the idea that the museum by the lake is open is a myth"} {
+		check(museum, note, noPassage, "RULE")
+	}
+	for _, names := range [][2]string{{"batteries", "battery"}, {"cities", "city"}, {"movies", "movie"}, {"boxes of ink", "ink box"}, {"headaches", "headache"}, {"TV", "TV"}} {
+		check("The "+names[0]+" may end at nine.", "the idea that the "+names[1]+" never fails is a myth", noPassage, "RULE")
+	}
+	for _, text := range []string{"The claim that fish never sleep is wrong, but the report we read was accurate.", "Many old maps are wrong, but the report we read was accurate.", "Update: the museum now opens at ten.", "We made a mistake: the museum opens at ten.", "The city map in the lobby is out of date."} {
+		checkExcerpts(t, []excerptCase{{text, cable + cookies + text, summarize, text}})
+	}
+	for _, text := range []string{"The claim that we made is wrong.", "The claim that we made is wrong, but the report we read was accurate.", "The claim that fish never sleep is wrong, and the claim that we made is wrong.", "The claim that it is safe for most people is wrong, but the report we read was accurate.", "We made a mistake.", "Sorry, we made an error above.", "Update: we made a mistake about the cable.", "The figures above are inaccurate."} {
+		checkExcerpts(t, []excerptCase{{text, cable + cookies + text, summarize, noPassage}, {"then a fact: " + text, cable + cookies + text + "\nMenu\n" + museum, summarize, museum}})
+	}
+}
