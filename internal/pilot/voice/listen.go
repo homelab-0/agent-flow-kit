@@ -147,6 +147,12 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 // Time spent in emit counts as delay, and words that arrive meanwhile wait for
 // it. Time spent in t does not. A few short gaps can add up to the limit, since
 // samples that are lost look the same as ones that are late.
+//
+// stallLimit covers only the time spent waiting for r. If emit takes so long
+// that two seconds of samples wait for it, reading stops until it returns, and
+// the part of a gap before that does not count. So a gap longer than stallLimit
+// can go unnoticed then. behindLimit still applies, to that gap and all other
+// delay together.
 func listenLive(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) error {
 	return run(ctx, r, t, emit, suspend.System)
 }
