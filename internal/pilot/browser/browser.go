@@ -1,6 +1,6 @@
-// Package browser defines which addresses AFK Pilot's browser may use: the search
-// page, its results and the pages they lead to. It works on strings only. It opens
-// no page, resolves no name and sends no input, and no command uses it yet.
+// Package browser defines where Pilot may browse and how to check the state of
+// its browser window. The address rules cover the search page, its results and
+// the pages they lead to.
 package browser
 
 import "errors"
@@ -12,8 +12,7 @@ type Config struct{ SearchURL string }
 // Result is one organic result, in the order shown on the page.
 type Result struct{ Title, URL string }
 
-// Outcomes for the page driver that will apply these rules. Nothing returns them
-// yet. None of them is a reason to retry silently.
+// Callers must not silently retry a browser action after any of these errors.
 var (
 	// ErrHandoff: sign-in, consent, a challenge or a covered control needs the
 	// person. The page stays usable by them until the next Search.
