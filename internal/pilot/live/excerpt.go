@@ -29,8 +29,8 @@ type pageSentence struct {
 	limits   bool  // forbids copying, and may limit what is above it
 	unclear  bool  // does not say what it limits
 	apart    bool  // is not quoted without what it limits
-	corrects bool  // is a copying rule that also takes something back
 	limit    int   // how many sentences below is the rule that limits it, if any
+	under    int   // how many sentences above is a rule that may take it back, if any
 	known    bool  // clues are set
 	clues    pageClue
 }
@@ -282,6 +282,7 @@ const (
 	pageContent    = `(?:contents?|web ?(?:sites?|pages?)|site|pages?|articles?|texts?|materials?|publications?|images?|photos?|photographs?)`
 	pageRightsMore = ` (?:in any|in whole|in part|without|elsewhere|for commercial|on other)\b`
 	pageRightsEnd  = `(?:` + pageRightsMore + `.*)?\W*$`
+	pagePermit     = `(?:permission|consent|approval|authori[sz]ation|licen[cs]e|agreement|credit|attribution|acknowledge?ment|payment|copyright notice|(?:citing|crediting|naming|asking|contacting|paying|(?:a )?link(?:ing)?(?: back)? to) (?:us|me|(?:(?:the|its|our|original|copyright) )*(?:sources?|authors?|owners?|publishers?|photographers?|artists?)))`
 )
 
 var (
@@ -332,7 +333,8 @@ var (
 		`|\b(?:it|them|that|this|these|those)(?: (?:at all|either|really|now|yet|so|any ?more|again|alone|yourself|today))?\W*$` +
 		`|(?:[,;:]|\b(?:and|but|so|says?|said|know|knew|found|think|thought|believe|agree|shows?|showed|heard|learn(?:ed|t)|turn(?:s|ed) out|report(?:s|ed)?|regret|afraid|confirm(?:s|ed)?|admit(?:s|ted)?|(?:tells?|told|warn(?:s|ed)?|inform(?:s|ed)?|assured?)(?: [\w'’-]+){0,3}?)(?: that)?) (?:it|this|that|they|these|those)(?:['’](?:s|re)| ` + pageAux + `(?:n['’]t)?)(?:,? [\w'’-]+){0,4}?,? ` + pageVerdict)
 	// "The idea that fish never sleep", "It is a myth that fish never sleep".
-	pageOwnClaim = regexp.MustCompile(`(?i)` + pageLead + `(?:it(?:['’]s| (?:is|was)(?:n['’]t)?)(?: [\w'’-]+){0,4}? (?:myth|true|false|untrue|incorrect|wrong|the case|correct) (that (?:th(?:is|ese) )?[\w'’-]+)|(?:the|an?|this)(?: [\w'’-]+){0,3}? ` + pageSaid + `(?:` + pageAside + `| )((?:that(?: th(?:is|ese))?|of) [\w'’-]+))`)
+	pageOwnClaim = regexp.MustCompile(`(?i)` + pageLead + pageOwn)
+	pageOwn      = `(?:it(?:['’]s| (?:is|was)(?:n['’]t)?)(?: [\w'’-]+){0,4}? (?:myth|true|false|untrue|incorrect|wrong|the case|correct) (that (?:th(?:is|ese) )?[\w'’-]+)|(?:the|an?|this)(?: [\w'’-]+){0,3}? ` + pageSaid + `(?:` + pageAside + `| )((?:that(?: th(?:is|ese))?|of) [\w'’-]+))`
 	// "The claim that was made", "the claim that it is safe", "the claim that these
 	// help" and "the claim of the seller" do not say what the claim is.
 	pageNoClaim = regexp.MustCompile(`(?i)^(?:that (?:th(?:is|ese) )?(?:` + pageAux + `|it|its|this|that|these|those|they|them|he|she|appear\w*|came|comes|started|began|spread|went|goes|follow\w*|works?|helps?|happens?|matters?|lasts?|protects?|hurts?|causes?|cures?|kills?|makes?|means?|prevents?)|of (?:the|this|that|these|those|it|its|our|your|their|his|her))$`)
@@ -343,14 +345,29 @@ var (
 		`(?:made|said|wrote|written|gave|given|heard|saw|read|(?:publish|print|post|report|repeat|quot|cit|shar|releas|mention|stat|describ)ed|(?:was|were|are|been) (?:told|given|sent|shown))(?: (?:in|on|for|from|by|during|after|when|while|(?:at|to) (?:the|an?|our|your))| about [a-z][\w'’-]*) ` +
 		`|(?:(?:was|were|are|am|been) )?(?:ma(?:ke|de|king)|say|said|wr(?:ite|ote|itten)|g(?:ave|iven?|et|ot)|t(?:ell|old)|had|heard|read|s(?:ee|aw|een)|found|received|sent|show(?:ed|n)|used|ran|followed|(?:publish|print|post|report|repeat|quot|cit|shar|releas|mention|stat|describ)ed)(?: (?:you|us|people|readers))?` +
 		`(?:,| (?:(?:online )?` + pageAdverbs + `(?:` + pageAux + `(?:n['’]t|not)?|turns|seems|appears)|above|here|before|earlier|previously|today|yesterday|(?:last|this) (?:week|month|year|time|morning|spring|summer|autumn|fall|winter)|(?:(?:an?|a few|some|many|several|` + pageNumber + `) )?(?:hour|day|week|month|year)s? ago)\b))`)
-	// Where a copying rule may go on with a statement: "without noting that ..."
-	pageRuleSays = regexp.MustCompile(`(?i)` + pageRightsMore + `(?:(?:,? [\w'’-]+){1,8}?,? (?:that|because|since|as)\b)?|\b(?:that|because|since|as)\b`)
-	// Where a statement may start in the words after "without", in either group:
-	// "a note saying it is false", "saying that is false". Without a group, the rest
-	// is a condition, "whether it is outdated", or describes something else, "in a
-	// way that makes it misleading".
-	pageRuleNote = regexp.MustCompile(`(?i)thing that\b|ing( that(?:['’]s| ` + pageAdverbs + pageAux + `)\b)|\b(?:that|which|who|if|whether)\b|(: |[“"‘]| '|\b(?:it|they|both|all|most|some|none|neither|nothing|everything|what)\b` +
-		`|\b(?:this|these|those)(?:['’]s| ` + pageAdverbs + pageAux + `)\b|\b(?:the|this|these|our|your|their|his|her|its)(?: [\w'’-]+)? ` + pageSaid + `\b)`)
+	// Where a copying rule goes on after what must not be copied, and what may
+	// follow there that is only about who may copy, and how. Whatever is not on this
+	// list counts as a message about the page, so no list of messages is needed.
+	pageRuleMore  = regexp.MustCompile(`(?i)` + pageRightsMore)
+	pageRulePlain = regexp.MustCompile(`(?i),? (?:(?:without|unless|except|only|with|you have) )+(?:(?:` + pagePermit + `|first|prior|previous|express(?:ed)?|explicit|written|specific|formal|proper|full|the|this|our|its|their|your|any|an?|and|or|asking(?: for)?|obtaining|getting|[\w-]+['’]s?),? )*` + pagePermit + `\b(?: (?:of|from|by) this ` + pageContent + `\b)?` +
+		`|,? (?:unless|except) (?:(?:as|where|when|otherwise|expressly|explicitly) )*(?:permitted|allowed|authori[sz]ed|licen[cs]ed|agreed|otherwise (?:stated|noted|indicated|specified))\b` +
+		`|,? except (?:for|in) (?:(?:the case of|your|own|personal|private|non-?commercial|educational|brief|short|fair|or) )*(?:use|quotations?|purposes)\b` +
+		// "Nor sell this content", "and never remove this notice".
+		`|,? (?:and|or|nor) (?:do not |never )?(?:sell|share|change|modify|edit|translate|remove|any part of|` + pageCopy + `) (?:it|them|(?:this|these|the|our) (?:` + pageContent + `|notice))\b` +
+		// "Without checking whether it is outdated", "in a way that is misleading".
+		`|,? without (?:first )?checking (?:that|whether|if|for)(?: [\w'’-]+){1,4}|( in any (?:[\w-]+ ){1,4})that (?:is|are|makes? it) (?:[\w-]+ly )?` + pageWrong + `\b` +
+		`|,( (?:and|or|including|electronic|in|on|for|by|whether)\b)|, (?:such as|inc|ltd|llc)\b| (?:and|or) (?:in|by|for|on|from)\b`)
+	// Words without which the rest says nothing about the page: they open a clause or
+	// a condition, are its verb, or stand for the page.
+	pageRuleSays = regexp.MustCompile(`(?i)^ (?:and|or)\b|[:;,()“”"‘–—]| - |['’]s\b|\b(?:with|without|unless|except|until|but|only|if|when|where|while|though|although|that|who|which|because|since|as|is|are|was|were|has|have|had|does|did|not|nor|never|it|them|this|these|those|(?:and|or) (?:an?|the|our))\b`)
+	// A note that says itself what is wrong, "noting that the story of Atlantis is a
+	// myth", and what still leaves that open: "the claim of Kestrel", "the claim that
+	// Kestrel made is", or a word that may stand for the page.
+	pageOwnNote = regexp.MustCompile(`(?i) without (?:[\w-]+ing|(?:the|an?) [\w-]+)(?: that|:)? \W?` + pageOwn)
+	pageTopic   = regexp.MustCompile(`(?i)\b(?:stor(?:y|ies)|myths?|ideas?|notions?|theor(?:y|ies)|beliefs?|rumou?rs?) $`)
+	pageStandIn = regexp.MustCompile(`(?i)\b(?:the|it|its|this|these|those|they|them|their|above|below|here)\b` +
+		`|^that (?:[\w'’-]+ ){1,3}?(?:[\w-]+ed|made|said|wrote|told|gave|saw|heard|read|found)(?: [\w-]+){0,2} (?:` + pageAux + `|turns|seems|appears)`)
+	pagePlural = regexp.MustCompile(`(?i)([a-z]{2}[^\Wi])s\b`)
 	// A legal footer: "Do not reproduce this content." With the group it may be
 	// about something else: "You cannot copy this."
 	pageRights = regexp.MustCompile(`(?i)^(?:please )?(?:(?:do not|don['’]t|never|you (?:(?:may|must|can|should)(?: ?not|n['’]t)|can['’]t|are not (?:allowed|permitted) to)) ` + pageCopy + `(?:(?:,|,? (?:or|and)) ` + pageCopy + `)* (?:(this|it)|(?:any part of )?(?:this|these|the|our|any) (?:[\w-]+ )??` + pageContent + `)` + pageRightsEnd +
@@ -594,7 +611,6 @@ func (rows pageText) markFooters() {
 		if rights == nil {
 			continue
 		}
-		rows[i].corrects = rows[i].takesBackInRule()
 		rows[i].unclear = rights[1]+rights[2] != "" && !rows.namesThePage(i, rights[2] != "")
 		if i > 0 && rows[i-1].limits { // rules in a row stay together
 			rows[i].limits, rows[i].unclear = true, rows[i].unclear || rows[i-1].unclear
@@ -602,29 +618,66 @@ func (rows pageText) markFooters() {
 			rows.relate(i)
 		}
 		rows[i].apart = rows[i].apart || rows[i].limits && i > 0 && (rows[i-1].aside() || rows[i-1].apart)
+		rows.tieMessage(i)
 	}
 }
 
-// takesBackInRule reports whether a copying rule takes back something other than
-// the right to copy: "Do not copy this text without noting that the claim is false."
-func (s *pageSentence) takesBackInRule() bool {
-	var starts []int
-	for _, at := range pageRuleSays.FindAllStringIndex(s.text, 2*maxPageLook) {
-		starts = append(starts, at[1])
+// message returns what a copying rule says apart from who may copy: "Do not copy
+// this text without noting that the claim is false." If own is set, it says itself
+// what it is about.
+func (s *pageSentence) message() (note pageSentence, own, ok bool) {
+	at := pageRuleMore.FindStringIndex(s.text)
+	if at == nil {
+		at = []int{len(s.text)}
 	}
-	_, note, _ := strings.Cut(s.text, " without ")
-	for _, at := range pageRuleNote.FindAllStringSubmatchIndex(note, 2*maxPageLook) {
-		start := max(at[2], at[4])
-		if start < 0 {
+	rest := pageRulePlain.ReplaceAllString(s.text[at[0]:], "$1$2")
+	if !pageRuleSays.MatchString(rest) {
+		return *s, false, pageDoubt.MatchString(s.text[:at[0]]) // "this false article"
+	}
+	m := pageOwnNote.FindStringSubmatchIndex(rest)
+	if m == nil || pageRuleSays.MatchString(rest[:m[0]]) {
+		return *s, false, true
+	}
+	name := max(m[2], m[4])
+	claim := pageSentence{text: rest[name:]}
+	own = (strings.HasPrefix(claim.text, "that ") || pageTopic.MatchString(rest[:name])) &&
+		!pageNoClaim.MatchString(rest[name:max(m[3], m[5])]) && !pageSomeonesClaim.MatchString(rest) && !pageStandIn.MatchString(claim.text)
+	return claim, own, true
+}
+
+// tieMessage ties a copying rule that has a message to the sentences near it on
+// both sides, so that none is quoted without it. A message that says itself what it
+// is about is only tied to sentences with a word in common. Below another
+// statement a rule reaches no further than the next heading.
+func (rows pageText) tieMessage(i int) {
+	note, own, ok := rows[i].message()
+	if !ok {
+		return
+	}
+	note.text = pagePlural.ReplaceAllString(note.text, "$1")
+	tied, above := !own, false
+	for k := max(0, i-2*maxPageLook); k < min(len(rows), i+1+2*maxPageLook); k++ {
+		if k == i || rows[k].is(clueNotice) || pageRights.MatchString(rows[k].text) {
+			continue
+		}
+		heading := !rows[k].complete && rows[k].words < 4
+		if k > i && above && heading {
 			break
 		}
-		starts = append(starts, len(s.text)-len(note)+start)
+		if own && !note.shares(&pageSentence{text: pagePlural.ReplaceAllString(rows[k].text, "$1")}) {
+			continue
+		}
+		tied = true
+		if k > i {
+			rows[k].under = max(rows[k].under, k-i)
+			continue
+		}
+		rows[k].limit, above = i-k, above || rows[k].complete
+		rows[i].apart = rows[i].apart || !heading
 	}
-	return slices.ContainsFunc(starts, func(at int) bool {
-		says, _, _ := strings.Cut(s.text[at:], " nor ") // more of the rule
-		rest := pageSentence{text: says, words: s.words}
-		return rest.is(clueTakesBack|clueCorrection) && rest.refersBack()
-	})
+	if tied {
+		rows[i].limits, rows[i].footer = true, false
+	}
 }
 
 // namesThePage reports whether "it" or "this" in the rule in i is the page: the
@@ -663,7 +716,7 @@ func (rows pageText) relate(i int) {
 		if rows[k].aside() || pageRights.MatchString(rows[k].text) {
 			continue
 		}
-		related = about(&rows[k]) || next && (rows[k].is(clueContrast|clueDoubt|clueIsNot|clueTakesBack) || !notice && pageOffers.MatchString(rows[k].text))
+		related = about(&rows[k]) || next && (rows[k].is(clueContrast|clueDoubt|clueIsNot|clueTakesBack|clueCorrection) || !notice && pageOffers.MatchString(rows[k].text))
 		next = false
 	}
 	row.footer = !related
@@ -764,11 +817,9 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 // kept out. "Nobody knows who wrote this book." does not. A summary starts with
 // the first passage that can be quoted, so none above i can.
 func (rows pageText) detached(i int) bool {
-	if !rows[i].is(clueTakesBack|clueCorrection|clueContrast|clueDenial|clueIsNot) || !rows[i].refersBack() {
+	if !rows[i].is(clueTakesBack|clueCorrection|clueContrast|clueDenial|clueIsNot) || !rows[i].refersBack() ||
+		pageRights.MatchString(rows[i].text) { // a rule, which what is below it may need
 		return false
-	}
-	if pageRights.MatchString(rows[i].text) { // a rule, which what is below it may need
-		return i > 0 && rows[i-1].aside() && rows[i].is(clueTakesBack)
 	}
 	for k := i - 1; k >= max(0, i-2*maxPageLook); k-- {
 		notice := rows[k].is(clueNotice)
@@ -967,9 +1018,6 @@ func (rows pageText) retraction(claim, i int, jumped bool) int {
 	others, heading := 0, false
 	for to := i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
 		next := &rows[to]
-		if next.corrects {
-			return to
-		}
 		if next.aside() {
 			continue
 		}
@@ -1013,7 +1061,7 @@ func (rows pageText) quotable() bool {
 	size := len(rows) - 1
 	for i, row := range rows {
 		size += len(row.text)
-		if len(row.text) > maxPageSentence || size > maxPagePassage || row.is(clueNotice) || i+row.limit >= len(rows) {
+		if len(row.text) > maxPageSentence || size > maxPagePassage || row.is(clueNotice) || i+row.limit >= len(rows) || row.under > i {
 			return false
 		}
 	}
