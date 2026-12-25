@@ -236,8 +236,8 @@ echo ' Hello there.'`)
 	if err != nil || heard.Duration() != 1100*time.Millisecond || !bytes.HasPrefix(heard.pcm, a.pcm) || len(a.pcm) != 6400 {
 		t.Error(heard.Duration(), err)
 	}
-	if found, _ := filepath.Glob(dir + "/PWNED"); found != nil {
-		t.Error("a shell ran the model name")
+	if _, err := os.Lstat(dir + "/PWNED"); !os.IsNotExist(err) {
+		t.Error("a shell ran the model name", err)
 	}
 }
 
@@ -348,11 +348,23 @@ func TestRecorderDiesWithParent(t *testing.T) {
 	_ = cmd.Wait()
 	gone(t, dir+"/pids")
 	// The helper had refusing programs of its own, and called none.
-	denied, _ := filepath.Glob(dir + "/afk-test-denied-*/pw-record")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var denied []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "afk-test-denied-") {
+			denied = append(denied, filepath.Join(dir, e.Name()))
+		}
+	}
 	if len(denied) != 1 {
 		t.Fatal("the helper's sound programs were not denied:", denied)
 	}
-	if calls := voicetest.Denied(filepath.Dir(denied[0])); len(calls) > 0 {
+	if _, err := os.Stat(denied[0] + "/pw-record"); err != nil {
+		t.Fatal(err)
+	}
+	if calls := voicetest.Denied(denied[0]); len(calls) > 0 {
 		t.Error("the helper ran", calls)
 	}
 }

@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,12 +20,12 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
 
-func voiceFixture(t *testing.T) (dir, model, wav string) {
+func voiceFixture(t testing.TB) (dir, model, wav string) {
 	t.Helper()
 	return voiceFixtureWithDenials(t, t.TempDir())
 }
 
-func voiceFixtureWithDenials(t *testing.T, denied string) (dir, model, wav string) {
+func voiceFixtureWithDenials(t testing.TB, denied string) (dir, model, wav string) {
 	t.Helper()
 	dir = t.TempDir()
 	model, wav = filepath.Join(dir, "model.bin"), filepath.Join(dir, "in.wav")
@@ -53,6 +55,10 @@ func voiceFixtureWithDenials(t *testing.T, denied string) (dir, model, wav strin
 		}
 	})
 	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
+	// Nothing may run before every name is known to lead here.
+	if err := voicetest.Check(denied, dir+"/pw-record", dir+"/whisper-cli"); err != nil {
+		t.Fatal(err)
+	}
 	return dir, model, wav
 }
 
@@ -75,6 +81,92 @@ func TestPilotVoiceKeepsCallerBlockers(t *testing.T) {
 	}
 	if path, err := exec.LookPath("pw-cli"); err != nil || filepath.Dir(path) != denied {
 		t.Fatal("lost the fixture's blocker", path, err)
+	}
+}
+
+// refusal is a test that expects the fixture to stop it. It can also take the
+// execute bits off a program just before the fixture sets PATH, which is how
+// a noexec mount looks to a search.
+type refusal struct {
+	testing.TB
+	unusable string // a name pattern
+	reason   string
+}
+
+func (r *refusal) Fatal(args ...any) {
+	r.reason = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func (r *refusal) Setenv(key, value string) {
+	r.Helper()
+	for i, dir := range filepath.SplitList(value) {
+		if key != "PATH" || i == 2 {
+			break // only the two folders of the fixture
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue // half of a folder name with a colon
+		}
+		for _, e := range entries {
+			if ok, _ := filepath.Match(r.unusable, e.Name()); ok {
+				if err := os.Chmod(filepath.Join(dir, e.Name()), 0o600); err != nil {
+					r.TB.Error(err)
+				}
+			}
+		}
+	}
+	r.TB.Setenv(key, value)
+}
+
+// Names are only looked up here. The folder that plays the computer's own
+// programs holds ones that refuse.
+func TestPilotVoiceFixtureRefuses(t *testing.T) {
+	host := t.TempDir()
+	if err := voicetest.Deny(host); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(host+"/whisper-cli", []byte("#!/bin/sh\nexit 97\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", host+":"+os.Getenv("PATH"))
+	base := t.TempDir()
+	for _, tc := range []struct{ name, folder, unusable, fallsTo string }{
+		{name: "usable", folder: "it's a [folder]"},
+		{name: "colon", folder: "a:b", fallsTo: "whisper-cli"},
+		{name: "noexec", folder: "plain", unusable: "*", fallsTo: "whisper-cli"},
+		{name: "transcriber", folder: "plain", unusable: "whisper-cli", fallsTo: "whisper-cli"},
+		{name: "reader", folder: "plain", unusable: "espeak-ng", fallsTo: "espeak-ng"},
+		{name: "graph", folder: "plain", unusable: "pw-dump", fallsTo: "pw-dump"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			folder := filepath.Join(base, tc.folder)
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOTMPDIR", folder)
+			trial, returned := &refusal{TB: t, unusable: tc.unusable}, false
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				voiceFixture(trial)
+				returned = true
+			}()
+			<-done
+			if returned != (tc.fallsTo == "") || returned != (trial.reason == "") {
+				t.Fatalf("fixture returned: %v, reason %q", returned, trial.reason)
+			}
+			if tc.fallsTo == "" {
+				return
+			}
+			// Without the refusal the test would have reached this one.
+			if path, err := exec.LookPath(tc.fallsTo); err != nil || path != host+"/"+tc.fallsTo {
+				t.Error("not a fall through", path, err)
+			}
+			if !strings.Contains(trial.reason, "not the stand-in") {
+				t.Error("stopped for another reason:", trial.reason)
+			}
+		})
 	}
 }
 

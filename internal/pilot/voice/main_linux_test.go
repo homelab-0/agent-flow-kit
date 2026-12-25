@@ -1,12 +1,15 @@
 package voice
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,22 +28,33 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	// A helper is killed and cannot clean up, so it uses its parent's folder.
-	dir, err := os.MkdirTemp(parent, "afk-test-denied-")
+	// Otherwise use the same place as t.TempDir.
+	deniedDir, err = os.MkdirTemp(cmp.Or(parent, os.Getenv("GOTMPDIR")), "afk-test-denied-")
 	if err == nil {
-		err = voicetest.Deny(dir)
+		err = voicetest.Deny(deniedDir)
 	}
+	if err == nil {
+		err = os.Setenv("PATH", deniedDir+":"+os.Getenv("PATH"))
+	}
+	if err == nil {
+		err = voicetest.Check(deniedDir)
+	}
+	code := 97
 	if err != nil {
-		panic(err)
+		fmt.Fprintln(os.Stderr, "FAIL isolation:", err)
+	} else {
+		code = m.Run()
 	}
-	os.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	code := m.Run()
-	if calls := voicetest.Denied(dir); len(calls) > 0 {
+	if calls := voicetest.Denied(deniedDir); len(calls) > 0 {
 		fmt.Fprintln(os.Stderr, "FAIL: tests without a stand-in ran", calls)
 		code = 1
 	}
-	os.RemoveAll(dir)
+	os.RemoveAll(deniedDir)
 	os.Exit(code)
 }
+
+// deniedDir is first on PATH in every run outside the lab.
+var deniedDir string
 
 // process is what a test process can find out about itself.
 type process struct {
@@ -84,10 +98,12 @@ func (p process) role() (lab bool, parent string, err error) {
 	return lab, parent, nil
 }
 
-// inLab looks for the sandbox of the private lab, a bubblewrap root with its
-// own PipeWire and no sound devices. It does not replace the checks that the lab
-// itself makes first, in guard.py. It only notices that these tests were
-// started without the lab.
+// inLab checks a claim to be in the private lab against what that lab looks
+// like: a bubblewrap root with its own PipeWire and no sound devices. It
+// notices a claim made by accident. It is not a security boundary, does not
+// look at every mount and does not replace the checks that the lab makes
+// first. The lab's launcher and its guard.py are a separate change, so
+// nothing in this repository sets AFK_VOICE_ISOLATED yet.
 func (p process) inLab() error {
 	if first, err := p.read("/proc/1/comm"); err != nil || string(first) != "bwrap\n" {
 		return fmt.Errorf("not started by the private lab: process 1 is %q, %v", first, err)
@@ -134,6 +150,10 @@ func (p process) inLab() error {
 	return nil
 }
 
+// Spelled out here so that a name cannot silently leave voicetest's list.
+var soundPrograms = strings.Fields(`pipewire wireplumber wpctl pw-cat pw-cli pw-dump pw-link pw-loopback pw-metadata
+	pw-mon pw-play pw-record pw-top pactl pacat paplay parec parecord aplay arecord espeak espeak-ng spd-say`)
+
 func TestSoundProgramsAreDenied(t *testing.T) {
 	if lab, _, _ := self.role(); lab {
 		t.Skip("the lab uses the real ones")
@@ -145,21 +165,92 @@ func TestSoundProgramsAreDenied(t *testing.T) {
 	if err := voicetest.Deny(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"pw-dump", "pw-record"} {
+	for _, name := range soundPrograms {
 		// What a test gets that brings no stand-in of its own.
 		path, f, err := pinCommand(name)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(name, err)
 		}
 		f.Close()
-		if body, err := os.ReadFile(path); err != nil || string(body[:9]) != "#!/bin/sh" {
+		if path != deniedDir+"/"+name {
+			t.Fatal("not a stand-in", path)
+		}
+		if body, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(body, []byte("#!/bin/sh\necho "+name+" >> ")) {
 			t.Fatal("not a stand-in", path, err)
 		}
-		if err := exec.Command(dir + "/" + name).Run(); err == nil {
-			t.Error(name, "succeeded")
+		var exit *exec.ExitError
+		if err := exec.Command(dir + "/" + name).Run(); !errors.As(err, &exit) || exit.ExitCode() != 97 {
+			t.Error(name, "was not refused:", err)
 		}
 	}
-	if calls := voicetest.Denied(dir); len(calls) != 2 || calls[0] != "pw-dump" {
+	if calls := voicetest.Denied(dir); !slices.Equal(calls, soundPrograms) {
 		t.Error(calls)
+	}
+}
+
+// TestUnusableDenials looks names up and runs only this test program. The
+// folder that plays the computer's own programs holds refusing ones too.
+func TestUnusableDenials(t *testing.T) {
+	if lab, _, _ := self.role(); lab {
+		t.Skip("the lab uses the real ones")
+	}
+	base, host := t.TempDir(), t.TempDir()
+	if err := voicetest.Deny(host); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", host+":"+os.Getenv("PATH"))
+	folder := func(name string) string {
+		t.Helper()
+		dir := filepath.Join(base, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	// The whole test program, which must stop before the first test or pass.
+	for _, tc := range []struct {
+		folder, run string
+		refuse      bool
+	}{
+		{"a:b", "TestSoundProgramsAreDenied", true},
+		{"it's a folder", "TestSoundProgramsAreDenied", false},
+		{"x[y]", "TestRecorderDiesWithParent", false},
+	} {
+		cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^"+tc.run+"$")
+		// TMPDIR is unusable, so passing also needs GOTMPDIR.
+		cmd.Env = append(os.Environ(), "GOTMPDIR="+folder(tc.folder), "TMPDIR="+folder("a:b"))
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		refused := errors.As(err, &exit) && exit.ExitCode() == 97 && bytes.HasPrefix(out, []byte("FAIL isolation:")) && !bytes.Contains(out, []byte("=== RUN"))
+		if refused != tc.refuse || !tc.refuse && (err != nil || !bytes.Contains(out, []byte("--- PASS: "+tc.run))) {
+			t.Errorf("%s in %q: %v\n%s", tc.run, tc.folder, err, out)
+		}
+		if left, err := os.ReadDir(folder(tc.folder)); err != nil || len(left) > 0 {
+			t.Error("left behind", left, err)
+		}
+	}
+
+	// Losing the execute bits is how a noexec mount looks to a search.
+	dir := folder("it's private")
+	if err := voicetest.Deny(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := voicetest.Check(dir); err != nil {
+		t.Error("refused usable denials:", err)
+	}
+	for _, name := range soundPrograms {
+		if err := os.Chmod(dir+"/"+name, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := voicetest.Check(dir); err == nil || !strings.HasPrefix(err.Error(), name+" is "+host+"/") {
+			t.Error("fell through for", name, err)
+		}
+		if err := os.Chmod(dir+"/"+name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := voicetest.Denied(host); len(calls) > 0 {
+		t.Error("ran", calls)
 	}
 }
