@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -529,5 +530,38 @@ func TestWarmConcurrent(t *testing.T) {
 		} else if now := descriptors(); now > before+2*i { // each stand-in holds its two files until the end
 			t.Errorf("%d descriptors, then %d", before, now)
 		}
+	}
+}
+
+// Words after a long utterance are read by themselves in the short window
+// first, so "stop" does not wait for the slower full one.
+func TestWarmStopAfterLongSpeech(t *testing.T) {
+	tr, dir := warmed(t, `[ "$n" -lt 50000 ] && echo Stop. || echo Search`,
+		`while [ ! -e $dir/release ]; do sleep 0.05; done; echo "Search. Stop."`)
+	s := open(t, tr)
+	s.say(hiss(listenPause))
+	for range 19 {
+		s.say(buzz(word), hiss(word))
+	}
+	s.say(hiss(listenPause), buzz(word), hiss(listenPause))
+	s.in.Close()
+	var got []Event
+	for len(got) == 0 || got[len(got)-1].Final == "" {
+		select {
+		case e := <-s.events:
+			if e.Onset {
+				got = nil
+			}
+			got = append(got, e)
+			if e.Partial == "Stop." {
+				os.WriteFile(filepath.Join(dir, "release"), nil, 0o600)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("stuck after", got)
+		}
+	}
+	s.end(nil)
+	if want := []Event{{Onset: true, Joined: true}, {Partial: "Stop."}, {Partial: "Search. Stop."}, {Final: "Search. Stop."}}; !slices.Equal(got, want) {
+		t.Fatalf("got %+v", got)
 	}
 }

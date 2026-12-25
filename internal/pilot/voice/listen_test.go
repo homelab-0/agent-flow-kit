@@ -15,6 +15,65 @@ import (
 	"time"
 )
 
+// session feeds listen by hand, faster than real time.
+type session struct {
+	*testing.T
+	in     *io.PipeWriter
+	events chan Event // without levels
+	done   chan error
+	cancel context.CancelFunc
+}
+
+func open(t *testing.T, tr Transcriber) *session {
+	ctx, cancel := context.WithCancel(t.Context())
+	r, w := io.Pipe()
+	s := &session{t, w, make(chan Event, 100), make(chan error, 1), cancel}
+	go func() {
+		s.done <- listen(ctx, r, tr, func(e Event) {
+			if e != (Event{Level: e.Level}) {
+				s.events <- e
+			}
+		})
+		r.Close()
+	}()
+	t.Cleanup(func() { cancel(); r.Close() })
+	return s
+}
+
+func (s *session) say(clips ...[]byte) {
+	s.Helper()
+	if _, err := s.in.Write(slices.Concat(clips...)); err != nil {
+		s.Fatal(err)
+	}
+}
+
+func (s *session) want(want Event) {
+	s.Helper()
+	select {
+	case got := <-s.events:
+		if got != want {
+			s.Fatalf("got %+v, want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		s.Fatalf("no %+v", want)
+	}
+}
+
+func (s *session) end(want error) {
+	s.Helper()
+	select {
+	case err := <-s.done:
+		if !errors.Is(err, want) {
+			s.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		s.Fatal("still listening")
+	}
+	if len(s.events) > 0 {
+		s.Fatalf("extra event %+v", <-s.events)
+	}
+}
+
 const listenPause = time.Second
 
 // near allows for the detector's reaction time at both ends.
@@ -184,6 +243,184 @@ func TestListenCallerEnds(t *testing.T) {
 	}
 }
 
+func TestListenKeepsPreRollAndHesitation(t *testing.T) {
+	var got Audio
+	s := open(t, fake(func(_ context.Context, a Audio) (string, error) { got = a; return " one\n two ", nil }))
+	mark := samples(20*time.Millisecond, func(int) float64 { return 40 }) // too quiet to notice
+	s.say(hiss(2*time.Second), mark, hiss(300*time.Millisecond), buzz(word), hiss(620*time.Millisecond), buzz(word), hiss(listenPause))
+	s.want(Event{Onset: true})
+	s.want(Event{Partial: "one two"})
+	s.want(Event{Final: "one two"})
+	s.in.Close()
+	s.end(nil)
+	if !bytes.Contains(got.pcm, mark) {
+		t.Error("lost quiet audio before the onset")
+	}
+	// 600 ms of pre-roll includes the first 60 ms of the word.
+	if want := preRoll - 60*time.Millisecond + 2*word + 620*time.Millisecond + settlePause; !near(got.Duration(), want) {
+		t.Errorf("transcribed %v, want %v", got.Duration(), want)
+	}
+}
+
+// A new onset must get through a transcriber that ignores cancellation, and
+// the old text must never appear. Its words are not lost either.
+func TestListenOnsetPreemptsSlowTranscription(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gap  time.Duration
+		join bool
+	}{
+		{"continues", 1200 * time.Millisecond, true},
+		{"continues at the last moment", 1800 * time.Millisecond, true},
+		{"replaces just after", 2200 * time.Millisecond, false},
+		{"replaces", 5 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var calls, running atomic.Int32
+			var lengths []time.Duration
+			var first context.Context
+			s := open(t, fake(func(ctx context.Context, a Audio) (string, error) {
+				if running.Add(1) > 1 {
+					t.Error("overlapping transcriptions")
+				}
+				defer running.Add(-1)
+				lengths = append(lengths, a.Duration())
+				switch calls.Add(1) {
+				case 1:
+					first = ctx
+					close(started)
+					<-release
+					return "stale", nil
+				case 2:
+					return "Stop.", nil
+				}
+				return "Search. Stop.", nil
+			}))
+			s.say(hiss(listenPause), buzz(word), hiss(tc.gap))
+			s.want(Event{Onset: true})
+			<-started
+			s.say(buzz(word))
+			s.want(Event{Onset: true, Joined: tc.join}) // still blocked in the first call
+			if first.Err() == nil {
+				t.Error("the first call was not cancelled at once")
+			}
+			s.say(hiss(listenPause))
+			close(release)
+			s.want(Event{Partial: "Stop."})
+			if tc.join {
+				s.want(Event{Partial: "Search. Stop."})
+				s.want(Event{Final: "Search. Stop."})
+			} else {
+				s.want(Event{Final: "Stop."})
+			}
+			s.in.Close()
+			s.end(nil)
+			if !near(lengths[1], preRoll-60*time.Millisecond+word+settlePause) || tc.join != (len(lengths) == 3) {
+				t.Error(lengths)
+			}
+			if tc.join && lengths[2] < lengths[0]+lengths[1] {
+				t.Error("lost the first words", lengths)
+			}
+		})
+	}
+}
+
+func TestListenPartialsWhileSpeaking(t *testing.T) {
+	s := open(t, fake(func(_ context.Context, a Audio) (string, error) {
+		if a.Duration() < 2*time.Second {
+			return "open", nil
+		}
+		return "open google", nil
+	}))
+	s.say(hiss(listenPause), buzz(600*time.Millisecond))
+	s.want(Event{Onset: true})
+	s.want(Event{Partial: "open"}) // before any pause
+	s.say(buzz(1200*time.Millisecond), hiss(listenPause))
+	s.want(Event{Partial: "open google"})
+	s.want(Event{Final: "open google"})
+	s.in.Close()
+	s.end(nil)
+}
+
+func TestListenWithoutWords(t *testing.T) {
+	calls := 0
+	s := open(t, fake(func(context.Context, Audio) (string, error) { calls++; return "(cough)", nil }))
+	click := append(buzz(20*time.Millisecond), hiss(300*time.Millisecond)...)
+	s.say(hiss(listenPause), click, click, click, make([]byte, bytesPerSec))
+	s.say(hiss(listenPause), buzz(word), hiss(listenPause))
+	s.want(Event{Onset: true}) // for the buzz, not the clicks
+	s.want(Event{Dropped: true})
+	s.in.Close()
+	s.end(nil)
+	if calls != 1 {
+		t.Error(calls, "calls")
+	}
+}
+
+func TestListenEndlessSound(t *testing.T) {
+	s := open(t, fake(func(ctx context.Context, a Audio) (string, error) {
+		if a.Duration() > 2*time.Second {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return "after", nil
+	}))
+	// Syllables 100 ms apart, so the noise floor cannot catch up.
+	long := bytes.Repeat(append(buzz(200*time.Millisecond), hiss(100*time.Millisecond)...), 110)
+	s.say(hiss(listenPause), long)
+	s.want(Event{Onset: true})
+	for e := range s.events {
+		if e.Dropped {
+			if !e.TooLong {
+				t.Error("taken for a noise")
+			}
+			break
+		}
+		if e.Partial == "" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	s.say(hiss(listenPause), buzz(word), hiss(listenPause))
+	s.want(Event{Onset: true})
+	s.want(Event{Partial: "after"})
+	s.want(Event{Final: "after"})
+}
+
+func TestListenCancelAndFailure(t *testing.T) {
+	started, exited := make(chan struct{}), false
+	s := open(t, fake(func(ctx context.Context, _ Audio) (string, error) {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		exited = true
+		return "late", nil
+	}))
+	s.say(hiss(listenPause), buzz(word), hiss(listenPause))
+	s.want(Event{Onset: true})
+	<-started
+	s.cancel()
+	s.end(context.Canceled)
+	if !exited {
+		t.Error("returned with a transcription running")
+	}
+
+	broken := errors.New("broken helper")
+	written := make(chan struct{})
+	s = open(t, fake(func(ctx context.Context, _ Audio) (string, error) {
+		// The error ends listening, which closes the pipe say writes to.
+		select {
+		case <-written:
+		case <-ctx.Done():
+		}
+		return "", broken
+	}))
+	s.say(hiss(listenPause), buzz(word), hiss(400*time.Millisecond))
+	close(written)
+	s.want(Event{Onset: true})
+	s.end(broken)
+}
+
 // Input that fails has not ended, so it must not complete an utterance.
 func TestListenPCMErrors(t *testing.T) {
 	lost := errors.New("lost input")
@@ -328,5 +565,52 @@ func TestListenPCMAtEOF(t *testing.T) {
 	}
 	if d := time.Since(start); d < 700*time.Millisecond {
 		t.Error("not paced", d)
+	}
+}
+
+// A sound that runs past the limit may have held words, unlike a noise. The
+// event must say which it was, once, and nothing more is heard until a pause.
+func TestListenTooLong(t *testing.T) {
+	const ms = time.Millisecond
+	// Syllables 100 ms apart, so the noise floor cannot catch up.
+	talk := func(d time.Duration) []byte {
+		return bytes.Repeat(append(buzz(200*ms), hiss(100*ms)...), int(d/(300*ms)))
+	}
+	onset, joined := Event{Onset: true}, Event{Onset: true, Joined: true}
+	noise, tooLong := Event{Dropped: true}, Event{Dropped: true, TooLong: true}
+	for _, tc := range []struct {
+		name  string
+		clips [][]byte
+		want  []Event
+	}{
+		{"noise", [][]byte{buzz(word)}, []Event{onset, noise}},
+		{"just short enough", [][]byte{talk(MaxDuration - 1500*ms)}, []Event{onset, noise}},
+		{"too long", [][]byte{talk(MaxDuration)}, []Event{onset, tooLong}},
+		{"far too long", [][]byte{talk(3 * MaxDuration)}, []Event{onset, tooLong}},
+		{"goes on after a short pause", [][]byte{talk(MaxDuration), hiss(500 * ms), talk(3 * time.Second)}, []Event{onset, tooLong}},
+		{"then a noise", [][]byte{talk(MaxDuration), hiss(listenPause), buzz(word)}, []Event{onset, tooLong, onset, noise}},
+		{"twice", [][]byte{talk(MaxDuration), hiss(listenPause), talk(MaxDuration)}, []Event{onset, tooLong, onset, tooLong}},
+		{"joined", [][]byte{talk(3 * time.Second), hiss(listenPause), talk(MaxDuration)}, []Event{onset, joined, tooLong}},
+		{"no room to join", [][]byte{talk(MaxDuration - 1500*ms), hiss(listenPause), buzz(word)}, []Event{onset, onset, noise}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Nothing is recognized until all is said, and then no words.
+			release := make(chan struct{})
+			s := open(t, fake(func(ctx context.Context, _ Audio) (string, error) {
+				select {
+				case <-release:
+					return "", nil
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+			}))
+			s.say(hiss(listenPause), slices.Concat(tc.clips...), hiss(listenPause))
+			close(release)
+			for _, want := range tc.want {
+				s.want(want)
+			}
+			s.in.Close()
+			s.end(nil)
+		})
 	}
 }
