@@ -139,8 +139,7 @@ func TestActionOutOfTimeIsUnverified(t *testing.T) {
 	}
 }
 
-// Whatever ends the browser, the running action cleans up after it and reports what
-// it could not, without saying where. Not even a hold delays that.
+// Even during a hold, browser exit triggers cleanup without leaking paths.
 func TestActionEndsWithTheBrowser(t *testing.T) {
 	for name, end := range map[string]func(b *Browser, p *peer) error{
 		"pipe":    func(_ *Browser, p *peer) error { return p.out.Close() },
@@ -150,7 +149,10 @@ func TestActionEndsWithTheBrowser(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, p := piped(t)
-			lock(t, b)
+			locked := os.Geteuid() != 0
+			if locked {
+				lock(t, b)
+			}
 			ctx, hold := turn.New(t.Context())
 			started, done := make(chan struct{}), make(chan error, 1)
 			go func() {
@@ -170,7 +172,7 @@ func TestActionEndsWithTheBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := receive(t, done)
-			if !errors.Is(err, ErrClosed) || !errors.Is(err, ErrLeftover) || strings.Contains(err.Error(), "/") {
+			if !errors.Is(err, ErrClosed) || errors.Is(err, ErrLeftover) != locked || strings.Contains(err.Error(), "/") {
 				t.Error(err)
 			}
 			receive(t, b.exited)
@@ -378,9 +380,8 @@ func TestCancelledActionDropsItsDocument(t *testing.T) {
 	}
 }
 
-// An action succeeds only with its own document, once that is in the page and can be
-// read. A challenge on it pauses Pilot. Any other failure stops the page. No permit
-// is left in any case, whatever the page asks for.
+// Only the action's own readable document can succeed. A challenge pauses Pilot.
+// Other failures stop loading. In every case the permit ends.
 func TestActionNeedsItsDocument(t *testing.T) {
 	waits := context.Canceled // never accepted, and never a final failure
 	looks := 0

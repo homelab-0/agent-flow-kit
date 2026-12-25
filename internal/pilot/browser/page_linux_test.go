@@ -120,29 +120,34 @@ func TestArriveWithoutADocument(t *testing.T) {
 	b, p := fake(t, nil)
 	accept := func(page, state) (bool, error) { return true, nil }
 	permit := b.grant(t.Context(), anywhere)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
 	for _, old := range []string{"L", ""} {
-		if _, err := b.arrive(ctx, old, permit, accept); err != context.DeadlineExceeded {
-			t.Errorf("nothing was asked for: %v", err)
+		start := len(p.commands())
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		_, err := b.arrive(ctx, old, permit, accept)
+		cancel()
+		if err != context.DeadlineExceeded || !slices.Contains(p.commands()[start:], "Page.getFrameTree") {
+			t.Errorf("old %q: got %v after %q", old, err, p.commands()[start:])
 		}
 	}
 	p.request(t, "1", "S", "main", "POST", site)
-	ctx, cancel = context.WithTimeout(t.Context(), limit)
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	if _, err := b.arrive(ctx, "L", permit, accept); err != ErrBlocked {
 		t.Errorf("refused: %v", err)
 	}
 }
 
-// A page can take a few looks. The script goes into each document once, and the
-// caller's own error ends the wait.
+// Retry a refused read and a loading page in one world until the caller fails.
 func TestArriveLooksAgain(t *testing.T) {
-	looks := 0
+	refused, reads := false, 0
 	b, p := fake(t, func(p *chromium, command string) string {
-		if command == "Page.getFrameTree" {
-			if looks++; looks == 1 {
-				return refusal
+		if command == "Page.getFrameTree" && !refused {
+			refused = true
+			return refusal
+		}
+		if command == "Runtime.evaluate" && p.token != "" {
+			if reads++; reads == 2 {
+				p.state.Ready = "interactive"
 			}
 		}
 		return ""
@@ -152,10 +157,6 @@ func TestArriveLooksAgain(t *testing.T) {
 	p.change(func() { p.state.Ready = "loading" })
 	failure := errors.New("failed")
 	asked := 0
-	go func() {
-		eventually(t, func() bool { return slices.Contains(p.commands(), "Runtime.evaluate") })
-		p.change(func() { p.state.Ready = "interactive" })
-	}()
 	if _, err := b.arrive(t.Context(), "L", permit, func(_ page, s state) (bool, error) {
 		if s.Ready != "interactive" {
 			t.Errorf("asked about a page that is %s", s.Ready)
@@ -199,8 +200,7 @@ func TestArriveFollowsAReplacedDocument(t *testing.T) {
 	}
 }
 
-// What a script throws can be page data, so no error repeats it. An exception counts
-// even next to a value that could be read.
+// A script exception wins over a value and never discloses page data.
 func TestPageErrorsHidePageData(t *testing.T) {
 	for name, c := range map[string]struct {
 		answer string
