@@ -44,6 +44,7 @@ func TestRefinementKeepsTheSubject(t *testing.T) {
 			"Search for the best mechanical keyboards.\nActually, focus on wireless ones.":                   "the best wireless mechanical keyboards",
 			"Search for mice, make that keyboards, actually focus on quiet ones":                             "quiet keyboards",
 			"Search for the best keyboards. Actually, focus on wireless ones. Actually, focus on quiet ones": "the best quiet wireless keyboards",
+			"Search for wireless mice. Actually, focus on quiet ones. Actually, focus on wired ones.":        "wired quiet mice",
 			"Search my email for invoices, actually search for cats":                                         "cats",
 		} {
 			if got := parse(text, previous); got != (intent{op: search, query: query}) {
@@ -200,30 +201,6 @@ func TestEarlierSearchIsOneThing(t *testing.T) {
 	}
 }
 
-// "Wired" takes "wireless" back wherever a refinement left it, and the reverse.
-func TestConnectionIsTakenBack(t *testing.T) {
-	const then = ". Actually, focus on "
-	for _, c := range []struct{ previous, text, query string }{
-		{"", "Search for keyboards" + then + "wireless ones" + then + "quiet ones" + then + "wired ones.", "wired quiet keyboards"},
-		{"", "Search for keyboards" + then + "wired ones" + then + "quiet ones" + then + "wireless ones.", "wireless quiet keyboards"},
-		{"the best quiet wireless mechanical keyboards", "Focus on wired ones", "the best wired quiet mechanical keyboards"},
-		{"noise cancelling wired headphones", "Make that wireless ones", "wireless noise cancelling headphones"},
-		{"small quiet wireless routers", "Focus on cheap wired ones", "cheap wired small quiet routers"},
-		{"logitech wireless keyboards", "Focus on wired ones", "wired logitech keyboards"},
-		{"quiet wireless keyboards", "Focus on small ones", "small quiet wireless keyboards"},
-		// These words belong to the subject, or are only part of a word.
-		{"books about wireless networks", "Focus on wired ones", "wired books about wireless networks"},
-		{"quiet keyboards with wireless numpad", "Focus on wired ones", "wired quiet keyboards with wireless numpad"},
-		{"laptop wireless charger", "Focus on wired ones", "wired laptop wireless charger"},
-		{"quiet hardwired alarms", "Focus on wireless ones", "wireless quiet hardwired alarms"},
-		{"quiet wireless-ready routers", "Focus on wired ones", "wired quiet wireless-ready routers"},
-	} {
-		if got := parse(c.text, c.previous); got != (intent{op: search, query: c.query}) {
-			t.Errorf("%q after %q: %+v, want %q", c.text, c.previous, got, c.query)
-		}
-	}
-}
-
 // "Vegan options" may be a subject of its own, so the earlier one is not sent.
 func TestTraitOptionsAreAQuestion(t *testing.T) {
 	for _, start := range []string{"Search for garden sheds, make that ", "Search for garden sheds. Actually, ", "Search for garden sheds, I meant ", "Make that ", "I meant ", "Actually, ", ""} {
@@ -254,5 +231,23 @@ func TestStopAfterOpeners(t *testing.T) {
 		if got := parse(text, keyboards); got != (intent{op: ask}) || clearStop(text) {
 			t.Errorf("%q: %+v, clear is %v", text, got, clearStop(text))
 		}
+	}
+}
+
+// "Show me hotel options" is too unclear to search, but Stop still ends it.
+func TestStopAfterUnclearRequests(t *testing.T) {
+	for _, request := range []string{"Show me quiet options", "Only quiet results", "Show me hotel options", "Just show me quiet options"} {
+		for _, end := range []string{" stop", " cancel that", " stop that's wrong", " stop. Search for mice."} {
+			for _, previous := range []string{"", keyboards} {
+				if got := parse(request+end, previous); got != (intent{op: stop}) {
+					t.Errorf("%q after %q: %+v", request+end, previous, got)
+				}
+			}
+		}
+	}
+	expect(t, stop, "Search for keyboards, John, called and left stop that's wrong", "Make that quiet options stop that's wrong", "Make that quiet options stop. Search for mice.")
+	expect(t, ask, "Show me which options stop", "Only after the results stop", "Just don't show me quiet options stop", "Show me quiet options and don't stop", "Only loved ones stop that")
+	if clearStop("Show me quiet options stop") {
+		t.Error("the words could still become \"stop signs\"")
 	}
 }

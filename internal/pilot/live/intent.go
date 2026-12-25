@@ -176,6 +176,8 @@ var (
 	stopChat  = regexp.MustCompile(`\bstop (?:it from ([^ ]+)|(?:there|here) (?:on (?:the|my|your|our)|and (?:pick up|grab|buy|eat))\b)`)
 	stopTold  = regexp.MustCompile(`^([^.!?]*), stop, then (` + action + ` [^.!?]+)$`)
 	stopDoing = regexp.MustCompile(` ` + doing + `$`)
+	// Chat: "show me which options stop", "only after the results stop".
+	stopTopic = regexp.MustCompile(`^(?:how|what|which|who|why|when|where|if|whether|after|before|until|because|once|while|as|don't|do not|never)\b`)
 	// "Search for mice, make that stop" does not correct the search.
 	stopOnly = regexp.MustCompile(`^` + softly + `(?:` + halt + there + `|` + pause + `|` + mind + `)$`)
 )
@@ -320,7 +322,16 @@ func titled(said, rest string) bool {
 // are not. If more follows s, "search for the bus stop" is not Stop either.
 func stopsAfter(s string, more bool) bool {
 	does := func(before string) bool {
-		op := read(request(bridge.ReplaceAllString(before, "")), "any earlier search").op
+		before = request(bridge.ReplaceAllString(before, ""))
+		op := read(before, "any earlier search").op
+		if op == clarify {
+			// "Show me hotel options" or a list with a remark in it is too unclear to
+			// search, but still a request.
+			if m := narrow.FindStringSubmatch(before); m != nil && m[3] != "ones" {
+				return !stopTopic.MatchString(emphasis.ReplaceAllString(m[2], ""))
+			}
+			op = read(series.ReplaceAllString(before, "$1"), "any earlier search").op
+		}
 		return op != ask && op != clarify
 	}
 	if m := stopMid.FindStringSubmatch(s); m != nil && !notStop.MatchString(m[1]) && (m[2] == "" || strings.TrimSpace(leadIn.ReplaceAllString(m[1]+" ", "")) == "" || does(m[1])) {
