@@ -172,7 +172,11 @@ func TestGuardsKeepTaskErrors(t *testing.T) {
 
 func TestGuardsRefuseEarlyPress(t *testing.T) {
 	eachGuard(t, func(t *testing.T, guard guardFunc, press func()) {
-		err := guard(t.Context(), func(string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		prompted := false
+		err := guard(ctx, func(string) {
+			prompted = true
 			press()
 			// The text is still being shown while the press is delivered.
 			time.Sleep(200 * time.Millisecond)
@@ -180,8 +184,8 @@ func TestGuardsRefuseEarlyPress(t *testing.T) {
 			t.Error("armed by a press before the prompt returned")
 			return nil
 		})
-		if err == nil {
-			t.Fatal("early press accepted")
+		if !prompted || !errors.Is(err, errEarly) {
+			t.Fatal("early press not refused", prompted, err)
 		}
 	})
 }

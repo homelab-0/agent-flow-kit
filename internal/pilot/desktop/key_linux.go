@@ -17,8 +17,13 @@ const keyCheck = 100 * time.Millisecond
 // global key can launch "afk pilot stop". The listener has one operation:
 // connecting triggers Stop. It receives no words, paths or commands.
 func stopAddress() (*net.UnixAddr, error) {
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if !privateDir(dir) {
+	// Clean first: a trailing slash makes Lstat follow a linked directory. The
+	// cleaned path must still open the directory that was named, since ".."
+	// after a link leads elsewhere.
+	named := os.Getenv("XDG_RUNTIME_DIR")
+	dir := filepath.Clean(named)
+	opened, err := os.Stat(named)
+	if err != nil || !privateDir(dir) || !names(dir, opened) {
 		return nil, errors.New("Pilot Stop needs a private desktop runtime directory")
 	}
 	return &net.UnixAddr{Net: "unix", Name: filepath.Join(dir, "afk-pilot-stop.sock")}, nil
@@ -70,8 +75,10 @@ func PressStop() error {
 // independent from all task work. A second connection revokes the session,
 // even while the browser is starting or the model is stalled. So does losing
 // the socket, its lock or the private directory, since a press could then no
-// longer arrive. Paths are polled: a replacement can go unnoticed for up to
-// keyCheck, and a second session can overlap this one if the lock is deleted.
+// longer arrive. Paths are polled: a replacement can go unnoticed for about
+// keyCheck and receive a press meant for this session. One that is undone
+// between polls is never noticed. A second session can overlap this one if the
+// lock is deleted.
 //
 // prompt must return once its text is visible. An earlier press is refused.
 func KeyGuard(parent context.Context, prompt func(string), run func(context.Context) error) error {

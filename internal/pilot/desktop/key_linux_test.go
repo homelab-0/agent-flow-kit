@@ -6,9 +6,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestKeyGuard(t *testing.T) {
@@ -111,6 +114,14 @@ func TestKeyGuardLosesPath(t *testing.T) {
 			return func() {}
 		}
 	}
+	flip := func(name string, bit os.FileMode) func(*testing.T, string) func() {
+		return func(t *testing.T, sock string) func() {
+			info, err := os.Lstat(sock + name)
+			must(t, err)
+			must(t, os.Chmod(sock+name, info.Mode().Perm()^bit))
+			return func() {}
+		}
+	}
 	for _, loss := range []struct {
 		name  string
 		press bool // PressStop still reaches this session.
@@ -118,6 +129,9 @@ func TestKeyGuardLosesPath(t *testing.T) {
 	}{
 		{"socket-gone", false, remove("")},
 		{"lock-gone", true, remove(".lock")},
+		{"socket-shut", false, flip("", 0200)},
+		{"socket-mode", true, flip("", 0002)},
+		{"lock-mode", true, flip(".lock", 0002)},
 		{"socket-swap", false, func(t *testing.T, sock string) func() {
 			next, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: sock + "2"})
 			must(t, err)
@@ -224,6 +238,117 @@ func TestKeyGuardUnsafePaths(t *testing.T) {
 			}
 			cancel()
 		})
+	}
+}
+
+func TestKeyGuardRuntimeSpelling(t *testing.T) {
+	sock := privateRuntime(t)
+	rt := filepath.Dir(sock)
+	base := filepath.Dir(rt)
+	// in/../rt opens far/rt, although its cleaned form names rt.
+	if err := errors.Join(os.MkdirAll(base+"/far/in", 0700), os.Mkdir(base+"/far/rt", 0700),
+		os.Symlink("far/in", base+"/in"), os.Symlink("rt", base+"/link"), os.Symlink(".", base+"/up")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(rt)
+	for _, dir := range []string{
+		"", ".", "./", "../rt", base + "/link", base + "/link/", base + "/link//", base + "/link/.", base + "/link/./",
+		base + "/link/../link/", rt + "/../link/", base + "/up/link/", base + "/in/../rt", base + "/in/../rt/", rt + "/gone/..",
+	} {
+		t.Run("refuse:"+strings.TrimPrefix(dir, base), func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", dir)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := KeyGuard(ctx, func(string) { cancel() }, nil); err == nil || ctx.Err() != nil {
+				t.Error("prompted in an unsafe runtime directory", err)
+			}
+			if _, err := stopAddress(); err == nil {
+				t.Error("press accepts an unsafe runtime directory")
+			}
+			for _, d := range []string{rt, base + "/far/rt"} {
+				files, err := os.ReadDir(d)
+				if err != nil {
+					t.Error(err)
+				}
+				for _, f := range files {
+					t.Error("left behind", f.Name(), os.Remove(filepath.Join(d, f.Name())))
+				}
+			}
+		})
+	}
+	for _, dir := range []string{rt, rt + "/", rt + "//", rt + "/.", rt + "/../rt", base + "//./rt/", base + "/up/rt/"} {
+		t.Run("allow:"+strings.TrimPrefix(dir, base), func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", dir)
+			done := begin(t, KeyGuard, func(ctx context.Context) error { <-ctx.Done(); return nil })
+			t.Setenv("XDG_RUNTIME_DIR", rt)
+			if err := errors.Join(PressStop(), PressStop()); err != nil {
+				t.Fatal(err)
+			}
+			if err := finish(t, done); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(sock); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("socket left behind", err)
+			}
+		})
+	}
+}
+
+// A session can open the lock just before another replaces it. It must then
+// leave the newer session's socket alone.
+func TestKeyGuardReplacedLock(t *testing.T) {
+	sock := privateRuntime(t)
+	old, err := os.OpenFile(sock+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	// The lease blocks KeyGuard's open once it has found the old file. With
+	// no owner to signal, nothing interrupts and restarts that open.
+	if _, err := unix.FcntlInt(old.Fd(), unix.F_SETLEASE, unix.F_WRLCK); err != nil {
+		t.Skip("file leases unavailable", err)
+	}
+	fcntl := func(cmd, arg int) int {
+		n, err := unix.FcntlInt(old.Fd(), cmd, arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	fcntl(unix.F_SETOWN, 0)
+	live, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: sock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	want, err := os.Lstat(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- KeyGuard(ctx, func(string) { cancel() }, nil) }()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for fcntl(unix.F_GETLEASE, 0) == unix.F_WRLCK {
+		select {
+		case <-tick.C:
+		case err := <-done:
+			t.Fatal("did not wait for the lock file", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if err := errors.Join(os.WriteFile(sock+"2", nil, 0600), os.Rename(sock+"2", sock+".lock")); err != nil {
+		t.Fatal(err)
+	}
+	fcntl(unix.F_SETLEASE, unix.F_UNLCK)
+	if err := finish(t, done); err == nil || ctx.Err() != nil {
+		t.Error("prompted on a replaced lock", err)
+	}
+	if got, err := os.Lstat(sock); err != nil || !os.SameFile(got, want) {
+		t.Error("removed a live socket", err)
 	}
 }
 
