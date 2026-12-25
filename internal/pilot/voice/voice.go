@@ -1,6 +1,7 @@
-// Package voice turns one short recording into text on this computer. It
-// grants no authority: a transcript is untrusted text for a person to
-// review, never an instruction, an approval or a message to send.
+// Package voice turns a short recording or a caller's stream of samples into
+// text on this computer. It grants no authority: a transcript is untrusted
+// text for a person to review, never an instruction, an approval or a message
+// to send.
 package voice
 
 import (
