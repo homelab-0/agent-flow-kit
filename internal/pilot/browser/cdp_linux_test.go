@@ -1,0 +1,390 @@
+package browser
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// limit only bounds a failure. No test waits for it to pass.
+const limit = 10 * time.Second
+
+// peer is the other end of a conn's two pipes. No browser is involved.
+type peer struct {
+	in  *bufio.Reader // what the conn wrote
+	out *os.File      // what the conn reads
+}
+
+// frame is a command as the peer sees it.
+type frame struct {
+	ID      int             `json:"id"`
+	Method  string          `json:"method"`
+	Session *string         `json:"sessionId"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type pipes struct{ r, w, in, out *os.File }
+
+func openPipes(t *testing.T) pipes {
+	t.Helper()
+	r, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*os.File{in, out} {
+		if err := f.SetDeadline(time.Now().Add(limit)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, f := range []*os.File{r, w, in, out} {
+			f.Close()
+		}
+	})
+	return pipes{r, w, in, out}
+}
+
+func connect(t *testing.T, event func(message)) (*conn, *peer) {
+	t.Helper()
+	p := openPipes(t)
+	c := newConn(p.r, p.w, event)
+	t.Cleanup(func() {
+		// An empty frame ends the reader. Closing its pipe is the last thing it
+		// does, and only that fails this write, which is larger than the pipe.
+		_, err := p.out.Write(make([]byte, 1<<20))
+		if !errors.Is(err, syscall.EPIPE) && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("the reader is still running: %v", err)
+		}
+	})
+	return c, &peer{bufio.NewReader(p.in), p.out}
+}
+
+func noEvents(t *testing.T) func(message) {
+	return func(m message) { t.Errorf("unexpected event %q", m.Method) }
+}
+
+func (p *peer) next(t *testing.T) frame {
+	t.Helper()
+	data, err := p.in.ReadBytes(0)
+	if err != nil {
+		t.Fatalf("no command: %v", err)
+	}
+	var f frame
+	if err := json.Unmarshal(data[:len(data)-1], &f); err != nil {
+		t.Fatalf("command %q: %v", data, err)
+	}
+	return f
+}
+
+func (p *peer) send(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if _, err := fmt.Fprintf(p.out, format+"\x00", args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ended checks that the conn closed its end without writing anything more.
+func (p *peer) ended(t *testing.T) {
+	t.Helper()
+	if rest, err := io.ReadAll(p.in); err != nil || len(rest) != 0 {
+		t.Errorf("after closing: %d more bytes, %v", len(rest), err)
+	}
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(limit):
+		t.Fatal("timed out")
+		panic("unreachable")
+	}
+}
+
+func start(ctx context.Context, c *conn, method string) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- c.call(ctx, "", method, nil, nil) }()
+	return done
+}
+
+func TestRepliesReachTheirCallers(t *testing.T) {
+	events := make(chan message, 8)
+	c, p := connect(t, func(m message) { events <- m })
+	type answer struct {
+		want, got int
+		err       error
+	}
+	answers := make(chan answer, 8)
+	for n := range 8 {
+		go func() {
+			var out struct{ N int }
+			err := c.call(t.Context(), "", "Test.echo", map[string]int{"n": n}, &out)
+			answers <- answer{n, out.N, err}
+		}()
+	}
+	var frames []frame
+	for range 8 {
+		frames = append(frames, p.next(t))
+	}
+	for i := len(frames) - 1; i >= 0; i-- {
+		p.send(t, `{"method":"Test.event","sessionId":"tab","params":{"i":%d}}`, i)
+		p.send(t, `{"id":%d,"result":%s}`, frames[i].ID, frames[i].Params)
+		for range 2 { // already answered
+			p.send(t, `{"id":%d,"result":{"n":-1}}`, frames[i].ID)
+		}
+	}
+	for range 8 {
+		if a := receive(t, answers); a.err != nil || a.got != a.want {
+			t.Errorf("caller %d got %d, %v", a.want, a.got, a.err)
+		}
+	}
+	for i := 7; i >= 0; i-- {
+		m := receive(t, events)
+		if m.Method != "Test.event" || m.Session != "tab" || string(m.Params) != fmt.Sprintf(`{"i":%d}`, i) {
+			t.Errorf("event %d: %s %s %s", i, m.Method, m.Session, m.Params)
+		}
+	}
+}
+
+func TestSessionAndParams(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	c.post("", "Test.root", nil)
+	c.post("tab", "Test.tab", map[string]string{"text": "a\x00b"})
+	if f := p.next(t); f.Method != "Test.root" || f.Session != nil || string(f.Params) != "{}" {
+		t.Errorf("root command: %+v", f)
+	}
+	if f := p.next(t); f.Method != "Test.tab" || f.Session == nil || *f.Session != "tab" || string(f.Params) != `{"text":"a\u0000b"}` {
+		t.Errorf("tab command: %+v", f)
+	}
+}
+
+func TestEventCanPostWhileACallWaits(t *testing.T) {
+	ready := make(chan *conn, 1)
+	c, p := connect(t, func(m message) { (<-ready).post(m.Session, "Test.answer", nil) })
+	ready <- c
+	done := start(t.Context(), c, "Test.wait")
+	id := p.next(t).ID
+	p.send(t, `{"method":"Test.ask","sessionId":"tab"}`)
+	if f := p.next(t); f.Method != "Test.answer" || f.Session == nil || *f.Session != "tab" || f.ID == id {
+		t.Errorf("answer: %+v", f)
+	}
+	p.send(t, `{"id":%d}`, id)
+	if err := receive(t, done); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLargeReply(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	var out string
+	done := make(chan error, 1)
+	go func() { done <- c.call(t.Context(), "", "Test.large", nil, &out) }()
+	want := strings.Repeat("large ", 1<<18)
+	p.send(t, `{"id":%d,"result":%q}`, p.next(t).ID, want)
+	if err := receive(t, done); err != nil || out != want {
+		t.Errorf("%d of %d bytes, %v", len(out), len(want), err)
+	}
+}
+
+func TestRefusedCommand(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	done := start(t.Context(), c, "Test.refuse")
+	p.send(t, `{"id":%d,"error":{"message":"page text"}}`, p.next(t).ID)
+	err := receive(t, done)
+	if !errors.Is(err, errProtocol) || !strings.Contains(err.Error(), "Test.refuse") || strings.Contains(err.Error(), "page text") {
+		t.Errorf("got %v", err)
+	}
+}
+
+type marshalFunc func() ([]byte, error)
+
+func (f marshalFunc) MarshalJSON() ([]byte, error) { return f() }
+
+func TestNothingIsSentAfterCancellation(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	ctx, cancel := context.WithCancel(t.Context())
+	// Cancelled after the call started, just before its write.
+	late := marshalFunc(func() ([]byte, error) { cancel(); return []byte("{}"), nil })
+	for _, params := range []any{late, nil} {
+		if err := c.call(ctx, "", "Test.cancelled", params, nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("got %v", err)
+		}
+	}
+	broken := errors.New("broken")
+	if err := c.call(t.Context(), "", "Test.broken", marshalFunc(func() ([]byte, error) { return nil, broken }), nil); !errors.Is(err, broken) {
+		t.Errorf("got %v", err)
+	}
+	c.post("", "Test.next", nil)
+	if f := p.next(t); f.Method != "Test.next" {
+		t.Errorf("sent %s", f.Method)
+	}
+}
+
+func TestLateReplyIsDropped(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := start(ctx, c, "Test.slow")
+	old := p.next(t).ID
+	cancel()
+	if err := receive(t, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.pending) != 0 {
+		t.Errorf("%d calls still pending", len(c.pending))
+	}
+	c.mu.Unlock()
+	done = start(t.Context(), c, "Test.next")
+	id := p.next(t).ID
+	p.send(t, `{"id":%d,"error":{"message":"late"}}`, old)
+	p.send(t, `{"id":%d}`, id)
+	if err := receive(t, done); err != nil {
+		t.Errorf("the next call got %v", err)
+	}
+}
+
+// cancelledByReply is cancelled once its command is sent, but never signals it,
+// so the reply is always what ends the wait.
+type cancelledByReply struct {
+	context.Context
+	sent bool
+}
+
+func (*cancelledByReply) Done() <-chan struct{} { return nil }
+
+func (c *cancelledByReply) Err() error {
+	if c.sent {
+		return context.Canceled
+	}
+	c.sent = true
+	return nil
+}
+
+func TestCancellationWinsOverAReply(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	done := start(&cancelledByReply{Context: t.Context()}, c, "Test.race")
+	p.send(t, `{"id":%d}`, p.next(t).ID)
+	if err := receive(t, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestClosingEndsEveryCall(t *testing.T) {
+	for name, closing := range map[string]func(*conn, *peer){
+		"peer": func(_ *conn, p *peer) { p.out.Close() },
+		"own":  func(c *conn, _ *peer) { c.shut(); c.shut() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, p := connect(t, noEvents(t))
+			var calls []<-chan error
+			for range 3 {
+				calls = append(calls, start(t.Context(), c, "Test.wait"))
+				p.next(t)
+			}
+			closing(c, p)
+			for _, done := range calls {
+				if err := receive(t, done); !errors.Is(err, ErrClosed) {
+					t.Errorf("waiting call: %v", err)
+				}
+			}
+			if err := c.call(t.Context(), "", "Test.after", nil, nil); !errors.Is(err, ErrClosed) {
+				t.Errorf("later call: %v", err)
+			}
+			c.post("", "Test.after", nil)
+			p.ended(t)
+		})
+	}
+}
+
+// The reader stops at the first input it cannot trust and releases both pipes.
+func TestReaderStops(t *testing.T) {
+	const first, second = `{"method":"first"}` + "\x00", `{"method":"second"}` + "\x00"
+	for name, input := range map[string]string{
+		"end of input": first,
+		"cut short":    first + strings.TrimSuffix(second, "\x00"),
+		"not JSON":     first + "{\x00" + second,
+		"empty frame":  first + "\x00" + second,
+		"wrong type":   first + `{"id":"1"}` + "\x00" + second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := openPipes(t)
+			if _, err := p.out.WriteString(input); err != nil {
+				t.Fatal(err)
+			}
+			p.out.Close()
+			var events []string
+			c := &conn{w: p.w, pending: map[int]chan message{}, done: make(chan struct{}),
+				event: func(m message) { events = append(events, m.Method) }}
+			c.read(p.r)
+			if len(events) != 1 || events[0] != "first" {
+				t.Errorf("events %q", events)
+			}
+			receive(t, c.done)
+			if _, err := p.r.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("input is still open: %v", err)
+			}
+			(&peer{in: bufio.NewReader(p.in)}).ended(t)
+		})
+	}
+}
+
+func TestPeerClosingReleasesABlockedWrite(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	done := make(chan error, 1)
+	go func() { done <- c.call(t.Context(), "", "Test.large", strings.Repeat("a", 1<<20), nil) }()
+	if _, err := p.in.ReadByte(); err != nil {
+		t.Fatal(err)
+	}
+	// The write has begun and cannot finish. Lift its own time limit.
+	if err := c.w.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	p.out.Close()
+	if err := receive(t, done); !errors.Is(err, ErrClosed) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A peer that stops reading leaves half a command in the pipe. Anything written
+// after it would be read as part of that command.
+func TestNothingFollowsAPartialCommand(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	stuck := time.AfterFunc(limit, c.shut)
+	if err := c.call(t.Context(), "", "Test.large", strings.Repeat("a", 1<<20), nil); !errors.Is(err, ErrClosed) {
+		t.Errorf("stalled call: %v", err)
+	}
+	if !stuck.Stop() {
+		t.Error("the write had no time limit")
+	}
+	// Make room again at once, so that only a closed conn refuses the next one.
+	part := make([]byte, 1<<20)
+	n, err := p.in.Read(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.call(t.Context(), "", "Test.next", nil, nil); !errors.Is(err, ErrClosed) {
+		t.Errorf("next call: %v", err)
+	}
+	rest, err := io.ReadAll(p.in)
+	if err != nil {
+		t.Error(err)
+	}
+	if bytes.IndexByte(part[:n], 0) >= 0 || bytes.IndexByte(rest, 0) >= 0 || bytes.Contains(rest, []byte("Test.next")) {
+		t.Error("a command followed the partial one")
+	}
+}
