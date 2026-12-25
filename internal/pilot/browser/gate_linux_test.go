@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
@@ -220,19 +219,13 @@ func TestWrittenReleaseStands(t *testing.T) {
 // even its first byte. Ending the permit still drops it and costs nothing else.
 func TestReleaseStuckAtAFullPipe(t *testing.T) {
 	eachEnd(t, "failRequest 1", func(t *testing.T, b *Browser, p *peer, _ *turn.Hold, end func()) {
-		filled := 0
-		for filled == 0 { // a write that starts in time stops only when the pipe is full
-			if err := b.conn.w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
-			filled, _ = b.conn.w.Write(make([]byte, 1<<20))
-		}
+		filled := fillUp(t, b.conn.w)
 		p.document(t, "1")
-		eventually(t, func() bool { return running("browser.(*Browser).release(", "os.(*File).Write(") })
+		blocked(t, b.conn)
 		end()
 		// Only replace waits for the write to give up. Cancelling does not.
 		eventually(t, func() bool { return !running("browser.(*Browser).release(") })
-		if _, err := io.CopyN(io.Discard, p.in, int64(filled)); err != nil {
+		if _, err := io.CopyN(io.Discard, p.in, filled); err != nil {
 			t.Fatal(err)
 		}
 	})

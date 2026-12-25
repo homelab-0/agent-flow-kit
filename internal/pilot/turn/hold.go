@@ -8,7 +8,34 @@ import (
 	"sync"
 )
 
-type key struct{}
+type (
+	key      struct{}
+	checkKey struct{}
+)
+
+// WithCheck adds a permission check to ctx. Wait and Submit call it after any
+// hold ends, even if they never had to wait. Check calls it without waiting.
+// The function must be non-nil and safe for concurrent calls. It can use the
+// hold, but must not block or send a request itself.
+func WithCheck(ctx context.Context, check func() error) context.Context {
+	return context.WithValue(ctx, checkKey{}, check)
+}
+
+// Check reports whether a request may still go on at this moment. It returns the
+// error of ctx or else that of its check, which can itself end ctx. Unlike Wait
+// it ignores the hold and never waits, so it is for a request that has passed
+// Wait or Submit and then had to wait for something else, such as its place in
+// a pipe.
+func Check(ctx context.Context) error {
+	var err error
+	if check, ok := ctx.Value(checkKey{}).(func() error); ok {
+		err = check()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
 
 type Hold struct {
 	mu      sync.Mutex
@@ -108,7 +135,7 @@ func Wait(ctx context.Context) error {
 	for {
 		paused, changed := State(ctx)
 		if !paused {
-			return ctx.Err()
+			return Check(ctx)
 		}
 		select {
 		case <-ctx.Done():

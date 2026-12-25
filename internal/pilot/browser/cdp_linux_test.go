@@ -12,9 +12,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
 // limit only bounds a failure. No test waits for it to pass.
@@ -294,6 +297,7 @@ func TestClosingBeforeThePipeCloses(t *testing.T) {
 	c := &conn{w: p.w, last: first, done: make(chan struct{}),
 		posts: make(chan struct{}, 1), pending: map[int]chan message{}}
 	c.post("", "Test.waiting", nil)
+	eventually(t, func() bool { return running("browser.(*conn).send(", "[select") })
 	close(c.done)
 	close(first)
 	allSlotsFree(t, c)
@@ -473,6 +477,251 @@ func TestStalledWriteDelaysNothingElse(t *testing.T) {
 	}
 	if err := receive(t, stalled); err != nil {
 		t.Errorf("stalled call: %v", err)
+	}
+}
+
+// A command asks its context's check when it is next to be written, and only then
+// if all of it fits. A refusal costs only that command, and speech does not hold
+// up the line.
+func TestQueuedCommandIsCheckedAtTheFront(t *testing.T) {
+	refused := errors.New("refused")
+	child := func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, time.Hour)
+	}
+	for _, tc := range []struct {
+		name    string
+		derive  func(context.Context) (context.Context, context.CancelFunc)
+		cancels bool // the check ends the parent
+		answer  error
+		want    error
+	}{
+		{"allowed", context.WithCancel, false, nil, nil},
+		{"refused", context.WithCancel, false, refused, refused},
+		{"refused, child with a deadline", child, false, refused, refused},
+		{"ended by the check", child, true, refused, context.Canceled},
+		{"ended by the check without an error", child, true, nil, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p := connect(t, noEvents(t))
+			parent, end := context.WithCancel(t.Context())
+			defer end()
+			parent, hold := turn.New(parent)
+			checks := make(chan bool, 8)
+			ctx, cancel := tc.derive(turn.WithCheck(parent, func() error {
+				c.mu.Lock() // must be free
+				defer c.mu.Unlock()
+				checks <- true
+				if tc.cancels {
+					end()
+				}
+				return tc.answer
+			}))
+			defer cancel()
+			stalled := stall(t, t.Context(), c, p)
+			var queued, next <-chan error
+			joined(t, c, func() { queued = start(ctx, c, "Test.queued") })
+			joined(t, c, func() { next = start(t.Context(), c, "Test.next") })
+			hold.Set(true) // the command has passed turn.Wait already
+			if len(checks) != 0 {
+				t.Error("checked while another command was being written")
+			}
+			want := []string{"Test.stalled", "Test.queued", "Test.next"}
+			if tc.want != nil {
+				want = []string{"Test.stalled", "Test.next"}
+			}
+			for _, method := range want {
+				f := p.next(t)
+				if f.Method != method {
+					t.Fatalf("sent %s, want %s", f.Method, method)
+				}
+				p.send(t, `{"id":%d}`, f.ID)
+			}
+			if err := receive(t, queued); err != tc.want {
+				t.Errorf("queued call: %v, want %v", err, tc.want)
+			}
+			for _, done := range []<-chan error{stalled, next} {
+				if err := receive(t, done); err != nil {
+					t.Errorf("another call: %v", err)
+				}
+			}
+			if len(checks) != 1 {
+				t.Errorf("%d checks", len(checks))
+			}
+			c.mu.Lock()
+			if len(c.pending) != 0 {
+				t.Errorf("%d calls still pending", len(c.pending))
+			}
+			c.mu.Unlock()
+			idle(t, c)
+		})
+	}
+}
+
+// expiries are what a permission answers from the moment it is over. The first
+// one never is.
+var expiries = []struct {
+	name    string
+	cancels bool // the check also ends the request, as a session's does
+	answer  error
+	want    error
+}{
+	{"allowed", false, nil, nil},
+	{"refused", false, errOver, errOver},
+	{"refused and ended", true, errOver, context.Canceled},
+}
+
+var errOver = errors.New("over")
+
+// expiring returns a context whose check gives answer once over is set. Nothing
+// else tells the request.
+func expiring(t *testing.T, cancels bool, answer error) (ctx context.Context, over *atomic.Bool) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	over = new(atomic.Bool)
+	return turn.WithCheck(ctx, func() error {
+		if !over.Load() {
+			return nil
+		}
+		if cancels {
+			cancel()
+		}
+		return answer
+	}), over
+}
+
+// fillUp leaves no room in an empty pipe and returns how much that took.
+func fillUp(t *testing.T, w *os.File) int64 {
+	t.Helper()
+	raw, err := w.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	var failed error
+	most := make([]byte, 4<<20) // a pipe holds 16 pages, which can be 1 MiB on arm64
+	err = raw.Write(func(fd uintptr) bool {
+		n, failed = syscall.Write(int(fd), most)
+		return true
+	})
+	if err != nil || failed != nil || n == len(most) {
+		t.Fatalf("wrote %d bytes: %v, %v", n, err, failed)
+	}
+	return int64(n)
+}
+
+// blocked waits until a command has found the pipe full. Then it lifts the
+// write's own time limit, so only the test decides how it goes on.
+func blocked(t *testing.T, c *conn) {
+	t.Helper()
+	eventually(t, func() bool { return running("(*conn).send(", "[IO wait") })
+	if err := c.w.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The computer can sleep while a command waits for room in the pipe. After that
+// the browser may read again before anything else notices.
+func TestPermissionEndsWhileACommandIsBlocked(t *testing.T) {
+	for _, begun := range []bool{false, true} {
+		for _, tc := range expiries {
+			t.Run(fmt.Sprintf("%s, begun %v", tc.name, begun), func(t *testing.T) {
+				c, p := connect(t, noEvents(t))
+				ctx, over := expiring(t, tc.cancels, tc.answer)
+				filled, text := fillUp(t, c.w), ""
+				empty := func() {
+					if _, err := io.CopyN(io.Discard, p.in, filled); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if begun { // the command itself fills the pipe
+					empty()
+					text = strings.Repeat("a", 1<<20)
+				}
+				done := make(chan error, 1)
+				go func() { done <- c.call(ctx, "", "Test.blocked", text, nil) }()
+				blocked(t, c)
+				var next <-chan error
+				joined(t, c, func() { next = start(t.Context(), c, "Test.next") })
+				over.Store(true)
+				if !begun {
+					empty()
+				}
+				var after error
+				sent := []string{"Test.blocked", "Test.next"}
+				if tc.want != nil {
+					sent = sent[1:]
+					if begun { // not a byte may follow the part that has left
+						sent, after = nil, ErrClosed
+						if part, err := p.in.ReadBytes(0); int64(len(part)) != filled || err != io.EOF {
+							t.Errorf("read %d bytes, want %d: %v", len(part), filled, err)
+						}
+					}
+				}
+				for _, method := range sent {
+					f := p.next(t)
+					if f.Method != method {
+						t.Fatalf("sent %s, want %s", f.Method, method)
+					}
+					p.send(t, `{"id":%d}`, f.ID)
+				}
+				if err := receive(t, done); err != tc.want {
+					t.Errorf("blocked call: %v, want %v", err, tc.want)
+				}
+				if err := receive(t, next); err != after {
+					t.Errorf("next call: %v, want %v", err, after)
+				}
+				idle(t, c)
+			})
+		}
+	}
+}
+
+// The browser can also read so fast that a long command never waits. Its
+// permission and its time limit still count before every part, however long the
+// check took.
+func TestEachPartOfACommandIsChecked(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refuses bool
+		checks  int
+		want    error
+	}{
+		{"refused", true, 3, errOver},
+		{"out of time", false, 2, ErrClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p := connect(t, noEvents(t))
+			checks, got := 0, []byte(nil)
+			ctx := turn.WithCheck(t.Context(), func() error {
+				if checks++; checks > 1 { // make room for the next part
+					room := make([]byte, 1<<20)
+					n, err := p.in.Read(room)
+					if err != nil {
+						t.Error(err)
+					}
+					got = append(got, room[:n]...)
+				}
+				if checks == tc.checks {
+					if tc.refuses {
+						return errOver
+					}
+					return c.w.SetWriteDeadline(time.Unix(1, 0)) // it runs out now
+				}
+				return nil
+			})
+			q, err := c.queue("", "Test.large", strings.Repeat("a", 4<<20), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.send(ctx, q); err != tc.want || checks != tc.checks {
+				t.Errorf("%v after %d checks", err, checks)
+			}
+			receive(t, c.done)
+			rest, err := io.ReadAll(p.in)
+			if got = append(got, rest...); err != nil || len(got) == 0 || bytes.IndexByte(got, 0) >= 0 {
+				t.Errorf("sent %d bytes, %v", len(got), err)
+			}
+		})
 	}
 }
 

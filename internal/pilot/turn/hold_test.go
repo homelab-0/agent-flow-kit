@@ -138,3 +138,153 @@ func TestHoldAndSubmitAgree(t *testing.T) {
 		}
 	}
 }
+
+// The check comes after the wait and right before the request leaves. It may use
+// the hold itself, and a hold that begins meanwhile still counts.
+func TestCheckAfterWaiting(t *testing.T) {
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name  string
+		again bool // hold once more during the first check
+		err   error
+		wait  func(context.Context) error
+	}{
+		{"wait", false, nil, Wait},
+		{"wait, refused", false, refused, Wait},
+		{"submit", false, nil, Submit},
+		{"submit, refused", false, refused, Submit},
+		{"submit, held again", true, nil, Submit},
+		{"submit, held again and refused", true, refused, Submit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var h *Hold
+				var answer error
+				checks := 0
+				ctx := WithCheck(t.Context(), func() error {
+					if checks++; tc.again && checks == 1 {
+						h.Set(true)
+					}
+					if !h.Unsent() {
+						t.Error("left before the check")
+					}
+					return answer
+				})
+				ctx, h = New(ctx)
+				ctx, cancel := context.WithCancel(ctx) // a child is checked too
+				defer cancel()
+				h.Set(true)
+				returned, err := false, error(nil)
+				go func() { err = tc.wait(ctx); returned = true }()
+				synctest.Wait()
+				if returned || checks != 0 {
+					t.Fatal("did not wait", checks)
+				}
+				want := 1
+				if tc.again {
+					h.Set(false)
+					synctest.Wait()
+					if returned || checks != 1 || !h.Unsent() {
+						t.Fatal("left during a hold", checks)
+					}
+					want = 2
+				}
+				answer = tc.err // only known after the wait
+				h.Set(false)
+				synctest.Wait()
+				if !returned || err != tc.err || checks != want {
+					t.Fatal(returned, err, checks)
+				}
+				if sent := !h.Unsent(); tc.err != nil && sent {
+					t.Error("a refused request counts as sent")
+				}
+			})
+		})
+	}
+}
+
+// Check is for a request that is already past the hold. It answers at once, also
+// during speech, and for every context made from the one with the check.
+func TestCheckIgnoresTheHold(t *testing.T) {
+	refused := errors.New("refused")
+	var answer error
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	checked, h := New(WithCheck(parent, func() error { return answer }))
+	child, done := context.WithCancel(checked)
+	defer done()
+	h.Set(true)
+	for _, answer = range []error{nil, refused, nil} {
+		for _, ctx := range []context.Context{checked, child} {
+			if err := Check(ctx); err != answer {
+				t.Errorf("got %v, want %v", err, answer)
+			}
+		}
+		if err := Check(parent); err != nil {
+			t.Error("a context without the check:", err)
+		}
+	}
+	if !h.Unsent() {
+		t.Error("asking counts as sending")
+	}
+	answer = refused
+	done()
+	if err := Check(child); err != context.Canceled {
+		t.Error("ended child:", err)
+	}
+	if err := Check(checked); err != refused {
+		t.Error("its parent:", err)
+	}
+	cancel()
+	for _, ctx := range []context.Context{parent, checked} {
+		if err := Check(ctx); err != context.Canceled {
+			t.Error("ended:", err)
+		}
+	}
+}
+
+// Callers know what to do with a context that has ended, whatever ended it.
+func TestCheckKeepsCancellation(t *testing.T) {
+	refused := errors.New("refused")
+	for _, wait := range []func(context.Context) error{Wait, Submit, Check} {
+		ctx, cancel := context.WithCancel(t.Context())
+		ending := WithCheck(ctx, func() error { cancel(); return refused })
+		if err := wait(ending); err != context.Canceled {
+			t.Error("ended by the check:", err)
+		}
+		if err := wait(WithCheck(ctx, func() error { return nil })); err != context.Canceled {
+			t.Error("ended before the check:", err)
+		}
+		// Without a hold, the check still counts.
+		if err := wait(WithCheck(t.Context(), func() error { return refused })); err != refused {
+			t.Error("refused:", err)
+		}
+	}
+}
+
+// Finishing a click may ignore a hold, but still needs permission.
+func TestWithoutHoldKeepsTheCheck(t *testing.T) {
+	refused := errors.New("refused")
+	for _, before := range []bool{true, false} {
+		ctx := t.Context()
+		check := func() error { return refused }
+		if before {
+			ctx = WithCheck(ctx, check)
+		}
+		ctx, h := New(ctx)
+		if !before {
+			ctx = WithCheck(ctx, check)
+		}
+		h.Set(true)
+		free := WithoutHold(ctx)
+		if err := Wait(free); err != refused {
+			t.Errorf("wait returned %v, want %v", err, refused)
+		}
+		if err := Check(free); err != refused {
+			t.Errorf("check returned %v, want %v", err, refused)
+		}
+		if paused, _ := State(ctx); !paused || !h.Unsent() {
+			t.Error("the original hold changed")
+		}
+	}
+}
