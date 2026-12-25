@@ -73,6 +73,9 @@ type Core struct {
 	// command again. It is for a command a status bar or a timer runs
 	// every minute.
 	ReuseSignIn bool
+	// NoVendorUsage limits usage discovery to the CLI's own reports,
+	// even when the user enabled direct vendor probes for other commands.
+	NoVendorUsage bool
 	// NoTerminal says afk's output is not a terminal. A CLI started that
 	// way skips its own "trust this folder?" question, as a one-shot run
 	// does.
@@ -231,7 +234,11 @@ type Settings = config.Settings
 // doesn't exist, ~/.config/afk/router.json), then defaults. A config.toml
 // that doesn't validate is an error naming the file, line and key.
 func (c *Core) LoadSettings(repo string) (Settings, error) {
-	return config.Resolve(config.Env{Home: c.Home, Getenv: c.getenv, Repo: repo})
+	s, err := config.Resolve(config.Env{Home: c.Home, Getenv: c.getenv, Repo: repo})
+	if c.NoVendorUsage {
+		s.VendorUsage = nil
+	}
+	return s, err
 }
 
 // SharedPlanBlocks previews current capacity without reserving a start.
@@ -887,6 +894,7 @@ func (c *Core) In(dir string) *Core {
 		Home: c.Home, Getenv: c.Getenv, Harness: c.Harness, Cwd: dir, Live: c.Live, Now: c.Now,
 		Installed: c.Installed, Environ: c.Environ, CodexLogin: c.CodexLogin, SignIn: c.SignIn,
 		Accounts: c.Accounts, NoTerminal: c.NoTerminal, Headless: c.Headless, ReuseSignIn: c.ReuseSignIn, Hooks: c.Hooks,
+		NoVendorUsage: c.NoVendorUsage,
 	}
 }
 
