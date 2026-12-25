@@ -15,9 +15,15 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
 
 func voiceFixture(t *testing.T) (dir, model, wav string) {
+	t.Helper()
+	return voiceFixtureWithDenials(t, t.TempDir())
+}
+
+func voiceFixtureWithDenials(t *testing.T, denied string) (dir, model, wav string) {
 	t.Helper()
 	dir = t.TempDir()
 	model, wav = filepath.Join(dir, "model.bin"), filepath.Join(dir, "in.wav")
@@ -37,8 +43,39 @@ func voiceFixture(t *testing.T) (dir, model, wav string) {
 	// Stand-ins only. The recorder reads no device.
 	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n", 0o755)
 	write(dir+"/whisper-cli", "#!/bin/sh\n[ -f \"$2\" ] && [ \"$(cat \"$2\")\" = model ] || exit 43\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	// The system's own sound programs stay out of reach.
+	if err := voicetest.Deny(denied); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if calls := voicetest.Denied(denied); len(calls) > 0 {
+			t.Error("ran without a stand-in", calls)
+		}
+	})
+	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
 	return dir, model, wav
+}
+
+func TestPilotVoiceKeepsCallerBlockers(t *testing.T) {
+	outer := t.TempDir()
+	for _, name := range []string{"afk-test-blocker", "pw-record", "pw-cli"} {
+		if err := os.WriteFile(filepath.Join(outer, name), []byte("#!/bin/sh\nexit 97\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", outer+":"+os.Getenv("PATH"))
+	denied := t.TempDir()
+	dir, _, _ := voiceFixtureWithDenials(t, denied)
+	// Resolve names only. The fixture and its own denials still take priority.
+	if path, err := exec.LookPath("afk-test-blocker"); err != nil || filepath.Dir(path) != outer {
+		t.Fatal("lost the caller's blocker", path, err)
+	}
+	if path, err := exec.LookPath("pw-record"); err != nil || filepath.Dir(path) != dir {
+		t.Fatal("lost the recorder stand-in", path, err)
+	}
+	if path, err := exec.LookPath("pw-cli"); err != nil || filepath.Dir(path) != denied {
+		t.Fatal("lost the fixture's blocker", path, err)
+	}
 }
 
 func TestPilotVoiceFile(t *testing.T) {

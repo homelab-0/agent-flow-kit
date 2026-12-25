@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
 
 // script writes a stand-in program. It never touches audio devices.
@@ -190,7 +192,8 @@ func TestWhisperPreservesParentAfterSymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", dir+"/link/..:/usr/bin")
+	system := os.Getenv("PATH")
+	t.Setenv("PATH", dir+"/link/..:"+system)
 	for _, prefix := range []string{"link/../", dir + "/link/../", ""} {
 		w, err := NewWhisper(prefix+"whisper", "link/../model", "en")
 		if err != nil {
@@ -201,7 +204,7 @@ func TestWhisperPreservesParentAfterSymlink(t *testing.T) {
 			t.Errorf("wrong executable or model: %q, %v", got, err)
 		}
 	}
-	t.Setenv("PATH", ".:/usr/bin")
+	t.Setenv("PATH", ".:"+system)
 	if _, err := NewWhisper("whisper", "model", "en"); err == nil {
 		t.Fatal("accepted implicit relative helper")
 	}
@@ -344,4 +347,12 @@ func TestRecorderDiesWithParent(t *testing.T) {
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	gone(t, dir+"/pids")
+	// The helper had refusing programs of its own, and called none.
+	denied, _ := filepath.Glob(dir + "/afk-test-denied-*/pw-record")
+	if len(denied) != 1 {
+		t.Fatal("the helper's sound programs were not denied:", denied)
+	}
+	if calls := voicetest.Denied(filepath.Dir(denied[0])); len(calls) > 0 {
+		t.Error("the helper ran", calls)
+	}
 }
