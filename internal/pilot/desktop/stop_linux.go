@@ -57,6 +57,7 @@ type stopSession struct {
 	owner, sender string
 	path          dbus.ObjectPath
 	events        <-chan *dbus.Signal
+	early         int // Signals queued before the test prompt was ready.
 }
 
 func endStopSession(ctx context.Context, session dbus.BusObject) {
@@ -82,6 +83,12 @@ func (t *Task) watchStop(parent context.Context, ready chan<- string) error {
 // A live session must see a test press before opening the app. Keep the
 // exact same portal binding armed until Stop, loss or session teardown.
 func (t *Task) watchShortcut(parent context.Context, ready chan<- string, tested chan<- struct{}) error {
+	return t.watchPrompted(parent, ready, nil, tested)
+}
+
+// watchPrompted also refuses a test press that the bus sent here before shown
+// was closed. With a nil shown, any press after ready passes the test.
+func (t *Task) watchPrompted(parent context.Context, ready chan<- string, shown <-chan struct{}, tested chan<- struct{}) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	signals := stopSignals{make(chan *dbus.Signal, 32), cancel}
@@ -155,9 +162,26 @@ func (t *Task) watchShortcut(parent context.Context, ready chan<- string, tested
 	default:
 		return errLost
 	}
+	if shown != nil {
+		select {
+		case <-shown:
+		case <-ctx.Done():
+			return errLost
+		}
+		// The bus sends to a connection in order, and the reader queues each
+		// signal before it hands over a later reply. So this reply follows
+		// every press sent here before the prompt was shown. A press that
+		// lands before the reply is ambiguous and is refused as well.
+		now, ok := read[string](ctx, conn.BusObject(), "org.freedesktop.DBus.GetNameOwner", portalName)
+		if !ok || now != owner {
+			return errLost
+		}
+		s.early = len(signals.queue)
+	}
 	_, err = s.wait(ctx, "")
 	if err == nil && tested != nil {
 		close(tested)
+		s.early = 0
 		_, err = s.wait(ctx, "")
 	}
 	return err
@@ -200,7 +224,7 @@ func (s stopSession) request(ctx context.Context, method string, options map[str
 // A nonempty request waits for a response. The final wait accepts only
 // the exact session and shortcut. An early press can never pass a test.
 func (s stopSession) wait(ctx context.Context, request dbus.ObjectPath) (map[string]dbus.Variant, error) {
-	for {
+	for n := 0; ; n++ {
 		var sig *dbus.Signal
 		select {
 		case <-ctx.Done():
@@ -245,6 +269,9 @@ func (s stopSession) wait(ctx context.Context, request dbus.ObjectPath) (map[str
 			_, options := b[3].(map[string]dbus.Variant)
 			if request != "" || !timestamp || !options {
 				return nil, errLost
+			}
+			if n < s.early {
+				return nil, errEarly
 			}
 			return nil, nil
 		}

@@ -272,6 +272,38 @@ func TestStopSignalScope(t *testing.T) {
 	}
 }
 
+// Every signal is queued before the watcher reads any. Only its place before
+// or after the prompt decides, not when the watcher gets to it.
+func TestStopEarlyPress(t *testing.T) {
+	const owner, path = ":1.4", dbus.ObjectPath("/test")
+	press := &dbus.Signal{Sender: owner, Path: portalPath, Name: globalKeys + "Activated", Body: []any{path, stopID, uint64(1), map[string]dbus.Variant{}}}
+	other := &dbus.Signal{Sender: owner, Path: portalPath, Name: globalKeys + "Activated", Body: []any{path, "unrelated", uint64(1), map[string]dbus.Variant{}}}
+	closed := &dbus.Signal{Sender: owner, Path: path, Name: "org.freedesktop.portal.Session.Closed"}
+	for _, tc := range []struct {
+		name          string
+		before, after []*dbus.Signal
+		want          error
+	}{
+		{"before", []*dbus.Signal{press}, nil, errEarly},
+		{"after", nil, []*dbus.Signal{press}, nil},
+		{"both", []*dbus.Signal{press}, []*dbus.Signal{press}, errEarly},
+		{"behind-other", []*dbus.Signal{other, press}, nil, errEarly},
+		{"after-other", []*dbus.Signal{other}, []*dbus.Signal{press}, nil},
+		{"lost", []*dbus.Signal{closed}, []*dbus.Signal{press}, errLost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queue := make(chan *dbus.Signal, 2)
+			for _, sig := range append(tc.before, tc.after...) {
+				queue <- sig
+			}
+			s := stopSession{owner: owner, path: path, events: queue, early: len(tc.before)}
+			if _, err := s.wait(t.Context(), ""); err != tc.want {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestStopLabel(t *testing.T) {
 	for _, s := range []string{"\x1b[2J", "key\npress", "\u202eCtrl", strings.Repeat("a", 81)} {
 		keys := [][]any{{stopID, map[string]dbus.Variant{"trigger_description": dbus.MakeVariant(s)}}}

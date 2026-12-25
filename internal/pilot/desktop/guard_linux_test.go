@@ -115,6 +115,18 @@ func finish(t *testing.T, done <-chan error) error {
 	}
 }
 
+// activate returns once the bus has routed the signal to the guard.
+func activate(t *testing.T, c *dbus.Conn, path dbus.ObjectPath, id string) {
+	t.Helper()
+	if err := c.Emit(portalPath, globalKeys+"Activated", path, id, uint64(12), map[string]dbus.Variant{}); err != nil {
+		t.Error(err)
+	}
+	// The bus handles one sender's messages in order.
+	if err := c.BusObject().Call("org.freedesktop.DBus.GetId", 0).Err; err != nil {
+		t.Error(err)
+	}
+}
+
 // eachGuard runs test with the portal and the private socket.
 func eachGuard(t *testing.T, test func(t *testing.T, guard guardFunc, press func())) {
 	t.Run("portal", func(t *testing.T) {
@@ -124,9 +136,7 @@ func eachGuard(t *testing.T, test func(t *testing.T, guard guardFunc, press func
 			if path == "" {
 				path = <-bound
 			}
-			if err := c.Emit(portalPath, globalKeys+"Activated", path, stopID, uint64(12), map[string]dbus.Variant{}); err != nil {
-				t.Error(err)
-			}
+			activate(t, c, path, stopID)
 		})
 	})
 	t.Run("key", func(t *testing.T) {
@@ -162,7 +172,7 @@ func TestGuardsKeepTaskErrors(t *testing.T) {
 					press()
 				}
 				err := finish(t, done)
-				if errors.Is(err, context.Canceled) != tc.stop || errors.Is(err, failed) != (tc.task != nil) {
+				if (err == nil) != (!tc.stop && tc.task == nil) || errors.Is(err, context.Canceled) != tc.stop || errors.Is(err, failed) != (tc.task != nil) {
 					t.Fatal(err)
 				}
 			})
@@ -171,23 +181,54 @@ func TestGuardsKeepTaskErrors(t *testing.T) {
 }
 
 func TestGuardsRefuseEarlyPress(t *testing.T) {
-	eachGuard(t, func(t *testing.T, guard guardFunc, press func()) {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		prompted := false
-		err := guard(ctx, func(string) {
-			prompted = true
-			press()
-			// The text is still being shown while the press is delivered.
-			time.Sleep(200 * time.Millisecond)
-		}, func(context.Context) error {
-			t.Error("armed by a press before the prompt returned")
-			return nil
+	// Without the wait, the prompt can return before the guard reads the press.
+	for _, showing := range []time.Duration{0, 200 * time.Millisecond} {
+		t.Run(showing.String(), func(t *testing.T) {
+			eachGuard(t, func(t *testing.T, guard guardFunc, press func()) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				prompted := false
+				err := guard(ctx, func(string) {
+					prompted = true
+					press()
+					time.Sleep(showing)
+				}, func(context.Context) error {
+					t.Error("armed by a press before the prompt returned")
+					return nil
+				})
+				if !prompted || !errors.Is(err, errEarly) {
+					t.Fatal("early press not refused", prompted, err)
+				}
+			})
 		})
-		if !prompted || !errors.Is(err, errEarly) {
-			t.Fatal("early press not refused", prompted, err)
-		}
+	}
+}
+
+// Other shortcuts used during the prompt must not make later presses early.
+func TestGuardIgnoresOtherShortcuts(t *testing.T) {
+	c, bound, _, _ := privatePortal(t, "activate")
+	var path dbus.ObjectPath
+	guard := func(ctx context.Context, prompt func(string), run func(context.Context) error) error {
+		return Guard(ctx, func(text string) {
+			path = <-bound
+			for range 3 {
+				activate(t, c, path, "unrelated")
+			}
+			prompt(text)
+		}, run)
+	}
+	started := make(chan struct{})
+	done := begin(t, guard, func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return nil
 	})
+	activate(t, c, path, stopID)
+	running(t, started)
+	activate(t, c, path, stopID)
+	if err := finish(t, done); err != context.Canceled {
+		t.Fatal(err)
+	}
 }
 
 func TestGuardRefusesUnlabelledKey(t *testing.T) {

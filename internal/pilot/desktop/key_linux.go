@@ -89,6 +89,17 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 	if err != nil {
 		return err
 	}
+	// Hold the directory open too, so that intact can tell it from another
+	// private directory at the same path.
+	root, err := os.OpenFile(filepath.Dir(addr.Name), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return errors.New("cannot secure the Pilot Stop shortcut in the runtime directory")
+	}
+	defer root.Close()
+	dir, err := root.Stat()
+	if err != nil {
+		return errors.New("cannot secure the Pilot Stop shortcut in the runtime directory")
+	}
 	// A crash releases the lock even though the socket pathname survives.
 	// Never probe a live socket: a connection is itself the Stop command.
 	lock, err := os.OpenFile(addr.Name+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
@@ -123,15 +134,16 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 		return errLost
 	}
 	intact := func() bool {
-		return privateDir(filepath.Dir(addr.Name)) && names(lock.Name(), held) && names(addr.Name, bound)
+		return privateDir(root.Name()) && names(root.Name(), dir) && names(lock.Name(), held) && names(addr.Name, bound)
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	var watchers sync.WaitGroup
 	defer func() {
 		cancel(nil)
 		// Without the lock this name may belong to a successor. Leave it.
-		// The check and removal are not atomic, but no session that honors
-		// the lock can bind in between.
+		// The check and removal are not atomic. If the lock file is deleted
+		// in between, a successor can bind and lose its socket here. Its own
+		// checks then cancel it within about keyCheck.
 		if intact() {
 			os.Remove(addr.Name)
 		}

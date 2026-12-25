@@ -162,6 +162,21 @@ func TestKeyGuardLosesPath(t *testing.T) {
 			must(t, os.Rename(filepath.Dir(sock), filepath.Dir(sock)+"2"))
 			return func() {}
 		}},
+		// One atomic exchange, so no poll can see a missing path. Only the
+		// directory differs. Its socket and lock are the originals.
+		{"dir-swap", true, func(t *testing.T, sock string) func() {
+			dir := filepath.Dir(sock)
+			must(t, os.Mkdir(dir+"2", 0700))
+			for _, name := range []string{"", ".lock"} {
+				must(t, os.Link(sock+name, filepath.Join(dir+"2", filepath.Base(sock)+name)))
+			}
+			must(t, unix.Renameat2(unix.AT_FDCWD, dir+"2", unix.AT_FDCWD, dir, unix.RENAME_EXCHANGE))
+			return func() {
+				if _, err := os.Lstat(sock); err != nil {
+					t.Fatal("removed a socket from a replacement directory", err)
+				}
+			}
+		}},
 		{"dir-shared", false, func(t *testing.T, sock string) func() {
 			must(t, os.Chmod(filepath.Dir(sock), 0755))
 			return func() {}

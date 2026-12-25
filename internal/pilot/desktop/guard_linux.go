@@ -21,15 +21,16 @@ func sessionError(stop, task error) error {
 
 // Guard runs a session only after a test press, under the same portal
 // binding. A second press, portal loss or timeout cancels even a busy
-// session. No shortcut registration survives this call. A press before
-// prompt returns is refused, so prompt must return once its text is visible.
+// session. No shortcut registration survives this call. prompt must return
+// once its text is visible. A press that the bus sent here before then is
+// refused. One still on its way to the bus cannot be told from a later press.
 func Guard(parent context.Context, prompt func(string), run func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	task := Task{cancel: cancel}
-	ready, tested := make(chan string, 1), make(chan struct{})
+	ready, shown, tested := make(chan string, 1), make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- task.watchShortcut(ctx, ready, tested) }()
+	go func() { done <- task.watchPrompted(ctx, ready, shown, tested) }()
 	timer := time.NewTimer(90 * time.Second)
 	defer timer.Stop()
 	var err error
@@ -39,19 +40,15 @@ func Guard(parent context.Context, prompt func(string), run func(context.Context
 			err = errors.New("No Stop key assigned. Bind afk-pilot-stop in your desktop shortcut settings, then retry.")
 		} else {
 			prompt("Press " + trigger + " to test emergency Stop. Press it again to end this session.")
+			close(shown)
 			select {
 			case <-tested:
-				err = errEarly
-			default:
-				select {
-				case <-tested:
-					if ctx.Err() == nil {
-						err = run(ctx)
-					}
-				case <-ctx.Done():
-				case <-timer.C:
-					err = errors.New("Stop key not tested. Retry and press the assigned shortcut.")
+				if ctx.Err() == nil {
+					err = run(ctx)
 				}
+			case <-ctx.Done():
+			case <-timer.C:
+				err = errors.New("Stop key not tested. Retry and press the assigned shortcut.")
 			}
 		}
 	case <-ctx.Done():
