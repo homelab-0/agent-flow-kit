@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
+	"sync"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/suspend"
 )
 
 // An Event reports one change while listening. Level events arrive about
@@ -45,6 +49,23 @@ const (
 	// Speech this soon after a pause continues a transcript still on its
 	// way. Later speech replaces it.
 	joinPause = 2 * time.Second
+
+	// A live source delivers samples all the time, even in silence.
+	firstLimit = 5 * time.Second // until the first of them
+	stallLimit = 2 * time.Second // and from then on
+	// Less sleep than this hides no more than a gap within stallLimit can.
+	sleepLimit = time.Second
+	// Samples can fall this far behind the clock, whether late or lost. It
+	// leaves room for one gap within stallLimit, blocks of samples, and a sound
+	// card that is slightly slow.
+	behindLimit = 3 * time.Second
+)
+
+var (
+	errSlept   = errors.New("the computer was asleep. Start again")
+	errBehind  = errors.New("sound from the microphone was lost or came too late. Start again")
+	errStalled = errors.New("the microphone stopped delivering audio. Check that it is still connected")
+	errNoFirst = errors.New("the microphone delivered no audio. Check that it is connected and not in use exclusively")
 )
 
 // ListenPCM finds and transcribes the utterances in recorded 16 kHz mono
@@ -111,7 +132,81 @@ type warmer interface {
 	warm() (Transcriber, func())
 }
 
-func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (err error) {
+func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) error {
+	return run(ctx, r, t, emit, nil)
+}
+
+// listenLive is ListenPCM for a microphone. Samples are used as soon as they
+// come, so a late delivery delays nothing after it. A microphone has no end:
+// EOF, no samples at first or none for stallLimit are errors, which leave the
+// last utterance unresolved. So is it if the computer slept for sleepLimit
+// since the start, if nobody can tell, or once samples are more than behindLimit
+// behind. No event follows any of these, but one can still be on its way when
+// the computer falls asleep.
+//
+// Time spent in emit counts as delay, and words that arrive meanwhile wait for
+// it. Time spent in t does not. A few short gaps can add up to the limit, since
+// samples that are lost look the same as ones that are late.
+func listenLive(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) error {
+	return run(ctx, r, t, emit, suspend.System)
+}
+
+// guard notices when words from a microphone can be too old to use. run asks
+// it before it uses samples or text, and again before each event, because the
+// callback for the one before can have taken long. Recorded input has none.
+type guard struct {
+	sleep   suspend.Watch
+	stalled chan struct{} // closed once a time limit for samples has passed
+	stall   error         // what that means
+	heard   time.Duration // all samples so far
+	began   time.Time     // when the first was recorded, going by whichever were the least late
+	err     error         // the first problem. It stays, so nothing follows an event that was held back
+}
+
+func (g *guard) check() error {
+	if g == nil {
+		return nil
+	}
+	if g.err == nil {
+		g.err = g.look()
+	}
+	return g.err
+}
+
+func (g *guard) look() error {
+	slept, err := g.sleep.Asleep()
+	if err != nil {
+		return sleepUnknown(err)
+	}
+	if slept >= sleepLimit {
+		return errSlept
+	}
+	select {
+	case <-g.stalled:
+		return g.stall
+	default:
+	}
+	if g.heard > 0 && time.Since(g.began)-g.heard > behindLimit {
+		return errBehind
+	}
+	return nil
+}
+
+// frame counts samples that are about to be used.
+func (g *guard) frame() {
+	g.heard += frameTime
+	if began := time.Now().Add(-g.heard); g.began.IsZero() || began.Before(g.began) {
+		g.began = began
+	}
+	g.stall = errStalled
+}
+
+func sleepUnknown(err error) error {
+	return fmt.Errorf("cannot tell whether the computer was asleep: %w", err)
+}
+
+// run listens to a microphone if it gets a clock, and to a recording if not.
+func run(ctx context.Context, r io.Reader, t Transcriber, emit func(Event), clock suspend.Clock) (err error) {
 	if t == nil {
 		return errors.New("no local transcriber")
 	}
@@ -128,6 +223,14 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 			err = ended
 		}
 	}()
+	var g *guard
+	if clock != nil {
+		sleep, err := suspend.Start(clock)
+		if err != nil {
+			return sleepUnknown(err)
+		}
+		g = &guard{sleep: sleep, stalled: make(chan struct{}), stall: errNoFirst}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	if w, ok := t.(warmer); ok {
 		var stop func()
@@ -135,7 +238,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 		defer stop()
 	}
 	l := &listener{ctx: ctx, t: t, results: make(chan result), emit: func(e Event) {
-		if caller.Err() == nil {
+		if g.check() == nil && caller.Err() == nil {
 			emit(e)
 		}
 	}}
@@ -148,12 +251,27 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 
 	// Two seconds of slack for a slow callback. Reading waits after that.
 	frames := make(chan []byte, 100)
+	// Time a live source where it is read. After a slow callback the loop below
+	// can find samples from after a gap, and would not know there was one.
+	var stalled <-chan struct{}
+	var stall func()
+	var watchdog *time.Timer
+	if g != nil {
+		stalled, stall = g.stalled, sync.OnceFunc(func() { close(g.stalled) })
+		watchdog = time.AfterFunc(firstLimit, stall)
+	}
 	var readErr error
 	go func() {
 		defer close(frames)
+		limit := firstLimit
 		for {
 			frame := make([]byte, frameBytes)
+			began := time.Now()
 			n, err := readFrame(r, frame)
+			if g != nil && (!watchdog.Stop() || time.Since(began) >= limit) {
+				stall() // what came after a gap does not count
+				return
+			}
 			if n == frameBytes { // a trailing partial frame is dropped
 				select {
 				case frames <- frame:
@@ -165,6 +283,10 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 				readErr = err
 				return
 			}
+			if g != nil {
+				limit = stallLimit
+				watchdog.Reset(limit)
+			}
 		}
 	}()
 
@@ -173,7 +295,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 		// overtake a transcript that became ready at the same moment.
 		var frame []byte
 		var ok, heard bool
-		var err error
+		var text *result
 		select {
 		case frame, ok = <-frames:
 			heard = true
@@ -182,24 +304,41 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (
 			case frame, ok = <-frames:
 				heard = true
 			case res := <-l.results:
-				err = l.result(res)
+				text = &res
+			case <-stalled:
 			case <-ctx.Done():
 			}
 		}
 		if caller.Err() != nil {
 			return caller.Err()
 		}
-		if err != nil {
+		if g != nil && ok {
+			g.frame()
+		}
+		// Chance decided above if several were ready, so look for a problem
+		// before using either.
+		if err := g.check(); err != nil {
 			return err
+		}
+		if text != nil {
+			if err := l.result(*text); err != nil {
+				return err
+			}
 		}
 		if heard && ok {
 			l.frame(frame)
 		} else if heard {
+			if g != nil && (readErr == io.EOF || readErr == io.ErrUnexpectedEOF) {
+				return errStalled
+			}
 			if readErr != io.EOF {
 				return readErr
 			}
 			frames = nil
 			l.finish()
+		}
+		if g != nil && g.err != nil {
+			return g.err // an event was held back
 		}
 		if frames == nil && l.u == nil {
 			return caller.Err() // emit may have held back the last event

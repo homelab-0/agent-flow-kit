@@ -18,14 +18,12 @@ import (
 
 const (
 	startLimit      = 5 * time.Second
-	stallLimit      = 2 * time.Second
 	transcribeLimit = 2 * time.Minute
 )
 
 var (
 	errLimit   = errors.New("recording limit reached")
 	errNoAudio = errors.New("the recorder delivered no audio. Check the default microphone")
-	errStalled = errors.New("the microphone stopped delivering audio. Check that it is still connected")
 	language   = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
 )
 
