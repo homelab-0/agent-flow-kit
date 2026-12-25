@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -626,6 +627,23 @@ func drawn(t *testing.T, text string) (approval, order string, whole bool) {
 	return m.View.Approval, m.Order, m.Whole
 }
 
+// stored checks the second version of a question that can be allowed.
+func stored(t *testing.T, in, want string) {
+	t.Helper()
+	approval, order, whole := drawn(t, in)
+	if order != want || !whole {
+		t.Errorf("%+q stored as %q, want %q (whole %v)", in, order, want, whole)
+	}
+	if normal := (View{Approval: in}).clean().Approval; approval != normal {
+		t.Errorf("%+q reads %+q, want %+q", in, approval, normal)
+	}
+	// Nothing is lost: the original can be read back.
+	back, err := strconv.Unquote(`"` + strings.NewReplacer(`"`, `\"`, "\\n\n", `\n`).Replace(order) + `"`)
+	if err != nil || back != in {
+		t.Errorf("%q reads back as %+q, want %+q (%v)", order, back, in, err)
+	}
+}
+
 // Each pair looks the same in its normal layout.
 func TestMixedDirectionTextIsAlsoShownAsStored(t *testing.T) {
 	for in, want := range map[string]string{
@@ -642,24 +660,243 @@ func TestMixedDirectionTextIsAlsoShownAsStored(t *testing.T) {
 		"\u05d0\u200f\u202e1":     `\u05d0\u200f\u202e1`,
 		"\u0663 < 5":              `\u0663 < 5`,
 		" \u0633 \u00e9 \u201c5 ": `\x20\u0633 \u00e9 \u201c5\x20`,
-		"\u05d0   b":              `\u05d0 \x20\x20b`,
+		"\u05d0   b":              `\u05d0\x20\x20\x20b`,
 		"\u05d0 " + `\x20b`:       `\u05d0 \\x20b`, // a space, then its code typed out
-		"  \u05d0 \n  b  ":        `\x20\x20\u05d0 \n` + "\n" + `\x20\x20b \x20`,
+		"  \u05d0 \n  b  ":        `\x20\x20\u05d0\x20\n` + "\n" + `\x20\x20b\x20\x20`,
+		"\u05d0  \n\nb":           `\u05d0\x20\x20\n` + "\n\\n\nb",
 		"\U0001e922 \U0001f600":   `\U0001e922 \U0001f600`,
 	} {
-		approval, order, whole := drawn(t, in)
-		if order != want || !whole {
-			t.Errorf("%+q stored as %q, want %q (whole %v)", in, order, want, whole)
-		}
-		if normal := (View{Approval: in}).clean().Approval; approval != normal {
-			t.Errorf("%+q reads %+q, want %+q", in, approval, normal)
-		}
-		// Nothing is lost: the original can be read back.
-		back, err := strconv.Unquote(`"` + strings.NewReplacer(`"`, `\"`, "\\n\n", `\n`).Replace(order) + `"`)
-		if err != nil || back != in {
-			t.Errorf("%q reads back as %+q, want %+q (%v)", order, back, in, err)
+		stored(t, in, want)
+	}
+}
+
+// Text in one direction needs it too when it has blanks that can go unnoticed.
+func TestUnseenBlanksAreAlsoShownAsStored(t *testing.T) {
+	word := strings.Repeat("w", 200)
+	for in, want := range map[string]string{
+		"Send to a ":                             `Send to a\x20`,
+		"Send to a  ":                            `Send to a\x20\x20`,
+		"Send to a" + strings.Repeat(" ", 300):   "Send to a" + strings.Repeat(`\x20`, 300),
+		" Send to a":                             `\x20Send to a`,
+		"Send  to a":                             `Send\x20\x20to a`,
+		"Send " + word:                           "", // one space, wrapped or not
+		"Send  " + word + " a":                   `Send\x20\x20` + word + " a",
+		"Send" + strings.Repeat(" ", 300) + word: "Send" + strings.Repeat(`\x20`, 300) + word,
+
+		"a\nb":     "",
+		"a\n\nb":   "",
+		"a \nb":    `a\x20\n` + "\nb",
+		"a  \nb":   `a\x20\x20\n` + "\nb", // every one: a line can be full at a
+		"a\n b":    `a\n` + "\n" + `\x20b`,
+		"a\n \nb":  `a\n` + "\n" + `\x20\n` + "\nb",
+		"\na":      `\n` + "\na",
+		"a\n":      `a\n` + "\n",
+		"a\r\n":    `a\r\n` + "\n",
+		"a \n\n ":  `a\x20\n` + "\n\\n\n" + `\x20`,
+		"\n \n a ": `\n` + "\n" + `\x20\n` + "\n" + `\x20a\x20`,
+
+		// Codes typed out keep their doubled backslash.
+		`a\x20`:                             "",
+		`a\x20 `:                            `a\\x20\x20`,
+		`a \x20`:                            "",
+		`a  \x20`:                           `a\x20\x20\\x20`,
+		`a\  b`:                             `a\\\x20\x20b`,
+		`a\n` + "\n":                        `a\\n\n` + "\n",
+		"\"a\" <b>\t ":                      `"a" <b>\t\x20`,
+		"caf\u00e9 \U0001f600\u200b\u00a0 ": `caf\u00e9 \U0001f600\u200b\u00a0\x20`,
+	} {
+		if want != "" {
+			stored(t, in, want)
+		} else if _, order, whole := drawn(t, in); order != "" || !whole {
+			t.Errorf("%+q also shown as %q (whole %v)", in, order, whole)
 		}
 	}
+	// There is nothing to ask, so nothing to show.
+	for _, in := range []string{" ", "  ", "\n", " \n ", strings.Repeat(" ", maxAsk)} {
+		if approval, order, whole := drawn(t, in); approval != "" || order != "" || whole {
+			t.Errorf("%+q reads %q and %q (whole %v)", in, approval, order, whole)
+		}
+	}
+}
+
+// joined leaves out each single space between words. A full line may hide
+// those, but no others.
+func joined(s string) string {
+	var out strings.Builder
+	for i, r := range s {
+		if r != ' ' || i == 0 || i == len(s)-1 || strings.ContainsAny(s[i-1:i]+s[i+1:i+2], " \n") {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+// A word can fill its line, which then breaks right after it. A space written
+// there is not drawn, whether a letter or a code comes next.
+func TestFullLinesHideNoSpacesOfARun(t *testing.T) {
+	word := strings.Repeat("w", 200)
+	for _, around := range [][2]string{
+		{word, ""}, {"", word}, {word, "b"}, {word, "\nb"}, {"b\n", word}, {"b\n", "\n" + word}, {word + "\n", ""},
+		{"\u05d0", ""}, {"", "\u05d0"}, {"\u05d0", "b"}, {"1", "\u05d0"}, {"\u05d0", "\nb"}, {"b\n", "\u05d0"},
+		{word, `\x20`}, {`\x20`, word}, {`\x20`, ""}, {"", `\x20`}, {`\`, ""}, {word, "\t"}, {"\u05d0", `\x20`},
+	} {
+		seen := map[string]string{}
+		for _, n := range []int{0, 1, 2, 3, 4, 300, 301, maxAsk - 250} {
+			in := around[0] + strings.Repeat(" ", n) + around[1]
+			_, order, whole := drawn(t, in)
+			if !whole {
+				t.Errorf("%d spaces between %+q cannot be allowed", n, around)
+			}
+			if n > 1 && strings.Count(strings.ReplaceAll(order, `\\`, ""), `\x20`) != n {
+				t.Errorf("%d spaces between %+q stored as %.300q", n, around, order)
+			}
+			picture := strings.NewReplacer(" ", "", "\n", "").Replace(order)
+			if order == "" {
+				picture = "shown once"
+			}
+			if other, ok := seen[picture]; ok && other != joined(in) {
+				t.Errorf("%d and fewer spaces between %+q can both look like %.300q", n, around, picture)
+			}
+			seen[picture] = joined(in)
+		}
+	}
+	// The same line by line, as wide as the word.
+	lines := func(text string) string {
+		_, order, _ := drawn(t, text)
+		rest, ok := strings.CutPrefix(order, word)
+		if !ok {
+			t.Fatalf("stored as %q", order)
+		}
+		return word + "\n" + strings.TrimLeft(rest, " ")
+	}
+	if one, two := lines(word+" "), lines(word+"  "); one == two {
+		t.Errorf("one and two spaces at the end are both drawn as %q", one)
+	}
+}
+
+// Every short text looks different from all others, even if a wrap hides the
+// spaces around it. Only then is the second version left out. If a line can
+// also break inside a word, only a single space between words can be missed.
+func TestNoTwoShortQuestionsLookTheSame(t *testing.T) {
+	unseen := regexp.MustCompile(`^[ \n]|[ \n]$|  | \n|\n |` + "\u05d0")
+	seen := map[string]string{}
+	full := map[string]string{}
+	var try func(in string, parts int)
+	try = func(in string, parts int) {
+		approval, order, whole := drawn(t, in)
+		switch {
+		case strings.Trim(in, " \n") == "":
+			if order != "" || whole {
+				t.Errorf("%+q stored as %q (whole %v)", in, order, whole)
+			}
+		case !whole || (order != "") != unseen.MatchString(in):
+			t.Errorf("%+q stored as %q (whole %v)", in, order, whole)
+		default:
+			picture := "stored: " + strings.Join(strings.Fields(order), " ")
+			if order == "" { // its line breaks are where they seem to be
+				picture = strings.Join(strings.Fields(strings.ReplaceAll(approval, "\n", " \u21b5 ")), " ")
+			} else {
+				stored(t, in, order)
+			}
+			if other, ok := seen[picture]; ok {
+				t.Errorf("%+q and %+q can both look like %q", other, in, picture)
+			}
+			seen[picture] = in
+
+			picture = "stored: " + strings.NewReplacer(" ", "", "\n", "").Replace(order)
+			if order == "" {
+				picture = strings.ReplaceAll(approval, " ", "")
+			}
+			if other, ok := full[picture]; ok && other != joined(in) {
+				t.Errorf("%+q and %+q can both look like %q on full lines", other, in, picture)
+			}
+			full[picture] = joined(in)
+		}
+		if parts > 0 {
+			for _, part := range []string{"a", " ", "\n", "\u05d0", `\x20`, `\n`} {
+				try(in+part, parts-1)
+			}
+		}
+	}
+	try("", 5)
+}
+
+func TestLongRunsOfBlanks(t *testing.T) {
+	const code = `\x20`
+	for _, tc := range []struct {
+		in, order string
+		whole     bool
+	}{
+		{"a" + strings.Repeat(" ", maxAsk-1), "a" + strings.Repeat(code, maxAsk-1), true},
+		{"a" + strings.Repeat(" ", maxAsk), "a" + strings.Repeat(code, maxAsk-1) + `\u2026`, false},
+		{strings.Repeat(" ", maxAsk-1) + "a", strings.Repeat(code, maxAsk-1) + "a", true},
+		{strings.Repeat(" ", maxAsk) + "a", strings.Repeat(code, maxAsk) + `\u2026`, false},
+		{"a" + strings.Repeat(" ", maxAsk-2) + "b", "a" + strings.Repeat(code, maxAsk-2) + "b", true},
+		{"a" + strings.Repeat(" ", maxAsk-1) + "b", "a" + strings.Repeat(code, maxAsk-1) + `\u2026`, false},
+		{"a" + strings.Repeat(" ", maxAsk-3) + "\nb", "a" + strings.Repeat(code, maxAsk-3) + "\\n\nb", true},
+		{"a" + strings.Repeat("\n", maxAsk-1), "a" + strings.Repeat("\\n\n", maxAsk-1), true},
+		// Cut, so these end in an ellipsis and not in blanks.
+		{"a" + strings.Repeat("\n", maxAsk), "", false},
+		{strings.Repeat(" ", maxAsk+1), strings.Repeat(code, maxAsk) + `\u2026`, false},
+	} {
+		if _, order, whole := drawn(t, tc.in); order != tc.order || whole != tc.whole {
+			t.Errorf("%d characters from %+q: whole %v and %d characters stored, want %v and %d",
+				len(tc.in), tc.in[:2], whole, len(order), tc.whole, len(tc.order))
+		}
+	}
+}
+
+// Blanks can't make a message longer than right-to-left letters already could.
+func TestBlanksKeepTheLargestMessage(t *testing.T) {
+	size := func(text string) int {
+		var q question
+		v := View{ApprovalID: 1, Approval: text}
+		q.set(v)
+		b, err := json.Marshal(q.message(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(b)
+	}
+	empty, largest := size(""), size(strings.Repeat("\U0001e922", maxAsk+1))
+	// 4 bytes and an 11 byte code for each letter, then the ellipsis.
+	if want := empty + 15*maxAsk + len("\u2026"+`\\u2026`); largest > want {
+		t.Errorf("%d bytes, want at most %d", largest, want)
+	}
+	for _, part := range []string{" ", "\n", " \n", "<", `\`, "\u00e9", "\u200b", "\U0001f600", "\U000e0001"} {
+		for _, n := range []int{maxAsk / 10, maxAsk - 1, maxAsk + 1} {
+			for _, text := range []string{" a" + strings.Repeat(part, n), "a" + strings.Repeat(part, n) + " "} {
+				if got := size(text); got > largest {
+					t.Errorf("%d times %+q: %d bytes, want at most %d", n, part, got, largest)
+				}
+			}
+		}
+	}
+}
+
+// The second version never changes what counts as an answer.
+func TestBlanksAreStillPartOfTheQuestion(t *testing.T) {
+	w := connect(t)
+	line, m := w.deliver(t, View{ApprovalID: 1, Approval: "Send to a "})
+	if !m.Whole || m.View.Approval != "Send to a " || !strings.HasSuffix(line, `},"ask":1,"whole":true,"order":"Send to a\\x20"}`+"\n") {
+		t.Errorf("sent as %s", line)
+	}
+	w.press(t, "allow 1,allow 1", "allow 1")
+
+	if _, m = w.deliver(t, View{ApprovalID: 2, Approval: "Send to a"}); !m.Whole || m.Order != "" {
+		t.Errorf("%+v", m)
+	}
+	// One more space is another question, so it can't be allowed under this ID.
+	if _, m = w.deliver(t, View{ApprovalID: 2, Approval: "Send to a "}); m.Whole || m.Order != `Send to a\x20` {
+		t.Errorf("%+v", m)
+	}
+	w.press(t, "allow 2,decline 2", "decline 2")
+
+	long := "Send to a" + strings.Repeat(" ", maxAsk)
+	if _, m = w.deliver(t, View{ApprovalID: 3, Approval: long}); m.Whole || !strings.HasSuffix(m.Order, `\x20\u2026`) {
+		t.Errorf("too long: whole %v, %d characters", m.Whole, len(m.Order))
+	}
+	w.press(t, "allow 3,decline 3", "decline 3")
 }
 
 // Spaces where a line wraps are not drawn, so their number can't be seen.
@@ -687,7 +924,7 @@ func TestStoredOrderShowsHowManySpaces(t *testing.T) {
 	}
 	// A space counts once towards the limit, however it is written.
 	for n, fits := range map[int]bool{maxAsk - 2: true, maxAsk - 1: false} {
-		if _, order, whole := drawn(t, "\u05d0"+strings.Repeat(" ", n)+"b"); whole != fits || strings.Count(order, `\x20`) != maxAsk-3 && fits {
+		if _, order, whole := drawn(t, "\u05d0"+strings.Repeat(" ", n)+"b"); whole != fits || strings.Count(order, `\x20`) != maxAsk-2 && fits {
 			t.Errorf("%d spaces: whole %v, %d codes", n, whole, strings.Count(order, `\x20`))
 		}
 	}
