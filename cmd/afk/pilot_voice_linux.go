@@ -29,7 +29,7 @@ func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 		return 1
 	}
 	// Voice runs as a standalone CLI. Suppress ordinary core files here
-	// and in both helpers. Privileged crash collectors can ignore this.
+	// and in the helpers. Privileged crash collectors can ignore this.
 	var original unix.Rlimit
 	if unix.Getrlimit(unix.RLIMIT_CORE, &original) != nil ||
 		unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Max: original.Max}) != nil {
@@ -174,10 +174,10 @@ func voiceSession(ctx, prompt context.Context, tty *writerTerminal, recorder voi
 		tty.message(ctx, s)
 	}
 	if !tty.confirm(prompt, fmt.Sprintf("Pilot · Voice · one recording, transcribed on this computer\n"+
-		"Recorder     %q\nTranscriber  %q\nModel        %q\n"+
+		"Mic finder   %q\nRecorder     %q\nTranscriber  %q\nModel        %q\n"+
 		"The default microphone opens for up to %d seconds. AFK uploads and saves nothing.\n"+
 		"The transcript stays in terminal scrollback.",
-		recorder.Path, whisper.Path, whisper.Model, int(voice.MaxDuration/time.Second)), "record", "") {
+		recorder.ListerPath(), recorder.Path, whisper.Path, whisper.Model, int(voice.MaxDuration/time.Second)), "record", "") {
 		report("Cancelled. The microphone was not opened.")
 		return 0
 	}

@@ -9,6 +9,7 @@ For a back-and-forth conversation, use [`afk pilot talk`](pilot.md#talk-in-a-lin
 - **whisper.cpp**, with its `whisper-cli` program on your `PATH`. Pass `--whisper FILE` if it lives elsewhere.
 - **A whisper.cpp model file** you downloaded yourself.
 - **`pw-record` with `--raw` support**, for the microphone. It comes with PipeWire. Releases such as 1.0 and 1.2 lack this option and 1.4 has it. File input doesn't need it.
+- **`pw-dump`**, also from PipeWire, for the microphone. AFK uses it to find your default microphone and won't record without it.
 
 AFK doesn't install or download any of these.
 
@@ -53,13 +54,17 @@ Or start **Transcribe speech** in the status panel and enter `bench`, `scores` o
 afk pilot voice
 ```
 
-1. Enter the path to the model, for example `~/models/ggml-tiny.en-q5_1.bin`. You can skip this question with `afk pilot voice --model ~/models/ggml-tiny.en-q5_1.bin`. Check the recorder, transcriber and model shown. Type the four digits to open the microphone. Press Enter instead to cancel. The code is new each time.
+1. Enter the path to the model, for example `~/models/ggml-tiny.en-q5_1.bin`. You can skip this question with `afk pilot voice --model ~/models/ggml-tiny.en-q5_1.bin`. Check the mic finder (`pw-dump`), recorder, transcriber and model shown. AFK runs none of these programs until you approve. Type the four digits to open the microphone. Press Enter instead to cancel. The code is new each time.
 2. Wait for **● RECORDING**, then speak. Press Enter to finish. Recording stops by itself after 30 seconds and what you said so far is transcribed.
 3. Read the transcript. Copy the parts you want.
 
 Ctrl+C or Ctrl+Z cancels at any point and discards the recording. Entering text and pressing Enter while recording also discards it. Typing without pressing Enter does not cancel automatic transcription at the time limit. **○ Microphone off** appears once the recorder has exited. Use a terminal with standard line input and signal keys.
 
-The recorder uses your default PipeWire source. Recording needs a real terminal for input and output, so the transcript can't be piped straight into another command.
+AFK looks up your default microphone when recording starts, and asks PipeWire to record that one only. Changing the default while you speak doesn't move the recording, and AFK doesn't switch to another microphone. If the recorder stops by itself, for example because the microphone was unplugged, you get an error and what you said is discarded.
+
+Recording doesn't start if there is no default microphone, if the default is a speaker's monitor or a device that is input and output in one, or if AFK can't tell which source is meant, for example because two have the same name. Choose a microphone in your sound settings. AFK ignores `PIPEWIRE_NODE`.
+
+Recording needs a real terminal for input and output, so the transcript can't be piped straight into another command.
 
 ## Transcribe a file
 
@@ -81,11 +86,13 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 
 ## Privacy and limits
 
-- AFK opens no network connection for voice and calls no provider. It starts `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
+- AFK opens no network connection for voice and calls no provider. It starts `pw-dump`, `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
 - On Linux, AFK holds open the selected helpers and model before asking to record. Replacing a path or retargeting a symlink cannot switch them during capture. Use trusted files and directories. This does not prevent changes to the contents of an open file or its dependencies.
-- AFK passes audio to whisper.cpp through an anonymous memory file and sets the soft core file size limit to zero for the command and both helpers. AFK writes no recording to disk. System swap and privileged crash collectors can still retain memory.
+- PipeWire and its session manager carry out the choice of microphone, so AFK depends on them and on your PipeWire configuration. A virtual microphone can itself carry sound from your speakers or apps, and AFK can't tell.
+- If the microphone is lost but the recorder keeps running, AFK may not notice. You can then get only the part recorded until that point, so check that the transcript is complete.
+- AFK passes audio to whisper.cpp through an anonymous memory file and sets the soft core file size limit to zero for the command and its helpers. AFK writes no recording to disk. System swap and privileged crash collectors can still retain memory.
 - AFK keeps no transcript or history. The text does stay in your terminal's scrollback.
-- Both programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.
+- These programs are stopped when you cancel or a limit passes. If AFK itself is killed, the kernel stops the program it started. A program that deliberately detaches itself could escape this. Suspending AFK externally with SIGSTOP pauses its timers and can leave the microphone open until AFK resumes. Use Ctrl+C to cancel.
 - AFK asks whisper.cpp not to use a GPU (`--no-gpu`). Transcription stops after two minutes.
 - Speech models mishear and can invent words. AFK removes terminal control and hidden formatting characters and rejects annotation-only results such as `(cough)`. This can suppress speech written entirely in parentheses, brackets or asterisks. Check names, numbers and commands before you use them.
 
@@ -96,8 +103,12 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 | `whisper-cli not found` | Install whisper.cpp or pass `--whisper` |
 | `the model is not a readable file` | Check the path given to `--model` |
 | `whisper-cli failed` | Run `whisper-cli` yourself with the same model. An old build may not read a newer model |
-| `pw-record not found` or `stopped early` | Check that PipeWire is running, a microphone is connected and `pw-record --help` lists `--raw` |
-| `the recorder delivered no audio` | Choose a default microphone in your sound settings |
+| `pw-record not found` or `pw-dump not found` | Install PipeWire's command-line tools |
+| `could not list microphones` | Check that PipeWire is running |
+| `no default microphone` | Connect a microphone or choose one in your sound settings. A speaker's monitor doesn't count |
+| `cannot tell which microphone is the default` | Choose another microphone, or rename one of the sources that share a name |
+| `stopped early` | Check that the microphone is still connected and `pw-record --help` lists `--raw`. Record again |
+| `the recorder delivered no audio` | Check the default microphone in your sound settings |
 | `no speech recognized` | Check that the microphone isn't muted, then speak closer to it |
 
 If your desktop already has dictation that types into text fields, you can use it in the Pilot browser panel. It is separate software. AFK doesn't start, configure or check it.

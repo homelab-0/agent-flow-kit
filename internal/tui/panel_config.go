@@ -63,7 +63,7 @@ var cfgKnown = map[string]cfgMeta{
 	PilotInspectKey:                    {"Web UI", "Inspect a Linux window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
 	PilotStopTestKey:                   {"Web UI", "Test Pilot Stop", "Try one global shortcut in a Linux test session. The desktop may remember the binding. No app actions or model calls."},
 	PilotTalkKey:                       {"Web UI", "Talk with Pilot", "Start a terminal conversation. Type or choose /voice. Microphone and readback start off. Review each send."},
-	PilotVoiceKey:                      {"Web UI", "Transcribe speech", "Enter bench to compare local English speech models or auto to use the winner. Recording needs approval, pw-record and whisper-cli."},
+	PilotVoiceKey:                      {"Web UI", "Transcribe speech", "Enter bench to compare local English speech models or auto to use the winner. Recording needs your approval, pw-dump, pw-record and whisper-cli."},
 	PilotWriterKey:                     {"Web UI", "Insert a note in Writer", "Use a temporary LibreOffice document on Wayland. Press Enter at model selection to skip all model calls. Nothing is saved."},
 	PilotComposeKey:                    {"Web UI", "Draft a note for Writer", "Type auto for one reviewed AFK request or an Ollama tag for local drafting. Uses temporary LibreOffice on Wayland."},
 	"pilot.open":                       {"Web UI", "Open AFK Pilot", "Ask for a text answer in a separate browser window. Use Float in supported browsers to keep Pilot above your desktop. No microphone or screen access."},

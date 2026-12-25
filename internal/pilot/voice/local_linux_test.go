@@ -84,13 +84,23 @@ func alive(pid int) bool {
 
 const loud = "head -c 32000 /dev/zero | tr '\\0' a\n"
 
+// stubRecorder finds the stand-in at path as AFK would. Its default microphone
+// is headset, unless the test wrote a pw-dump of its own beside it.
 func stubRecorder(t *testing.T, path string, limit time.Duration) Recorder {
 	t.Helper()
-	f, err := pinExecutable(path)
-	if err != nil {
+	dir := filepath.Dir(path)
+	if !exists(dir + "/pw-dump") {
+		stubGraph(t, dir, "headset")
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := voicetest.Check(deniedDir, path, dir+"/pw-dump"); err != nil {
 		t.Fatal(err)
 	}
-	r := Recorder{Path: path, binary: f, limit: limit}
+	r, err := FindRecorder()
+	if err != nil || r.Path != path {
+		t.Fatal(r.Path, err)
+	}
+	r.limit = limit
 	t.Cleanup(r.Close)
 	return r
 }
@@ -99,6 +109,7 @@ func TestRecord(t *testing.T) {
 	dir := t.TempDir()
 	pids := filepath.Join(dir, "pids")
 	t.Setenv("ANTHROPIC_API_KEY", "secret")
+	t.Setenv("PIPEWIRE_NODE", "laptop")
 	// A child process shows that the whole group goes away.
 	wait := "sleep 60 & echo $$ $! > " + pids + "\n"
 	for _, tc := range []struct {
@@ -148,7 +159,8 @@ func TestRecord(t *testing.T) {
 			gone(t, pids)
 			env, _ := os.ReadFile(dir + "/env")
 			args, _ := os.ReadFile(dir + "/args")
-			if bytes.Contains(env, []byte("secret")) || string(args) != "--raw --rate 16000 --channels 1 --format s16 -\n" {
+			if bytes.Contains(env, []byte("secret")) || bytes.Contains(env, []byte("PIPEWIRE_NODE")) ||
+				string(args) != "--raw --rate 16000 --channels 1 --format s16 --target headset --properties "+pinned+" -\n" {
 				t.Errorf("%s%s", env, args)
 			}
 		})
@@ -291,6 +303,10 @@ func TestUnavailable(t *testing.T) {
 	if _, err := FindRecorder(); err == nil {
 		t.Error("found a recorder")
 	}
+	script(t, dir, "pw-record", "exit 1")
+	if _, err := FindRecorder(); err == nil || !strings.Contains(err.Error(), "pw-dump not found") {
+		t.Error("recorder without a device list", err)
+	}
 	m := model(t, dir)
 	if _, err := NewWhisper("", m, "en"); err == nil {
 		t.Error("found whisper-cli")
@@ -332,6 +348,7 @@ func TestRecorderDiesWithParent(t *testing.T) {
 		os.Exit(0)
 	}
 	dir := t.TempDir()
+	stubGraph(t, dir, "headset")
 	script(t, dir, "pw-record", "echo $$ > "+dir+"/tmp; mv "+dir+"/tmp "+dir+"/pids; echo aa; exec sleep 60\n")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRecorderDiesWithParent$")
 	cmd.Env = append(os.Environ(), "AFK_TEST_VOICE_PARENT="+dir)
