@@ -1,0 +1,544 @@
+package companion
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unicode"
+)
+
+// pair is a private connection that has no path and no other process.
+func pair(t *testing.T) (ours, panel *net.UnixConn) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ends [2]*net.UnixConn
+	for i, fd := range fds {
+		f := os.NewFile(uintptr(fd), "panel")
+		c, err := net.FileConn(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		ends[i] = c.(*net.UnixConn)
+	}
+	return ends[0], ends[1]
+}
+
+// wire joins the real writer and reader to a panel played by the test. The
+// test is also their caller, so it decides when a view is handed over.
+type wire struct {
+	asked   question
+	out     chan message
+	actions chan string
+	shown   chan struct{}
+	wrote   chan error // the writer's result
+	read    chan error // the reader's result
+	cancel  context.CancelFunc
+	ours    *net.UnixConn
+	panel   *net.UnixConn
+	lines   *bufio.Reader
+}
+
+func connect(t *testing.T) *wire {
+	t.Helper()
+	w := &wire{out: make(chan message), actions: make(chan string, 100), shown: make(chan struct{}),
+		wrote: make(chan error, 1), read: make(chan error, 1)}
+	w.ours, w.panel = pair(t)
+	w.lines = bufio.NewReader(w.panel)
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		w.wrote <- writeViews(ctx, w.ours, map[string]frame{"rest": {Src: "x", Z: 1, BangX: -1}}, w.out)
+	})
+	workers.Go(func() { w.read <- readActions(ctx, w.ours, w.shown, &w.asked, func(a string) { w.actions <- a }) })
+	t.Cleanup(func() {
+		cancel()
+		w.ours.Close()
+		w.panel.Close()
+		workers.Wait()
+	})
+	if got := w.receive(t); got != `{"frames":{"rest":{"src":"x","z":1,"bang":-1}}}`+"\n" {
+		t.Fatalf("sprites sent as %q", got)
+	}
+	return w
+}
+
+// receive waits until the panel has the next whole message.
+func (w *wire) receive(t *testing.T) string {
+	t.Helper()
+	_ = w.panel.SetReadDeadline(time.Now().Add(5 * time.Second))
+	line, err := w.lines.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func (w *wire) hand(t *testing.T, m message) {
+	t.Helper()
+	select {
+	case w.out <- m:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the writer takes no views")
+	}
+}
+
+func (w *wire) deliver(t *testing.T, v View) (line string, m message) {
+	t.Helper()
+	w.asked.set(v)
+	w.hand(t, w.asked.message(v))
+	line = w.receive(t)
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
+	return line, m
+}
+
+// press sends words and then Stop, which shows that they arrived. Only the
+// wanted ones may come before it.
+func (w *wire) press(t *testing.T, words string, want ...string) {
+	t.Helper()
+	if _, err := fmt.Fprint(w.panel, strings.ReplaceAll(words, ",", "\n")+"\nstop\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range append(want, "stop") {
+		select {
+		case got := <-w.actions:
+			if got != next {
+				t.Fatalf("action %q, want %q", got, next)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %q action", next)
+		}
+	}
+}
+
+// result waits for the writer or the reader to return.
+func result(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return")
+		return nil
+	}
+}
+
+func TestOnlyKnownWordsAreActions(t *testing.T) {
+	w := connect(t)
+	w.press(t, "start,rm -rf,START,mute,unmute,quit now,stop now,,allow,decline,allow 1,end,quit", "start", "mute", "unmute", "end", "quit")
+}
+
+func TestShownIsReportedOnce(t *testing.T) {
+	w := connect(t)
+	select {
+	case <-w.shown:
+		t.Fatal("shown before the panel said so")
+	default:
+	}
+	w.press(t, "SHOWN,shown now")
+	w.press(t, "shown,shown", "shown")
+	select {
+	case <-w.shown:
+	default:
+		t.Fatal("the channel is still open")
+	}
+
+	// Without a channel nobody is waiting for it.
+	ours, panel := pair(t)
+	fmt.Fprint(panel, "shown\nstop\n")
+	panel.Close()
+	var got []string
+	err := readActions(context.Background(), ours, nil, new(question), func(a string) { got = append(got, a) })
+	if err == nil || !slices.Equal(got, []string{"stop"}) {
+		t.Fatalf("%q, %v", got, err)
+	}
+}
+
+// The panel presses Allow whatever it was told, as a broken one might.
+func TestUnusableQuestionsAreNeverAllowed(t *testing.T) {
+	w := connect(t)
+	id := 0
+	for name, text := range map[string]string{
+		"spaces":     "  \n ",
+		"hidden":     "\u200b\t\u3164",
+		"blank":      "\U0001d159",
+		"invalid":    "rm a\xffb",
+		"cut":        strings.Repeat("a", maxAsk+1),
+		"cut escape": strings.Repeat("a", maxAsk-1) + `\`,
+	} {
+		id++
+		t.Log(name)
+		if _, m := w.deliver(t, View{ApprovalID: id, Approval: text}); m.Whole {
+			t.Error("the panel was told that it can be allowed")
+		}
+		w.press(t, fmt.Sprintf("allow %d,decline %[1]d,allow %[1]d,decline %[1]d", id), "decline "+strconv.Itoa(id))
+	}
+	// No question, with and without an ID, and IDs that are not positive.
+	for _, v := range []View{{ApprovalID: 50}, {}, {ApprovalID: -1, Approval: "send"}, {Approval: "send"}} {
+		if _, m := w.deliver(t, v); m.Whole {
+			t.Errorf("%+v can be allowed", v)
+		}
+		w.press(t, fmt.Sprintf("allow %d,decline %[1]d", v.ApprovalID))
+	}
+	// None of it stands in the way of a good one.
+	w.deliver(t, View{ApprovalID: 51, Approval: "send"})
+	w.press(t, "allow 51", "allow 51")
+}
+
+func TestDamagedAnswersAreRefused(t *testing.T) {
+	w := connect(t)
+	w.deliver(t, View{ApprovalID: 7, Approval: "send"})
+	w.press(t, "allow 07,allow +7,allow  7,allow 7 7,allow 7 ,allow -7,allow 0,allow 6,allow 8,allow 7x,allow \u0667,ALLOW 7,Allow 7,"+
+		"allow7, allow 7,allow 18446744073709551623,stop 7,decline 07,allow,allow ,allow\t7,allow 7\x00,al\x00low 7")
+	w.press(t, "allow 7", "allow 7")
+
+	// A line that is too long ends the reader, whatever follows it.
+	fmt.Fprint(w.panel, strings.Repeat("a", 64)+"\nstop\n")
+	if err := result(t, w.read); err == nil || len(w.actions) != 0 {
+		t.Fatalf("%v, %d actions", err, len(w.actions))
+	}
+}
+
+// An answer is for the words that were there when its ID was new, whether or
+// not the views before were drawn.
+func TestAnswerIsForTheFirstText(t *testing.T) {
+	a, b := View{ApprovalID: 1, Approval: "send A"}, View{ApprovalID: 1, Approval: "send B"}
+	for name, views := range map[string][]View{
+		"changed":    {a, b},
+		"back again": {a, b, a},
+		"look-alike": {{ApprovalID: 1, Approval: "a\xffb"}, {ApprovalID: 1, Approval: "a\ufffdb"}},
+		"used again": {a, {}, b},
+		"repeated":   {a, {}, a},
+		"older":      {{ApprovalID: 2, Approval: "send A"}, b},
+	} {
+		for _, draw := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/%v", name, draw), func(t *testing.T) {
+				w := connect(t)
+				last := len(views) - 1
+				for _, v := range views[:last] {
+					if draw {
+						w.deliver(t, v)
+					} else {
+						w.asked.set(v)
+					}
+				}
+				if _, m := w.deliver(t, views[last]); m.Whole {
+					t.Error("the panel was told that it can be allowed")
+				}
+				w.press(t, "allow 1,decline 1,allow 1", "decline 1")
+				w.deliver(t, View{ApprovalID: 3, Approval: "send B"})
+				w.press(t, "allow 3", "allow 3")
+			})
+		}
+	}
+}
+
+// The text is made displayable once on its way, however often it is sent.
+func TestDeliverySpellsOutTheApprovalOnce(t *testing.T) {
+	w := connect(t)
+	for _, level := range []float64{.1, .2} {
+		line, m := w.deliver(t, View{ApprovalID: 1, Approval: ` rm a\ b` + "\t\u05d0 ", Active: true, Level: level})
+		if want := ` rm a\\ b\t` + "\u05d0 "; m.View.Approval != want || m.View.Level != level {
+			t.Errorf("%+v, want %q", m, want)
+		}
+		if !strings.HasPrefix(line, `{"view":{"state":"Ready",`) ||
+			!strings.HasSuffix(line, `},"ask":1,"whole":true,"order":"\\x20rm a\\\\ b\\t\\u05d0\\x20"}`+"\n") {
+			t.Errorf("sent as %s", line)
+		}
+	}
+	w.press(t, "allow 1", "allow 1")
+}
+
+// step passes on one view and then presses words, of which only want counts.
+type step struct {
+	draw        bool // hand the view to the writer too
+	view        View
+	words, want string
+}
+
+func TestAnswersFollowDelivery(t *testing.T) {
+	one, two, three := View{ApprovalID: 1, Approval: "send A"}, View{ApprovalID: 2, Approval: "send B"}, View{ApprovalID: 3, Approval: "send B"}
+	none, first, other := View{ApprovalID: 5}, View{ApprovalID: 5, Approval: "send A"}, View{ApprovalID: 5, Approval: "send B"}
+	const every = "allow 1,decline 1,allow 2,decline 2,allow 3,decline 3"
+	const both = "allow 5,decline 5"
+	for name, steps := range map[string][]step{
+		"first":         {{false, one, every, ""}, {true, one, "allow 1", "allow 1"}},
+		"next allowed":  {{true, one, "", ""}, {false, two, every, ""}, {true, two, "allow 1,decline 1,allow 2", "allow 2"}},
+		"next declined": {{true, one, "", ""}, {false, two, every, ""}, {true, two, "allow 1,decline 1,decline 2", "decline 2"}},
+		"never drawn": {{true, one, "", ""}, {false, two, "", ""}, {false, View{}, "", ""}, {false, three, every, ""},
+			{true, three, "allow 1,allow 2,allow 3", "allow 3"}},
+		"one answer each": {{true, one, "allow 0,allow 1,allow 1,decline 1", "allow 1"}, {true, two, "allow 1,decline 1,decline 2,allow 2,decline 2", "decline 2"},
+			{true, three, "allow 2,allow 3", "allow 3"}}, // the same words are a new question under a new ID
+		"answered, then a new level": {{true, one, "allow 1", "allow 1"}, {true, one, every, ""}},
+
+		// A changed question can be declined, but only while there is one to see.
+		"text after empty": {{true, none, both, ""}, {false, first, both, ""}, {true, first, both, "decline 5"}},
+		"new text":         {{true, first, "", ""}, {false, other, "allow 5", ""}, {true, other, both, "decline 5"}},
+		"taken away": {{true, first, "", ""}, {false, none, both, ""}, {true, none, "", ""}, {false, first, both, ""},
+			{true, first, both, "decline 5"}},
+		"used again": {{true, first, "", ""}, {false, View{}, "", ""}, {false, other, both, ""}, {true, other, both, "decline 5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := connect(t)
+			for _, s := range steps {
+				if s.draw {
+					w.deliver(t, s.view)
+				} else {
+					w.asked.set(s.view)
+				}
+				if s.want == "" {
+					w.press(t, s.words)
+				} else {
+					w.press(t, s.words, s.want)
+				}
+			}
+		})
+	}
+	t.Run("overtaken", func(t *testing.T) {
+		w := connect(t)
+		w.asked.set(one)
+		late := w.asked.message(one)
+		w.asked.set(two)
+		w.hand(t, late)
+		w.receive(t)
+		w.press(t, every)
+		w.deliver(t, two)
+		w.press(t, "allow 2", "allow 2")
+	})
+}
+
+// stick hands over a view that is more than the socket holds, and returns
+// once the writer is in the middle of it.
+func (w *wire) stick(t *testing.T, v View) {
+	t.Helper()
+	w.asked.set(v)
+	m := w.asked.message(v)
+	m.View.Detail = strings.Repeat("x", 4<<20)
+	w.hand(t, m)
+	if _, err := w.lines.Peek(1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A panel that stops reading holds up the writer, never the buttons.
+func TestStuckDeliveryNeverHoldsUpActions(t *testing.T) {
+	w := connect(t)
+	two := View{ApprovalID: 2, Approval: "send B"}
+	w.stick(t, View{ApprovalID: 1, Approval: "send A"})
+	// A quick panel can answer before the writer is back from its write.
+	w.press(t, "allow 1", "allow 1")
+	w.asked.set(two)
+	w.press(t, "allow 2,decline 2")
+	select {
+	case err := <-w.wrote:
+		t.Fatalf("the writer was not stuck: %v", err)
+	default:
+	}
+	w.receive(t)
+	w.deliver(t, two)
+	w.press(t, "allow 2", "allow 2")
+}
+
+func TestClosingFreesAStuckWriter(t *testing.T) {
+	w := connect(t)
+	began := time.Now()
+	w.stick(t, View{})
+	w.cancel()
+	w.ours.Close()
+	if err := result(t, w.wrote); err == nil {
+		t.Error("the view was cut off without an error")
+	}
+	if err := result(t, w.read); err == nil {
+		t.Error("the reader ended without an error")
+	}
+	if d := time.Since(began); d >= writeTimeout {
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestUnresponsivePanelIsAnError(t *testing.T) {
+	w := connect(t) // reads nothing more
+	w.stick(t, View{})
+	if err := result(t, w.wrote); err == nil || err.Error() != "the Pilot companion stopped responding" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestNothingPassesAfterCancel(t *testing.T) {
+	w := connect(t)
+	w.deliver(t, View{ApprovalID: 1, Approval: "send"})
+	w.cancel()
+	if err := result(t, w.wrote); err != nil {
+		t.Errorf("the writer returned %v", err)
+	}
+	fmt.Fprint(w.panel, "allow 1\ndecline 1\nstart\nstop\n")
+	w.panel.Close()
+	if err := result(t, w.read); err == nil || len(w.actions) != 0 {
+		t.Errorf("%v, %d actions", err, len(w.actions))
+	}
+
+	// An action can cancel too. What was already sent behind it is dropped.
+	ours, panel := pair(t)
+	fmt.Fprint(panel, "quit\nstart\nstop\n")
+	panel.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got []string
+	_ = readActions(ctx, ours, nil, new(question), func(a string) { got = append(got, a); cancel() })
+	if !slices.Equal(got, []string{"quit"}) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestViewsArePaced(t *testing.T) {
+	w := connect(t)
+	began := time.Now()
+	for range 4 {
+		w.deliver(t, View{})
+	}
+	if d := time.Since(began); d < 3*frameGap {
+		t.Errorf("4 views in %v", d)
+	}
+}
+
+// drawn is what the panel gets for a new question.
+func drawn(t *testing.T, text string) (approval, order string, whole bool) {
+	t.Helper()
+	var q question
+	v := View{ApprovalID: 1, Approval: text}
+	q.set(v)
+	b, err := json.Marshal(q.message(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m message
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m.View.Approval, m.Order, m.Whole
+}
+
+// Each pair looks the same in its normal layout.
+func TestMixedDirectionTextIsAlsoShownAsStored(t *testing.T) {
+	for in, want := range map[string]string{
+		"1 \u05d0":           `1 \u05d0`,
+		"\u05d0 1":           `\u05d0 1`,
+		"Pay 100 \u05d0 now": `Pay 100 \u05d0 now`,
+		"Pay \u05d0 100 now": `Pay \u05d0 100 now`,
+
+		"\u05d0 " + `\u05d0`:      `\u05d0 \\u05d0`, // a letter, then its code typed out
+		`\u05d0 ` + "\u05d0":      `\\u05d0 \u05d0`,
+		"\u05d0\nb":               `\u05d0\n` + "\nb",
+		"\u05d0" + `\nb`:          `\u05d0\\nb`,
+		"\u05d0\r\nb":             `\u05d0\r\n` + "\nb",
+		"\u05d0\u200f\u202e1":     `\u05d0\u200f\u202e1`,
+		"\u0663 < 5":              `\u0663 < 5`,
+		" \u0633 \u00e9 \u201c5 ": `\x20\u0633 \u00e9 \u201c5\x20`,
+		"\u05d0   b":              `\u05d0 \x20\x20b`,
+		"\u05d0 " + `\x20b`:       `\u05d0 \\x20b`, // a space, then its code typed out
+		"  \u05d0 \n  b  ":        `\x20\x20\u05d0 \n` + "\n" + ` \x20b \x20`,
+		"\U0001e922 \U0001f600":   `\U0001e922 \U0001f600`,
+	} {
+		approval, order, whole := drawn(t, in)
+		if order != want || !whole {
+			t.Errorf("%+q stored as %q, want %q (whole %v)", in, order, want, whole)
+		}
+		if normal := (View{Approval: in}).clean().Approval; approval != normal {
+			t.Errorf("%+q reads %+q, want %+q", in, approval, normal)
+		}
+		// Nothing is lost: the original can be read back.
+		back, err := strconv.Unquote(`"` + strings.NewReplacer(`"`, `\"`, "\\n\n", `\n`).Replace(order) + `"`)
+		if err != nil || back != in {
+			t.Errorf("%q reads back as %+q, want %+q (%v)", order, back, in, err)
+		}
+	}
+}
+
+// Spaces where a line wraps are not drawn, so their number can't be seen.
+func TestStoredOrderShowsHowManySpaces(t *testing.T) {
+	seen := map[string]string{}
+	for _, in := range []string{
+		"\u05d0" + strings.Repeat(" ", 100) + "b",
+		"\u05d0" + strings.Repeat(" ", 101) + "b",
+		"\u05d0b", "\u05d0 b", "\u05d0  b", "\u05d0" + `\x20b`, "\u05d0 " + `\x20b`, "\u05d0" + `\\x20b`,
+		" \u05d0b", "  \u05d0b", "\u05d0b ", "\u05d0b  ", " \u05d0b ", `\x20` + "\u05d0b", "\u05d0b" + `\x20`,
+	} {
+		approval, order, whole := drawn(t, in)
+		if !whole {
+			t.Errorf("%+q cannot be allowed", in)
+		}
+		if want := strings.ReplaceAll(in, `\`, `\\`); approval != want {
+			t.Errorf("%+q reads %+q, want %+q", in, approval, want)
+		}
+		picture := strings.Join(strings.Fields(order), " ") // whatever a wrap hides
+		if other, ok := seen[picture]; ok {
+			t.Errorf("%+q and %+q can both look like %q", other, in, picture)
+		}
+		seen[picture] = in
+	}
+	// A space counts once towards the limit, however it is written.
+	for n, fits := range map[int]bool{maxAsk - 2: true, maxAsk - 1: false} {
+		if _, order, whole := drawn(t, "\u05d0"+strings.Repeat(" ", n)+"b"); whole != fits || strings.Count(order, `\x20`) != maxAsk-3 && fits {
+			t.Errorf("%d spaces: whole %v, %d codes", n, whole, strings.Count(order, `\x20`))
+		}
+	}
+}
+
+func TestOneDirectionNeedsNoSecondVersion(t *testing.T) {
+	for _, in := range []string{"", " ", "Send 100?\nYes", "caf\u00e9 \u20ac5 \u201cok\u201d", "\u65e5\u672c\u8a9e", "\u0416 \u03a9 \u0915\u093f",
+		"\U0001f469\u200d\U0001f4bb", `\u05d0 1`, "a\u202eb\u200f"} {
+		if _, order, _ := drawn(t, in); order != "" {
+			t.Errorf("%+q also shown as %q", in, order)
+		}
+	}
+}
+
+func TestRightToLeftScriptsAreKnown(t *testing.T) {
+	for _, name := range []string{"Adlam", "Arabic", "Hebrew", "Hanifi_Rohingya", "Mandaic", "Mende_Kikakui", "Nko",
+		"Phoenician", "Samaritan", "Sogdian", "Syriac", "Thaana", "Yezidi"} {
+		found := 0
+		for r := range rune(unicode.MaxRune + 1) {
+			if !unicode.Is(unicode.Scripts[name], r) || hidden(r) {
+				continue
+			}
+			found++
+			if _, order, _ := drawn(t, string(r)); order == "" {
+				t.Errorf("%s: %U has no second version", name, r)
+			}
+		}
+		if found == 0 {
+			t.Error("no", name)
+		}
+	}
+}
+
+// The limit counts the question itself, not the codes in its second version.
+func TestLongRightToLeftQuestion(t *testing.T) {
+	text := strings.Repeat("\u05d0", maxAsk-3) + "END"
+	w := connect(t)
+	if _, m := w.deliver(t, View{ApprovalID: 1, Approval: text}); !m.Whole || m.Order != strings.Repeat(`\u05d0`, maxAsk-3)+"END" {
+		t.Errorf("whole %v, %d characters", m.Whole, len(m.Order))
+	}
+	w.press(t, "allow 1", "allow 1")
+	if _, m := w.deliver(t, View{ApprovalID: 2, Approval: text + "."}); m.Whole || m.Order != strings.Repeat(`\u05d0`, maxAsk-3)+`END\u2026` {
+		t.Errorf("too long: whole %v, %d characters", m.Whole, len(m.Order))
+	}
+	w.press(t, "allow 2,decline 2", "decline 2")
+}
