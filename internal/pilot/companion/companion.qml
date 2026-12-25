@@ -1,5 +1,5 @@
 //@ pragma ShellId afk-pilot-companion
-// The Pilot panel. It is embedded in AFK and only draws what AFK sends.
+// The Pilot panel. It only draws what AFK sends. No command opens it yet.
 // Session text goes into PlainText items only, never into markup, a URL or
 // code. ESC's pictures are data URLs that AFK makes from its own sprites. The
 // buttons send fixed words, and answers add the number of the question.
@@ -20,20 +20,24 @@ ShellRoot {
     property int ask: 0
     property int turn: 0 // counts the changes of the question or its text
     property bool whole: false // this exact approval can be allowed
-    property string order: "" // the approval in ASCII, if its normal layout can change the order
+    property string order: "" // the approval in ASCII, if its normal layout can mislead
     readonly property bool both: order !== ""
     property bool armed: false // the approval has been readable for a moment
     property bool seen: false // the approval has been drawn as it is now
+    property bool swapped: false // its first frame has gone to the compositor
+    property int prepared: 0 // frames begun, see drew
+    property int synced: 0 // those known to have a copy of the panel
+    property int needed: 1 // the first with the present question and surface
     property bool drawn: false // the present surface has been on screen
     property bool opened: false // any surface has
     property int surface: 0 // changes whenever the surface goes away
     property int losses: 0 // drawn surfaces lost without a steady one between
     property int mutes: 0 // counts the changes between muted and not
+    property int terms: 0 // counts the changes of the consent text or microphone
     property bool starting: false // Start was pressed; waiting for AFK to say so
     property real level: 0
     property double since: Date.now()
     property double now: Date.now()
-
     readonly property bool live: view.active || view.state === "Starting"
     readonly property bool canStart: !starting && (!live || view.state === "Unavailable")
     readonly property bool small: collapsed && live
@@ -89,11 +93,20 @@ ShellRoot {
             recovery.start();
     }
 
-    // A frame is on screen. A window counts as visible before that, even if
+    // A frame was swapped. A window counts as visible before that, even if
     // the compositor never shows it.
+    //
+    // This signal can come late from Qt's drawing thread, for a frame from
+    // before the last change. So frames are counted as they begin, which this
+    // thread hears at once. It then waits while Qt copies the panel. The signals
+    // for copies and swaps come in order: a swap after a needed copy shows it.
     function drew() {
         if (!panel.backingWindowVisible)
             return;
+        if (synced < needed) {
+            redraw(); // Qt can skip a copy
+            return;
+        }
         if (!drawn) {
             drawn = true;
             opened = true;
@@ -101,13 +114,28 @@ ShellRoot {
             steady.restart();
             send("shown");
         }
-        if (!seen && view.approval !== "") {
+        if (seen || view.approval === "")
+            return;
+        if (swapped) {
             seen = true;
             arm.restart();
+        } else {
+            // On Wayland Qt begins another frame only when the compositor is
+            // ready for it, so not while it holds this one back.
+            swapped = true;
+            needed = prepared + 1;
+            redraw();
         }
     }
 
+    function redraw() {
+        sheet.Window.window?.update();
+    }
+
+    // Only frames that begin after this count.
     function unread() {
+        needed = prepared + 1;
+        swapped = false;
         seen = false;
         armed = false;
     }
@@ -132,25 +160,27 @@ ShellRoot {
         const next = message.view;
         if (next.state !== view.state || next.active !== view.active) {
             since = Date.now();
+            now = since;
             starting = false;
         }
         if (!next.active)
             collapsed = false;
         if (next.transcript !== view.transcript)
             body.contentY = 0;
-        if (next.muted !== view.muted)
+        if (next.scope !== view.scope || next.microphone !== view.microphone)
+            terms++;
+        if (next.muted !== view.muted) {
             mutes++;
-        const changed = message.ask !== ask || next.approval !== view.approval;
-        if (changed) {
+            muteGuard.restart();
+        }
+        if (message.ask !== ask || next.approval !== view.approval) {
             turn++;
             unread();
+            redraw(); // the same words under a new number may need no new frame
         }
-        if (message.ask !== ask) {
-            ask = message.ask;
-            armed = false;
+        if (message.ask !== ask)
             question.contentY = 0;
-            arm.restart();
-        }
+        ask = message.ask;
         whole = message.whole;
         order = message.order;
         view = next;
@@ -158,14 +188,11 @@ ShellRoot {
         level = Math.max(next.level, level * 0.75);
         stale.restart();
         ready = true;
-        // The same words under a new number may need no new frame.
-        if (changed && sheet.Window.window)
-            sheet.Window.window.update();
     }
 
     // ESC's pose for this state. It looks at a pointer over the panel.
     function pose() {
-        const t = now - since;
+        const t = Math.max(0, now - since);
         const step = Math.floor(t / 1000);
         const look = gaze.hovered ? (Math.abs(gaze.point.position.x - esc.x - esc.width / 2) < 20 ? "ahead" : gaze.point.position.x < esc.x + esc.width / 2 ? "left" : "right") : "";
         const blink = t % 4200 > 4050;
@@ -202,10 +229,7 @@ ShellRoot {
             onRead: line => root.receive(line)
         }
         onError: Qt.exit(1)
-        onConnectionStateChanged: {
-            if (!connected)
-                Qt.quit();
-        }
+        onConnectionStateChanged: if (!connected) Qt.quit()
     }
 
     Timer {
@@ -220,7 +244,7 @@ ShellRoot {
         interval: 500
         onTriggered: root.level = 0
     }
-    // Starts again when the question is drawn, and counts only from then.
+    // Starts when the question has been drawn.
     Timer {
         id: arm
         interval: 600
@@ -233,12 +257,11 @@ ShellRoot {
         interval: 1000
         onTriggered: root.starting = false
     }
-
+    // Starts when the microphone closes or opens, not when the button is pressed.
     Timer {
         id: muteGuard
         interval: 600
     }
-
     Timer {
         id: recovery
         interval: 3000
@@ -364,10 +387,7 @@ ShellRoot {
             root.reopening = true;
             reopen.restart();
         }
-        onBackingWindowVisibleChanged: {
-            if (!backingWindowVisible)
-                root.lost();
-        }
+        onBackingWindowVisibleChanged: if (!backingWindowVisible) root.lost()
 
         Rectangle {
             id: sheet
@@ -379,6 +399,12 @@ ShellRoot {
 
             Connections {
                 target: sheet.Window.window
+                function onAfterAnimating() {
+                    root.prepared++;
+                }
+                function onBeforeSynchronizing() {
+                    root.synced = Math.min(root.synced + 1, root.prepared);
+                }
                 function onFrameSwapped() {
                     root.drew();
                 }
@@ -633,7 +659,7 @@ ShellRoot {
                             visible: root.both
                             y: divider.y + 9
                             width: wording.width
-                            text: "2. Stored order, non-English characters as codes"
+                            text: "2. Stored order, with codes for line breaks, extra spaces and non-English characters"
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
@@ -697,6 +723,7 @@ ShellRoot {
                         word: "start"
                         filled: true
                         hue: root.accent
+                        subject: root.terms
                         enabled: root.canStart
                         onPressed: {
                             root.starting = true;
@@ -709,7 +736,6 @@ ShellRoot {
                         word: root.view.muted ? "unmute" : "mute"
                         subject: root.mutes
                         enabled: root.view.active && !(root.view.muted && muteGuard.running)
-                        onPressed: if (!root.view.muted) muteGuard.restart()
                     }
                     Action {
                         width: buttons.slot
@@ -717,7 +743,6 @@ ShellRoot {
                         word: "stop"
                         filled: true
                         hue: root.warn
-                        enabled: root.live || root.starting || root.view.working
                     }
                     Action {
                         width: buttons.slot
