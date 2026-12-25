@@ -32,6 +32,20 @@ func (s *Speaker) Close() { s.binary.Close() }
 // Read uses plain stdin mode. Drop inline phoneme delimiters and never
 // enable SSML, embedded commands or file input.
 func (s *Speaker) Read(ctx context.Context, text string) error {
+	return s.ReadPausable(ctx, text, nil)
+}
+
+// ReadPausable accepts a local pause notification for barge-in. The
+// speaker does not need access to the session or its routing decisions.
+//
+// state must not block. Like turn.State, it returns the hold together with
+// the notification of its next change. A nil state never pauses.
+//
+// The reader starts, and gets the text, only after state reports no hold. A
+// hold set after that stops the process, but the process may already have run
+// a little. Sound that it has queued elsewhere plays on. The time limit
+// includes every hold.
+func (s *Speaker) ReadPausable(ctx context.Context, text string, state func() (bool, <-chan struct{})) error {
 	if len(text) > 4096 {
 		return errors.New("answer too long for readback")
 	}
@@ -49,11 +63,30 @@ func (s *Speaker) Read(ctx context.Context, text string) error {
 		return r
 	}, text)
 	cmd.Stdin = strings.NewReader(strings.Join(strings.Fields(text), " "))
-	if _, err := procgroup.Run(limited, cmd, nil, 0); err != nil {
+	err := waitReleased(limited, state)
+	if err == nil {
+		_, err = procgroup.RunPausable(limited, cmd, nil, 0, state)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return errors.New("readback failed or timed out")
 	}
 	return nil
+}
+
+// waitReleased returns nil once state reports no hold, unless ctx has ended.
+func waitReleased(ctx context.Context, state func() (bool, <-chan struct{})) error {
+	for ctx.Err() == nil && state != nil {
+		held, changed := state()
+		if !held {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		}
+	}
+	return ctx.Err()
 }
