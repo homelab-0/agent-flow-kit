@@ -159,6 +159,12 @@ func (c *conn) send(ctx context.Context, q *command) error {
 		return ctx.Err()
 	}
 	defer close(q.after)
+	// shut wakes waiters first. The pipe can still accept a write then.
+	select {
+	case <-c.done:
+		return ErrClosed
+	default:
+	}
 	if c.w.SetWriteDeadline(time.Now().Add(2*time.Second)) != nil {
 		// Already closed, or a file without deadlines. This does not notice a
 		// pipe made blocking by Fd, where setting one succeeds but has no effect.
