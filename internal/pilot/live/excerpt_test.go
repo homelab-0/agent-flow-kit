@@ -761,7 +761,7 @@ func TestExcerptLeavesOutALegalFooter(t *testing.T) {
 		checkExcerpts(t, []excerptCase{{page, page, summarize, noPassage}})
 	}
 	checkExcerpts(t, []excerptCase{
-		{"no notice", museum + "\nDo not reproduce this content.", summarize, museum},
+		{"no notice", museum + "\nDo not reproduce this content.", summarize, museum + " Do not reproduce this content."},
 		{"taken back, no notice", museum + " Do not reproduce this content. That is not true.", summarize, museum + " Do not reproduce this content. That is not true."},
 		{"contrast", museum + " Do not reproduce this content. However, that has changed.", summarize, museum + " Do not reproduce this content. However, that has changed."},
 		{"about its subject", "Visitors may walk in the lab at night. No part of it may be used without permission.", summarize, "Visitors may walk in the lab at night. No part of it may be used without permission."},
@@ -845,15 +845,86 @@ func TestExcerptKeepsALimitWithAPermission(t *testing.T) {
 		{"no full stops", "Open the file in an editor\nDo not copy the text\nMenu", summarize, "Open the file in an editor Do not copy the text"},
 		{"no full stops, notice", "Open the file in an editor\nAccept cookies\nDo not copy the text", summarize, noPassage},
 	})
-	// A plain statement has no such limit.
+	// A plain statement has no such limit, but only a notice shows that the rule is
+	// not about it.
 	for _, fact := range []string{
 		"The museum opens at nine every day.", "Tickets are sold at the door.", "Many old maps are wrong. This one is from 1820.", "Sales have doubled since the store moved. It was busy in May.", "It rained for a week; the river rose.", "In 1820 the river froze for a month.", "Kestrel makes keyboards in Oslo.",
 	} {
 		for _, rule := range []string{"Do not reproduce this content.", "Do not repost our images without permission.", "No part of this website may be reproduced in any form."} {
 			for _, between := range []string{" ", "\n", "\nAccept cookies\n", "\nShare this page\nAccept cookies\n", "\nMore stories from this site\nAccept cookies\n", "\nAccept cookies\n© 2024 Kestrel Museum. All rights reserved.\n"} {
-				checkExcerpts(t, []excerptCase{{fact + between + rule, fact + between + rule, summarize, fact}})
+				want := fact
+				if strings.TrimSpace(between) == "" {
+					want += " " + rule
+				}
+				checkExcerpts(t, []excerptCase{{fact + between + rule, fact + between + rule, summarize, want}})
 			}
 		}
+	}
+}
+
+// Whatever a statement sounds like, it keeps the copying rule right after it.
+// With a notice between them, one that may let people have or use something is
+// not quoted, and one that tells of something else is.
+func TestExcerptKeepsARuleWithTheStatementAboveIt(t *testing.T) {
+	const cookies, end = "\nAccept cookies\n", "The box is made of paper."
+	rules := []string{"Do not distribute this material.", "No part of this website may be reproduced in any form.", "Do not republish our photos.", "Do not reproduce this content.", "Do not republish this article."}
+	offers := []string{
+		"The worksheets are available for classroom use.", "The worksheets are available for commercial use.", "It is legal to hand out the pictures.", "The recipe is there to be passed on.", "All of our stories are open to every school.",
+		"It is available to schools.", "They are open to all schools.", "The archive gives open access to its stories.", "The right to pass on the recipe belongs to every reader.", "It belongs to the public.", "There is no charge for the worksheets.", "The pictures have no copyright.", "Schools legally hand out the pictures.",
+		"These are meant for schools.", "All of the photos are public.", "We provide these for teachers.", "The commercial use of the pictures is common.", "The library lends its pictures to schools.", "The posters are ready to hang in a classroom.", "The pictures circulate freely.", "The photos are to be shared.", "It is for any teacher who asks.",
+	}
+	facts := []string{
+		"The museum is open from nine to five.", "The museum opens to the public at nine.", "The legal case lasted a year.", "The law was passed on Monday.", "He passed away in 1820.", "The use of salt fell by half.", "The house belongs to the city.", "The story begins in a small town.", "The photo shows a lake at night.", "The picture was painted in 1820.",
+		"The town has no school.", "The mill was used to grind corn.", "They moved to Oslo in 1920.", "It was the largest ship of its day.", "The idea that fish never sleep is a common myth.", "The street was named after a public servant.",
+	}
+	for n, claim := range append(offers, facts...) {
+		apart := claim
+		if n < len(offers) {
+			apart = noPassage
+		}
+		for _, rule := range rules {
+			page := claim + " " + rule
+			checkExcerpts(t, []excerptCase{
+				{"same line: " + page, page, summarize, page},
+				{"own lines: " + page, claim + "\n" + rule + "\nMenu", summarize, page},
+				{"heading: " + page, claim + "\nMore stories\n" + rule, summarize, claim + " More stories " + rule},
+				{"notice: " + page, claim + cookies + rule, summarize, apart},
+				{"heading and notice: " + page, claim + "\nMore stories" + cookies + "Menu\n" + rule, summarize, apart},
+			})
+		}
+	}
+	long := "The museum opens at nine" + strings.Repeat(" today", 50) + ". "
+	checkExcerpts(t, []excerptCase{
+		{"after a fact", facts[0] + " " + offers[0] + " " + rules[0], summarize, facts[0] + " " + offers[0] + " " + rules[0]},
+		{"two facts later", offers[0] + " " + facts[0] + " " + end + " " + rules[0], summarize, offers[0] + " " + facts[0] + " " + end + " " + rules[0]},
+		{"two facts later, notice", offers[0] + " " + facts[0] + " " + end + cookies + rules[0], summarize, facts[0] + " " + end},
+		{"another rule after a notice", offers[0] + " " + rules[0] + cookies + rules[1], summarize, noPassage},
+		{"copyright line", offers[0] + cookies + "© 2024 Kestrel Museum. All rights reserved.\n" + rules[0], summarize, "© 2024 Kestrel Museum. All rights reserved. " + rules[0]},
+		{"rule without its statement", long + rules[0], summarize, noPassage},
+		{"rule without its statement, then a fact", long + rules[0] + " " + end, summarize, end},
+		{"about copying", "Copying\nDo not copy our text without quotation marks. Name the source.", summarize, "Do not copy our text without quotation marks. Name the source."},
+		{"footer below a heading", "Menu\n" + rules[0] + " " + rules[1], summarize, noPassage},
+	})
+}
+
+// A denial after a notice may put words before, after or inside what it says.
+func TestExcerptHoldsBackADanglingDenial(t *testing.T) {
+	const claim, cookies = "This cable is safe to touch.", "\nAccept cookies\n"
+	for _, denial := range []string{
+		"This, however, is false.", "This statement, however, is false.", "This one is false.", "Readers have told us it's not true.", "As it turns out, not true.",
+		"This, we now know, is false.", "This – it turns out – is false.", "This (it turns out) is false.", "The claim is, sadly, false.", "Experts say the claim, however, is false.", "This one, however, isn't true.", "The first one is wrong.", "The latter is not true.", "As it turns out, false.", "In our tests, completely false.", "Sorry, but not true.",
+		"Two engineers told the paper that it is false.", "Our testers report it's false.", "We have learned this is not true.", "Turns out it's false.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{"notice: " + denial, claim + cookies + denial, summarize, noPassage},
+			{"no notice: " + denial, claim + " " + denial, summarize, claim + " " + denial},
+		})
+	}
+	for _, opening := range []string{
+		"This one is from 1820.", "This one-room school has never been this busy.", "The northern part of the old map is wrong.", "The first part of the trail has never been this busy.", "The idea, however, that fish sleep is wrong.", "The story of Atlantis, however, is a myth.", "This store, however, has never been this busy.",
+		"As it turns out, the lake is not deep.", "According to the museum, the old map is wrong.", "The guide told us the story of Atlantis is a myth.", "Readers told us sharks never sleep.", "The old map was torn, not wrong.", "The museum's false ceiling fell in May.",
+	} {
+		checkExcerpts(t, []excerptCase{{opening, cookies + opening, summarize, opening}})
 	}
 }
 
