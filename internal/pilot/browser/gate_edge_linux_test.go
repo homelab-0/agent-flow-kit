@@ -3,14 +3,89 @@ package browser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 )
 
 const attached = `{"method":"Target.attachedToTarget","params":{"sessionId":%q,"targetInfo":{"targetId":%q,"type":%q}}}`
+
+// stillOpen fails if an event so far has made the browser close. The event starts
+// Close before the reader goes on, so once an answer to a later event was read, a
+// Close is either among these goroutines or finished.
+func stillOpen(t *testing.T, b *Browser) {
+	t.Helper()
+	eventually(t, func() bool { return !running("created by ", "browser.(*Browser).event in goroutine") })
+	select {
+	case <-b.conn.done:
+		t.Fatal("the browser was closed")
+	default:
+	}
+}
+
+// A page that cannot be named is never ours and gets no command, so it stays
+// paused. Nor does a message without a session end the browser.
+func TestAttachmentNeedsItsIDs(t *testing.T) {
+	b, p := piped(t)
+	b.mu.Lock()
+	b.target, b.session = "", ""
+	b.mu.Unlock()
+	malformed := func() {
+		t.Helper()
+		p.send(t, `{"method":"Target.attachedToTarget","params":{"targetInfo":{"type":"page"}}}`)
+		p.send(t, attached, "X", "", "page")
+		p.send(t, attached, "Y", "", "page")
+		p.send(t, attached, "", "nameless", "page")
+		p.send(t, detached, "")
+		p.request(t, "unattached", "X", "main", "GET", site)
+		if got := decision(p.next(t)); got != "failRequest unattached" {
+			t.Errorf("sent %s", got)
+		}
+		stillOpen(t, b)
+	}
+	malformed()
+	select {
+	case <-b.ready:
+		t.Fatal("a page without an ID became ours")
+	default:
+	}
+	p.send(t, attached, "S", "main", "page")
+	receive(t, b.ready)
+	malformed()
+	b.grant(t.Context(), anywhere)
+	p.document(t, "ours")
+	if got := decision(p.next(t)); got != "continueRequest ours" {
+		t.Errorf("sent %s", got)
+	}
+}
+
+// The gate cannot tell which frame such a request is for, so not even a permit for
+// every document lets it through.
+func TestRequestNeedsItsFrame(t *testing.T) {
+	b, p := piped(t)
+	try := func() {
+		t.Helper()
+		p.request(t, "empty", "S", "", "GET", site)
+		p.send(t, `{"method":"Fetch.requestPaused","sessionId":"S","params":{"requestId":"absent","networkId":"n","resourceType":"Document","request":{"url":%q,"method":"GET"}}}`, site)
+		for _, want := range []string{"failRequest empty", "failRequest absent"} {
+			if got := decision(p.next(t)); got != want {
+				t.Errorf("sent %s, want %s", got, want)
+			}
+		}
+	}
+	try()
+	permit := b.grant(t.Context(), anywhere)
+	try()
+	if refused, loader := b.outcome(permit); refused || loader != "" {
+		t.Errorf("counted as the page's own: %v %q", refused, loader)
+	}
+}
 
 // What the page itself loads needs only the site check, with or without a permit,
 // and tells nothing about the document that the permit is for.
@@ -67,6 +142,24 @@ func TestCancelledPermitCountsItsRefusals(t *testing.T) {
 	next := b.grant(t.Context(), anywhere)
 	if refused, loader := b.outcome(old); !refused || loader != "" || next.refused {
 		t.Errorf("%v %q, next %v", refused, loader, next.refused)
+	}
+}
+
+func TestCancelledPermitCountsDocumentWithoutLoader(t *testing.T) {
+	b, p := piped(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	permit := b.grant(ctx, anywhere)
+	p.document(t, "first")
+	if got := decision(p.next(t)); got != "continueRequest first" {
+		t.Fatal(got)
+	}
+	cancel()
+	p.send(t, `{"method":"Fetch.requestPaused","sessionId":"S","params":{"requestId":"late","frameId":"main","resourceType":"Document","request":{"url":%q,"method":"GET"}}}`, site)
+	if got := decision(p.next(t)); got != "failRequest late" {
+		t.Fatal(got)
+	}
+	if refused, loader := b.outcome(permit); !refused || loader != "loader first" {
+		t.Errorf("after cancellation: refused %v, loader %q", refused, loader)
 	}
 }
 
@@ -141,6 +234,87 @@ func TestOutcomeCountsOnlyThePage(t *testing.T) {
 	}
 	if refused, loader := b.outcome(permit); refused || loader != "" {
 		t.Errorf("after a popup: %v %q", refused, loader)
+	}
+}
+
+// With 256 refusals in line the reader has to wait, but not with mu held. Each
+// request is still refused exactly once, whatever permit comes next.
+func TestFullLineOfRefusals(t *testing.T) {
+	for _, end := range []string{"read", "closed"} {
+		t.Run(end, func(t *testing.T) {
+			b, p := piped(t)
+			permit := b.grant(t.Context(), anywhere)
+			stalled := stall(t, t.Context(), b.conn, p)
+			var want []string
+			for i := range cap(b.conn.posts) + 10 { // the last ones fit the smallest pipe
+				p.request(t, fmt.Sprint(i), "S", "main", "POST", site)
+				want = append(want, fmt.Sprint("failRequest ", i))
+			}
+			eventually(t, func() bool {
+				return running("browser.(*Browser).event(", "browser.(*Browser).refuse(", "browser.(*conn).post(", "chan send")
+			})
+			within(t, func() {
+				if refused, loader := b.outcome(permit); !refused || loader != "" {
+					t.Errorf("%v %q", refused, loader)
+				}
+			})
+			within(t, func() { b.grant(t.Context(), anywhere) })
+			if end == "closed" {
+				within(t, b.Close)
+				if err := receive(t, stalled); !errors.Is(err, ErrClosed) {
+					t.Error(err)
+				}
+				return
+			}
+			p.resume(t, stalled)
+			var got []string
+			for range want {
+				got = append(got, decision(p.next(t)))
+			}
+			if got = append(got, p.marked(t, b.conn)...); !slices.Equal(got, want) {
+				t.Errorf("sent %q", got)
+			}
+		})
+	}
+}
+
+// Files that cannot be deleted are reported by every Cleanup, without saying where
+// they are. Everything else is still cleaned up.
+func TestLeftoverProfileIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can delete the file")
+	}
+	b, _ := piped(t)
+	permit := b.grant(t.Context(), anywhere)
+	locked := filepath.Join(b.dir, "profile", "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	reports := make(chan error, 4)
+	for range cap(reports) {
+		go b.Close()
+		go func() { reports <- b.Cleanup() }()
+	}
+	for range cap(reports) {
+		if err := receive(t, reports); err != ErrLeftover || strings.Contains(err.Error(), "/") {
+			t.Errorf("reported %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(locked, "file")); err != nil {
+		t.Errorf("nothing was left over: %v", err)
+	}
+	receive(t, b.exited)
+	receive(t, b.conn.done)
+	receive(t, permit.ctx.Done())
+	if n := len(b.desk.(fakeDesk).restored); n != 1 {
+		t.Errorf("the window rule was turned off %d times", n)
 	}
 }
 
