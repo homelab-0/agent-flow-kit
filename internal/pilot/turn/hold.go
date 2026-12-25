@@ -23,6 +23,9 @@ type (
 // locked for writing, and closing that pipe waits for it. So it deadlocks if it
 // closes the pipe or its owner, or waits for a lock held by whoever does.
 //
+// Wait and Submit ask again whenever the hold changed after they asked. A check
+// that changes it every time keeps them from returning until it refuses or ctx ends.
+//
 // A check that refuses for good should also cancel ctx, which ends the waits that
 // don't ask again. Unless it does, its error must not be a context's own, because
 // callers take that for the end of ctx.
@@ -141,46 +144,58 @@ func mark(ctx context.Context, unsent bool) {
 	}
 }
 
-// Submit waits like Wait. If it returns nil, the request counts as sent, and no
-// hold came first.
+// Submit waits like Wait. If it returns nil, the request counts as sent, and no hold
+// has begun since the check was last asked. It can't know whether permission has ended
+// since the check answered, so a request that has to wait after this needs Check.
 func Submit(ctx context.Context) error {
 	h, _ := ctx.Value(key{}).(*Hold)
 	for {
-		if err := Wait(ctx); err != nil || h == nil {
+		seen, err := askOnce(ctx)
+		if err != nil || h == nil {
 			return err
 		}
 		h.mu.Lock()
-		if !h.paused && ctx.Err() == nil {
+		err = ctx.Err()
+		same := h.changed == seen // so it is still not set
+		if err == nil && same {
 			h.sent, h.unsent = true, false
-			h.mu.Unlock()
-			return nil
 		}
 		h.mu.Unlock()
+		if err != nil || same {
+			return err
+		}
 	}
 }
 
 // Wait returns once no hold is set and the check of ctx, if any, allows the request.
-// A hold that begins during the check counts too, and the check is asked again after
-// it. One that begins later does not.
+// A hold that begins during the check counts even if it also ends there, and the check
+// is asked again after it. One that begins later does not. Only Submit also rules that
+// out until the request counts as sent.
 func Wait(ctx context.Context) error {
-	check := checkOf(ctx)
-	allowed := false // since the last hold
+	for {
+		seen, err := askOnce(ctx)
+		if err != nil {
+			return err
+		}
+		if _, changed := State(ctx); changed == seen {
+			return nil
+		}
+	}
+}
+
+// askOnce waits until no hold is set and then asks the check of ctx, if any. The answer
+// is good only while State still returns the same notification, because every change of
+// the hold replaces it. Once ctx has ended, the answer is always an error, so callers that
+// ask again stop then.
+func askOnce(ctx context.Context) (<-chan struct{}, error) {
 	for {
 		paused, changed := State(ctx)
 		if !paused {
-			if allowed {
-				return nil
-			}
-			if err := ask(ctx, check); err != nil || check == nil {
-				return err
-			}
-			allowed = true
-			continue
+			return changed, Check(ctx)
 		}
-		allowed = false
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-changed:
 		}
 	}
