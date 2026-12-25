@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -377,7 +378,9 @@ func TestNothingFollowsAPartialCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.call(t.Context(), "", "Test.next", nil, nil); !errors.Is(err, ErrClosed) {
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	if err := c.call(ctx, "", "Test.next", nil, nil); !errors.Is(err, ErrClosed) {
 		t.Errorf("next call: %v", err)
 	}
 	rest, err := io.ReadAll(p.in)
@@ -386,5 +389,178 @@ func TestNothingFollowsAPartialCommand(t *testing.T) {
 	}
 	if bytes.IndexByte(part[:n], 0) >= 0 || bytes.IndexByte(rest, 0) >= 0 || bytes.Contains(rest, []byte("Test.next")) {
 		t.Error("a command followed the partial one")
+	}
+}
+
+// stall starts a command larger than the pipe and leaves it partly written. It
+// lifts the write's own time limit, so nothing else can end it unnoticed.
+func stall(t *testing.T, ctx context.Context, c *conn, p *peer) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- c.call(ctx, "", "Test.stalled", strings.Repeat("a", 1<<20), nil) }()
+	if _, err := p.in.Peek(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.w.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	return done
+}
+
+// hooked runs a function whenever a call consults its context.
+type hooked struct {
+	context.Context
+	onDone, onErr func()
+}
+
+func (h hooked) Done() <-chan struct{} { h.onDone(); return h.Context.Done() }
+func (h hooked) Err() error            { defer h.onErr(); return h.Context.Err() }
+
+func TestStalledWriteDelaysNothingElse(t *testing.T) {
+	ready := make(chan *conn, 1)
+	c, p := connect(t, func(message) { (<-ready).post("", "Test.posted", nil) })
+	ready <- c
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waiting := start(ctx, c, "Test.wait")
+	p.next(t)
+	answered := start(t.Context(), c, "Test.answered")
+	id := p.next(t).ID
+	stalled := stall(t, t.Context(), c, p)
+	// The event's own command has to wait. The reply behind the event does not.
+	p.send(t, `{"method":"Test.event"}`)
+	p.send(t, `{"id":%d}`, id)
+	if err := receive(t, answered); err != nil {
+		t.Errorf("answered call: %v", err)
+	}
+	inLine := make(chan struct{}, 1)
+	queued := start(hooked{ctx, func() { inLine <- struct{}{} }, func() {}}, c, "Test.queued")
+	receive(t, inLine)
+	cancel()
+	for _, done := range []<-chan error{waiting, queued} {
+		if err := receive(t, done); !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled call: %v", err)
+		}
+	}
+	start(t.Context(), c, "Test.next")
+	for _, want := range []string{"Test.stalled", "Test.posted", "Test.next"} {
+		f := p.next(t)
+		if f.Method != want {
+			t.Errorf("sent %s, want %s", f.Method, want)
+		}
+		p.send(t, `{"id":%d}`, f.ID)
+	}
+	if err := receive(t, stalled); err != nil {
+		t.Errorf("stalled call: %v", err)
+	}
+}
+
+func TestCancellationAbortsAPartialCommand(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stalled := stall(t, ctx, c, p)
+	next := start(t.Context(), c, "Test.next")
+	cancel()
+	if err := receive(t, stalled); !errors.Is(err, context.Canceled) {
+		t.Errorf("stalled call: %v", err)
+	}
+	if err := receive(t, next); !errors.Is(err, ErrClosed) {
+		t.Errorf("next call: %v", err)
+	}
+	if rest, err := io.ReadAll(p.in); err != nil || bytes.IndexByte(rest, 0) >= 0 || bytes.Contains(rest, []byte("Test.next")) {
+		t.Errorf("a complete command was sent, or the pipe is open: %v", err)
+	}
+}
+
+// With no room at all, not one byte is written, so the conn stays usable.
+func TestCancellationBeforeTheFirstByteKeepsTheConn(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	filled := 0
+	for filled == 0 { // a write that starts in time stops only when the pipe is full
+		if err := c.w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		filled, _ = c.w.Write(make([]byte, 1<<20))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	writing := make(chan struct{}, 8)
+	done := start(hooked{ctx, func() {}, func() { writing <- struct{}{} }}, c, "Test.cancelled")
+	receive(t, writing)
+	cancel()
+	if err := receive(t, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled call: %v", err)
+	}
+	if _, err := io.CopyN(io.Discard, p.in, int64(filled)); err != nil {
+		t.Fatal(err)
+	}
+	next := start(t.Context(), c, "Test.next")
+	f := p.next(t)
+	p.send(t, `{"id":%d}`, f.ID)
+	if err := receive(t, next); err != nil || f.Method != "Test.next" {
+		t.Errorf("%s after cancelling: %v", f.Method, err)
+	}
+}
+
+func TestLateCancellationSparesTheNextCommand(t *testing.T) {
+	c, p := connect(t, noEvents(t))
+	go func() {
+		var f frame
+		for data, err := p.in.ReadBytes(0); err == nil; data, err = p.in.ReadBytes(0) {
+			_ = json.Unmarshal(data[:len(data)-1], &f)
+			fmt.Fprintf(p.out, "{\"id\":%d}\x00", f.ID)
+		}
+	}()
+	for range 20 {
+		ctx, cancel := context.WithCancel(t.Context())
+		// Cancelled right after the check before the write, so the write may win.
+		if err := c.call(hooked{ctx, func() {}, cancel}, "", "Test.cancelled", nil, nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled call: %v", err)
+		}
+		if err := c.call(t.Context(), "", "Test.large", strings.Repeat("a", 1<<18), nil); err != nil {
+			t.Fatalf("next call: %v", err)
+		}
+	}
+}
+
+func TestReplyBeforeClosingIsKept(t *testing.T) {
+	for range 20 { // either could win a single race
+		c, p := connect(t, noEvents(t))
+		checked := false
+		// Start waiting only once both the reply and the close have happened.
+		done := start(hooked{context.WithoutCancel(t.Context()), func() {
+			if checked {
+				<-c.done
+			}
+		}, func() { checked = true }}, c, "Test.last")
+		p.send(t, `{"id":%d}`, p.next(t).ID)
+		p.out.Close()
+		if err := receive(t, done); err != nil {
+			t.Fatalf("answered call: %v", err)
+		}
+	}
+}
+
+func TestOwnCloseEndsTheReader(t *testing.T) {
+	for _, sent := range []int{0, 5} { // idle, and with events left in its buffer
+		ready, events := make(chan *conn, 1), make(chan message, 8)
+		c, p := connect(t, func(m message) { events <- m; (<-ready).shut() })
+		ready <- c
+		if sent == 0 {
+			c.shut()
+		} else {
+			p.send(t, strings.Repeat(`{"method":"Test.event"}`+"\x00", sent))
+		}
+		receive(t, c.done)
+		stacks := make([]byte, 1<<20)
+		for end := time.Now().Add(limit); bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("browser.newConn")); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the reader is still running")
+			}
+		}
+		if len(events) != min(sent, 1) {
+			t.Errorf("%d of %d events after closing", len(events), sent)
+		}
 	}
 }

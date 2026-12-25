@@ -11,16 +11,27 @@ import (
 	"time"
 )
 
-// conn speaks NUL-delimited DevTools JSON over inherited pipes. No other
-// local process can connect to it.
+// conn speaks NUL-delimited DevTools JSON over inherited pipes. Nothing listens
+// for connections, but that does not keep out other processes of the same user,
+// which may be able to reopen a pipe through procfs.
 type conn struct {
-	w       *os.File
-	mu      sync.Mutex
+	r, w    *os.File
+	mu      sync.Mutex // guards next, pending and last, and is never held during a write
 	next    int
 	pending map[int]chan message
+	last    chan struct{} // closed once every command queued so far is finished
+	posts   chan struct{} // holds one entry for each post not yet finished
 	done    chan struct{}
 	once    sync.Once
 	event   func(message)
+}
+
+// command is one frame and its place in the order of writes.
+type command struct {
+	id     int
+	data   []byte
+	before <-chan struct{} // closed once the command ahead is finished
+	after  chan struct{}   // closed once this one is
 }
 
 type message struct {
@@ -36,8 +47,14 @@ type message struct {
 
 var errProtocol = errors.New("the browser refused a command")
 
+// newConn takes ownership of both pipe ends, which must come from os.Pipe so that
+// closing them interrupts a read or write. event runs on the reader goroutine and
+// holds up every reply until it returns. It may use post and shut, but not call,
+// whose reply it would keep from being read.
 func newConn(r, w *os.File, event func(message)) *conn {
-	c := &conn{w: w, pending: map[int]chan message{}, done: make(chan struct{}), event: event}
+	c := &conn{r: r, w: w, pending: map[int]chan message{}, last: make(chan struct{}),
+		posts: make(chan struct{}, 256), done: make(chan struct{}), event: event}
+	close(c.last)
 	go c.read(r)
 	return c
 }
@@ -56,6 +73,11 @@ func (c *conn) read(r *os.File) {
 		return 0, nil, nil
 	})
 	for in.Scan() {
+		select {
+		case <-c.done: // frames may remain in the buffer
+			return
+		default:
+		}
 		var m message
 		if json.Unmarshal(in.Bytes(), &m) != nil {
 			return
@@ -74,74 +96,136 @@ func (c *conn) read(r *os.File) {
 	}
 }
 
-func (c *conn) shut() { c.once.Do(func() { close(c.done); c.w.Close() }) }
+// shut closes both pipes, which ends the reader and any blocked write. It does not
+// wait for an event in progress, and one more may start if the reader already had it.
+func (c *conn) shut() { c.once.Do(func() { close(c.done); c.w.Close(); c.r.Close() }) }
 
-// send checks ctx immediately before the write. After cancellation nothing
-// further is written on behalf of that context.
-func (c *conn) send(ctx context.Context, session, method string, params any, reply chan message) (int, error) {
+// queue encodes a command and gives it the next place in line without waiting.
+// The caller must pass it to send, or everything behind it waits forever.
+func (c *conn) queue(session, method string, params any, reply chan message) (*command, error) {
 	if params == nil {
 		params = struct{}{}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	select {
-	case <-c.done:
-		return 0, ErrClosed
-	default:
-	}
 	c.next++
-	data, err := json.Marshal(map[string]any{"id": c.next, "method": method, "params": params, "sessionId": session})
-	if session == "" {
-		data, err = json.Marshal(map[string]any{"id": c.next, "method": method, "params": params})
-	}
+	q := &command{id: c.next, after: make(chan struct{})}
+	c.mu.Unlock()
+	data, err := json.Marshal(struct {
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+		Session string `json:"sessionId,omitempty"`
+	}{q.id, method, params, session})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
+	q.data = append(data, 0)
+	c.mu.Lock()
+	q.before, c.last = c.last, q.after
 	if reply != nil {
-		c.pending[c.next] = reply
+		c.pending[q.id] = reply
 	}
-	_ = c.w.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.w.Write(append(data, 0)); err != nil {
-		// A partial frame cannot be recovered. Close before another send can run.
-		delete(c.pending, c.next)
+	c.mu.Unlock()
+	return q, nil
+}
+
+// send waits for the command's turn and writes it. A command cancelled before its
+// first byte is never sent and leaves the conn usable. Cancelling a blocked write
+// partway closes the conn, because anything after a partial frame would be read as
+// part of it. A write that finishes anyway has delivered its command.
+func (c *conn) send(ctx context.Context, q *command) error {
+	select {
+	case <-q.before:
+	case <-ctx.Done():
+		go func() { <-q.before; close(q.after) }()
+		return ctx.Err()
+	}
+	defer close(q.after)
+	if c.w.SetWriteDeadline(time.Now().Add(2*time.Second)) != nil {
+		// Already closed, or a pipe whose writes could block forever.
 		c.shut()
-		return 0, ErrClosed
+		return ErrClosed
 	}
-	return c.next, nil
+	expired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.w.SetWriteDeadline(time.Unix(1, 0))
+		close(expired)
+	})
+	defer func() {
+		if !stop() {
+			<-expired // or it could cut short the next command
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	n, err := c.w.Write(q.data)
+	if err == nil {
+		return nil
+	}
+	cancelled := ctx.Err()
+	if n > 0 || cancelled == nil || !errors.Is(err, os.ErrDeadlineExceeded) {
+		c.shut() // before the next command gets its turn
+	}
+	if cancelled != nil {
+		return cancelled
+	}
+	return ErrClosed
 }
 
-// post is for replies to events, from the reader goroutine.
+// post sends a command and ignores its reply. It is for answering events, so it
+// returns before the write, and waits only while 256 others are unfinished. It
+// keeps its place ahead of later commands, but shut discards it if still unsent.
 func (c *conn) post(session, method string, params any) {
-	_, _ = c.send(context.Background(), session, method, params, nil)
+	c.posts <- struct{}{}
+	q, err := c.queue(session, method, params, nil)
+	if err != nil {
+		<-c.posts
+		return
+	}
+	go func() {
+		_ = c.send(context.Background(), q)
+		<-c.posts
+	}()
 }
 
+// call sends a command and waits for its reply. Only errProtocol says what became
+// of the command. After any other error it may have run, so never repeat an action
+// automatically. ctx is the only limit on the wait for a reply.
 func (c *conn) call(ctx context.Context, session, method string, params, out any) error {
 	reply := make(chan message, 1)
-	id, err := c.send(ctx, session, method, params, reply)
+	q, err := c.queue(session, method, params, reply)
 	if err != nil {
 		return err
 	}
-	select {
-	case m := <-reply:
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if m.Error != nil {
-			return fmt.Errorf("%w (%s)", errProtocol, method)
-		}
-		if out != nil {
-			return json.Unmarshal(m.Result, out)
-		}
-		return nil
-	case <-ctx.Done():
+	defer func() {
 		c.mu.Lock()
-		delete(c.pending, id)
+		delete(c.pending, q.id)
 		c.mu.Unlock()
+	}()
+	if err := c.send(ctx, q); err != nil {
+		return err
+	}
+	var m message
+	select {
+	case m = <-reply:
+	case <-ctx.Done():
 		return ctx.Err()
 	case <-c.done:
-		return ErrClosed
+		select {
+		case m = <-reply: // it arrived before the close
+		default:
+			return ErrClosed
+		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.Error != nil {
+		return fmt.Errorf("%w (%s)", errProtocol, method)
+	}
+	if out != nil {
+		return json.Unmarshal(m.Result, out)
+	}
+	return nil
 }
