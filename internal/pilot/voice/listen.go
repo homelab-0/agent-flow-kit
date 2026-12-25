@@ -66,6 +66,8 @@ var (
 	errBehind  = errors.New("sound from the microphone was lost or came too late. Start again")
 	errStalled = errors.New("the microphone stopped delivering audio. Check that it is still connected")
 	errNoFirst = errors.New("the microphone delivered no audio. Check that it is connected and not in use exclusively")
+
+	errNoTranscriber = errors.New("no local transcriber")
 )
 
 // ListenPCM finds and transcribes the utterances in recorded 16 kHz mono
@@ -153,6 +155,10 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 // the part of a gap before that does not count. So a gap longer than stallLimit
 // can go unnoticed then. behindLimit still applies, to that gap and all other
 // delay together.
+//
+// If r is an io.Closer, it is closed as soon as listening is over, also when emit
+// panics. The transcriber and its helpers can take a while to end after that, and
+// no microphone should stay open for them. Close must not wait for either.
 func listenLive(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) error {
 	return run(ctx, r, t, emit, suspend.System)
 }
@@ -214,7 +220,7 @@ func sleepUnknown(err error) error {
 // run listens to a microphone if it gets a clock, and to a recording if not.
 func run(ctx context.Context, r io.Reader, t Transcriber, emit func(Event), clock suspend.Clock) (err error) {
 	if t == nil {
-		return errors.New("no local transcriber")
+		return errNoTranscriber
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -250,6 +256,9 @@ func run(ctx context.Context, r io.Reader, t Transcriber, emit func(Event), cloc
 	}}
 	defer func() {
 		cancel()
+		if c, ok := r.(io.Closer); ok && g != nil {
+			c.Close()
+		}
 		if l.last != nil {
 			<-l.last
 		}
