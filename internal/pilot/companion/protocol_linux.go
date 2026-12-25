@@ -23,13 +23,25 @@ const (
 // the question they answer.
 var actions = map[string]bool{"start": true, "mute": true, "unmute": true, "stop": true, "end": true, "quit": true}
 
+// A caller runs one writeViews and one readActions for each connection, with a
+// new question that both share. It must:
+//   - call set and then message for each view from a single goroutine
+//   - cancel ctx as soon as writeViews returns an error, before anything else
+//   - keep the original text with each approval ID. Only the ID comes back, and
+//     the question can change after its answer was accepted. Before acting on
+//     an answer, check under its own lock that ctx is live and that this ID and
+//     text are still the ones being asked.
+
 // writeViews sends the sprites and then each view, one JSON line at a time. It
-// returns nil once ctx ends between writes. An error before that means the
-// panel is gone or stuck, and the caller must end the session.
+// returns nil once ctx ends between writes, without sending a view that was
+// waiting. An error before that means the panel is gone or stuck, and the
+// caller must end the session. The question it failed to send can no longer be
+// answered, but an answer may have been accepted during the write.
 //
 // A write in progress does not notice ctx: close c too, or it can take up to
-// writeTimeout. Never close views, which would read as endless blank views.
-// While views is nil only the sprites are sent.
+// writeTimeout. Ignore the error this causes once ctx has ended. Never close
+// views, which would read as endless blank views. While views is nil only the
+// sprites are sent.
 func writeViews(ctx context.Context, c *net.UnixConn, sprites map[string]frame, views <-chan message) error {
 	enc := json.NewEncoder(c) // one line per message
 	write := func(v any) error {
@@ -47,10 +59,17 @@ func writeViews(ctx context.Context, c *net.UnixConn, sprites map[string]frame, 
 		case <-ctx.Done():
 			return nil
 		case v := <-views:
+			// select picks at random when ctx has ended too.
+			if ctx.Err() != nil {
+				return nil
+			}
 			if v.sending != nil {
 				v.sending()
 			}
 			if err := write(v); err != nil {
+				if v.failed != nil {
+					v.failed()
+				}
 				return err
 			}
 		}
@@ -69,12 +88,25 @@ func writeViews(ctx context.Context, c *net.UnixConn, sprites map[string]frame, 
 // slow write never holds up Stop. action must return promptly, because a later
 // Stop waits for it.
 //
-// Only closing c ends a read. Once ctx ends, no answer or button is passed on,
-// but a first "shown" still is. That closes the shown channel, which must be
-// open and belong to this call alone. If shown is nil the word is ignored.
+// Every word is a line that ends in LF or CRLF. One that is cut off when the
+// connection ends is dropped, even "stop", so the caller must end the session
+// when readActions returns.
+//
+// ctx does not end a read, so close c too. Once ctx ends, no answer or button
+// is passed on, but one that was just checked may still arrive.
+//
+// "shown" does not say which view was drawn, so it never means that a question
+// was seen. The first one is passed on even after ctx ends and closes the shown
+// channel, which must be open and belong to this call alone. If shown is nil
+// the word is ignored. asked must not be nil.
 func readActions(ctx context.Context, c *net.UnixConn, shown chan struct{}, asked *question, action func(string)) error {
 	in := bufio.NewScanner(c)
 	in.Buffer(make([]byte, 64), 64)
+	in.Split(func(data []byte, _ bool) (int, []byte, error) {
+		// At the end ScanLines would also return a line that was cut off:
+		// "allow 7" of "allow 7x".
+		return bufio.ScanLines(data, false)
+	})
 	for in.Scan() {
 		word := in.Text()
 		if word == "shown" && shown != nil {
@@ -103,8 +135,9 @@ type message struct {
 	Order string `json:"order"`
 
 	// sending is called just before the write. Afterwards would be too late:
-	// a quick answer can arrive before the write returns.
-	sending func()
+	// a quick answer can arrive before the write returns. failed takes it back
+	// if the write fails.
+	sending, failed func()
 }
 
 // question checks each approval ID, so an answer pressed for one can
@@ -114,8 +147,10 @@ type message struct {
 // the same again. Only text that passes FitsApproval and was the only text
 // under that ID can be allowed. Any other question can just be declined. No
 // answer counts before the question is handed to the writer, and only one after.
+// That does not mean that the panel received or drew it.
 //
-// The zero value is ready to use. answer may run at the same time as the rest.
+// The zero value is ready to use. Never use it for a second connection, whose
+// panel was sent nothing. answer may run at the same time as the rest.
 type question struct {
 	mu    sync.Mutex
 	first string // the original, as it was when the ID was new
@@ -123,7 +158,7 @@ type question struct {
 	id    int
 	last  int  // the highest ID so far
 	turn  int  // counts the changes of ID
-	sent  int  // the turn last sent to the panel, 0 if that had no text
+	sent  int  // the turn last sent to the panel, 0 if that can't be answered
 	ok    bool // it may be allowed, whatever the panel says
 	done  bool
 }
@@ -143,19 +178,27 @@ func (q *question) set(v View) {
 	}
 }
 
-// message is what the panel gets for v, the view last passed to set.
+// message is what the panel gets for v, the view last passed to set. A view with
+// another approval keeps its own ID and text, and nothing can be answered while
+// it is the last one sent.
 func (q *question) message(v View) message {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	turn := q.turn
-	if q.text == "" {
-		turn = 0
+	turn, whole := q.turn, q.ok
+	if v.ApprovalID != q.id || v.Approval != q.text || q.text == "" {
+		turn, whole = 0, false
 	}
 	v = v.clean()
-	return message{View: v, Ask: q.id, Whole: q.ok, Order: storedOrder(v.Approval), sending: func() {
+	return message{View: v, Ask: v.ApprovalID, Whole: whole, Order: storedOrder(v.Approval), sending: func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		q.sent = turn
+	}, failed: func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.sent == turn { // not a newer question
+			q.sent = 0
+		}
 	}}
 }
 
@@ -182,8 +225,8 @@ var rightToLeft = &unicode.RangeTable{
 //
 // Codes typed out in the text have a doubled backslash by now, so they differ
 // from these. A line break also gets a code, to tell it from a wrapped line.
-// So does each space at either end or after another space: a wrap can hide
-// any number of them.
+// So does each space at either end, after a line break or after another space:
+// a wrap can hide any number of them.
 func storedOrder(shown string) string {
 	if !strings.ContainsFunc(shown, func(r rune) bool { return unicode.Is(rightToLeft, r) }) {
 		return ""
@@ -193,7 +236,7 @@ func storedOrder(shown string) string {
 		switch {
 		case r == '\n':
 			out.WriteString("\\n\n")
-		case r == ' ' && (i == 0 || i == len(shown)-1 || shown[i-1] == ' '):
+		case r == ' ' && (i == 0 || i == len(shown)-1 || shown[i-1] == ' ' || shown[i-1] == '\n'):
 			out.WriteString(`\x20`)
 		case r < utf8.RuneSelf:
 			out.WriteRune(r)
