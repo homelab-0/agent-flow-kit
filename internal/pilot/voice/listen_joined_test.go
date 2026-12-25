@@ -60,7 +60,8 @@ func TestListenJoined(t *testing.T) {
 			}
 			s.say(hiss(listenPause))
 			close(release)
-			for e := range s.events {
+			for {
+				e := s.next()
 				if e.Final != "" {
 					break
 				}

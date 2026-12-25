@@ -111,7 +111,7 @@ type warmer interface {
 	warm() (Transcriber, func())
 }
 
-func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) error {
+func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) (err error) {
 	if t == nil {
 		return errors.New("no local transcriber")
 	}
@@ -121,6 +121,13 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 	// Ask the caller's context whether it has ended. One derived from a type
 	// that the context package does not know can hear of it later.
 	caller := ctx
+	defer func() {
+		// Deferred first to run last: helpers can take a while to exit below,
+		// and the caller can end meanwhile.
+		if ended := caller.Err(); ended != nil {
+			err = ended
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	if w, ok := t.(warmer); ok {
 		var stop func()
