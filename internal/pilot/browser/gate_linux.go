@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,17 +15,30 @@ import (
 )
 
 // Browser is one Chromium process with one page. The page loads a document only
-// while an action has a permit for it.
+// while an action has a permit for it. Neither the end of the process nor that of
+// the connection closes it. So the driver that starts it must watch exited and
+// conn.done, call Close as soon as either closes, and let Close return before it
+// starts another.
 type Browser struct {
-	scope  scope
-	desk   compositor
-	app    string
-	dir    string // holds the profile, and is deleted by Close
-	cmd    *exec.Cmd
+	scope scope
+	desk  compositor
+	app   string
+	dir   string // holds the profile, and is deleted by Close
+
+	// cmd must have been started as the leader of a new process group. Close kills
+	// that group by number, so it misses a descendant that has left the group. The
+	// number stays taken while any member is left. After that another group can get
+	// it, which is why Close must follow the exit promptly.
+	cmd *exec.Cmd
+	// exited is closed by the only caller of cmd.Wait, once that has returned.
+	// Output must go to files, or Wait also waits for every descendant that has
+	// inherited a pipe.
 	exited chan struct{}
-	conn   *conn
-	once   sync.Once
-	ready  chan struct{} // closed when the page is attached
+
+	conn  *conn // set before the browser can cause an event
+	once  sync.Once
+	clean bool          // written inside once
+	ready chan struct{} // closed when the page is attached
 
 	mu      sync.Mutex
 	target  string // the page, and also the ID of its main frame
@@ -39,27 +53,69 @@ type permit struct {
 	end      context.CancelFunc
 	allow    func(*url.URL) bool
 	releases sync.WaitGroup // allowed documents whose release is not yet written or dropped
-	refused  bool
-	loader   string // the last document allowed, whether or not its release was written
+	refused  bool           // see outcome
+	loader   string         // the last document allowed, whether or not its release was written
 }
 
-// Close kills the browser and deletes its profile. It is safe to call at any
-// time and more than once. Every call returns only after the cleanup.
+// ErrLeftover: a process of the browser or part of its profile may remain. The text
+// never says where, so that it can be shown and logged.
+var ErrLeftover = errors.New("the Pilot browser may have left a process or browsing data behind")
+
+// exitLimit is how long Close waits for a killed browser to be gone.
+const exitLimit = 5 * time.Second
+
+// Close revokes the permit, kills the browser and deletes its profile. It is safe
+// to call at any time and more than once. Every call returns only after the one
+// attempt at this, which gives up after a few seconds. Cleanup tells whether it
+// succeeded.
 func (b *Browser) Close() {
 	b.once.Do(func() {
 		b.conn.shut()
-		_ = syscall.Kill(-b.cmd.Process.Pid, syscall.SIGKILL)
-		<-b.exited
-		b.replace(nil)
+		kill := syscall.Kill(-b.cmd.Process.Pid, syscall.SIGKILL)
+		b.replace(nil) // however long the exit takes
+		exited := false
+		select {
+		case <-b.exited:
+			exited = true
+		case <-time.After(exitLimit):
+		}
+		b.replace(nil) // one may have been granted meanwhile
 		b.restore()
 		// Sandboxed children may still be exiting.
 		for range 50 {
 			if os.RemoveAll(b.dir) == nil {
+				// A process that may still run could write there again.
+				b.clean = gone(kill, exited)
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
+}
+
+// gone tells whether the browser has ended, from the result of killing its group and
+// whether the process was reaped. ESRCH means that the group was already empty.
+// After any other error a member may live on, even if the process itself is gone.
+func gone(kill error, exited bool) bool {
+	return exited && (kill == nil || errors.Is(kill, syscall.ESRCH))
+}
+
+// Cleanup is Close for a caller that can report ErrLeftover, its only error. Every
+// call gives the same answer, whoever closed the browser first. Without an error
+// the process was reaped, its group was killed or already empty, and the profile is
+// gone. The kernel reports success if it could signal any member, so the driver must
+// not put a process in the group that it has no right to kill.
+//
+// There is no second attempt. The group's number and the profile's path may belong
+// to something else by then, and only whoever created the profile can tell. That
+// code must never reuse the path, and can delete the rest later through a handle
+// that it has kept since creating the directory.
+func (b *Browser) Cleanup() error {
+	b.Close()
+	if !b.clean {
+		return ErrLeftover
+	}
+	return nil
 }
 
 func (b *Browser) restore() {
@@ -73,20 +129,23 @@ func (b *Browser) restore() {
 // for a stuck browser, and replace needs mu.
 func (b *Browser) event(m message) {
 	var p struct {
-		SessionID  string
-		RequestID  string
-		NetworkID  string
-		FrameID    string
-		Type       string
-		TargetInfo struct{ TargetID, Type string }
-		Request    struct{ URL, Method string }
+		SessionID    string
+		RequestID    string
+		NetworkID    string
+		FrameID      string
+		ResourceType string
+		Type         string
+		TargetInfo   struct{ TargetID, Type string }
+		Request      struct{ URL, Method string }
 	}
 	if len(m.Params) > 0 && json.Unmarshal(m.Params, &p) != nil {
 		return // a request in it stays paused
 	}
 	switch m.Method {
 	case "Target.attachedToTarget":
-		if p.TargetInfo.Type != "page" {
+		// Without both IDs a page can be neither ours nor closed. It gets no
+		// command, so it stays paused.
+		if p.TargetInfo.Type != "page" || p.TargetInfo.TargetID == "" || p.SessionID == "" {
 			return
 		}
 		b.mu.Lock()
@@ -104,13 +163,15 @@ func (b *Browser) event(m message) {
 			b.conn.post("", "Target.closeTarget", map[string]any{"targetId": p.TargetInfo.TargetID})
 		}
 	case "Target.detachedFromTarget":
+		// A popup that closes, by itself or because of us, ends nothing else.
 		b.mu.Lock()
-		ours := p.SessionID == b.session
+		ours := p.SessionID != "" && p.SessionID == b.session
 		b.mu.Unlock()
 		if ours {
 			go b.Close()
 		}
 	case "Inspector.targetCrashed":
+		// Any crash ends the browser, even that of a popup.
 		go b.Close()
 	case "Browser.downloadWillBegin":
 		b.mu.Lock()
@@ -123,8 +184,12 @@ func (b *Browser) event(m message) {
 		b.conn.post(m.Session, "Page.handleJavaScriptDialog", map[string]any{"accept": p.Type == "beforeunload"})
 	case "Fetch.requestPaused":
 		b.mu.Lock()
-		main := p.FrameID == b.target
-		ok := b.target != "" && m.Session == b.session && b.permits(main, p.NetworkID, p.Request.Method, p.Request.URL)
+		// Only a document for the main frame needs the permit. Any other named frame
+		// counts as a child. Without a frame or a type the request could be such a
+		// document, so it is refused.
+		main := p.FrameID == b.target && p.ResourceType == "Document"
+		ok := b.target != "" && p.FrameID != "" && p.ResourceType != "" && m.Session == b.session &&
+			b.permits(main, p.NetworkID, p.Request.Method, p.Request.URL)
 		if ok && main {
 			b.permit.releases.Add(1)
 			go b.release(b.permit, m.Session, p.RequestID)
@@ -139,20 +204,19 @@ func (b *Browser) event(m message) {
 	}
 }
 
-// permits is called with mu held.
+// permits is called with mu held. main means a document for the main frame. A
+// permit whose context has ended stays in place until replaced, and still counts it.
 func (b *Browser) permits(main bool, loader, method, raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || method != "GET" {
-		return false
-	}
+	ok := err == nil && method == "GET" && b.scope.site(u)
 	if !main {
-		return b.scope.site(u)
+		return ok
 	}
 	p := b.permit
-	if p == nil || p.ctx.Err() != nil {
+	if p == nil {
 		return false
 	}
-	if !b.scope.site(u) || !p.allow(u) {
+	if p.ctx.Err() != nil || !ok || !p.allow(u) {
 		p.refused = true
 		return false
 	}
@@ -171,6 +235,13 @@ func (b *Browser) release(p *permit, session, id string) {
 		if q, err = b.conn.queue(session, "Fetch.continueRequest", map[string]any{"requestId": id}, nil); err == nil {
 			err = b.conn.send(p.ctx, q)
 		}
+	}
+	if err != nil {
+		// p, because b.permit may be a later one. This comes before Done, so the
+		// outcome is final once replace has returned.
+		b.mu.Lock()
+		p.refused = true
+		b.mu.Unlock()
 	}
 	p.releases.Done()
 	// An error from send means that no whole command was written. Without one,
@@ -210,8 +281,12 @@ func (b *Browser) replace(p *permit) {
 	}
 }
 
-// outcome reports whether a permit refused anything, and the last document that
-// it allowed.
+// outcome reports whether a document for the main frame was refused under this
+// permit, for any reason, or a download started. A document that was allowed but
+// dropped before its release was written counts too. It also reports the last
+// document allowed. Nothing else is a refusal: not a child frame, a subresource, a
+// request without its frame or type, or a popup that was closed. So without a
+// refusal or a document, a caller knows only that nothing was observed.
 func (b *Browser) outcome(p *permit) (refused bool, loader string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

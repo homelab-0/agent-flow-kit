@@ -44,9 +44,10 @@ func driver(t *testing.T, r, w *os.File) *Browser {
 	}
 	life.out.Close()
 	life.in.Close()
+	exited := make(chan struct{})
 	b := &Browser{scope: scope{at(t, "http://127.0.0.1:1/")}, desk: fakeDesk{make(chan string, 8)}, app: "app", dir: dir, cmd: cmd,
-		exited: make(chan struct{}), ready: make(chan struct{}), target: "main", session: "S"}
-	go func() { _ = cmd.Wait(); close(b.exited) }()
+		exited: exited, ready: make(chan struct{}), target: "main", session: "S"}
+	go func() { _ = cmd.Wait(); close(exited) }()
 	b.conn = newConn(r, w, b.event)
 	t.Cleanup(func() {
 		b.Close()
@@ -132,14 +133,20 @@ func (p *peer) resume(t *testing.T, stalled <-chan error) {
 
 const site = "http://127.0.0.1:1/a"
 
-// request reports a request that waits for a decision.
-func (p *peer) request(t *testing.T, id, session, frame, method, url string) {
+// resource reports a request that waits for a decision.
+func (p *peer) resource(t *testing.T, id, session, frame, kind, method, url string) {
 	t.Helper()
-	p.send(t, `{"method":"Fetch.requestPaused","sessionId":%q,"params":{"requestId":%q,"networkId":%q,"frameId":%q,"request":{"url":%q,"method":%q}}}`,
-		session, id, "loader "+id, frame, url, method)
+	p.send(t, `{"method":"Fetch.requestPaused","sessionId":%q,"params":{"requestId":%q,"networkId":%q,"frameId":%q,"resourceType":%q,"request":{"url":%q,"method":%q}}}`,
+		session, id, "loader "+id, frame, kind, url, method)
 }
 
-// document is a request to replace the page.
+// request is a request for the document of a frame.
+func (p *peer) request(t *testing.T, id, session, frame, method, url string) {
+	t.Helper()
+	p.resource(t, id, session, frame, "Document", method, url)
+}
+
+// document is an ordinary one that replaces the page.
 func (p *peer) document(t *testing.T, id string) {
 	t.Helper()
 	p.request(t, id, "S", "main", "GET", site)
