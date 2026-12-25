@@ -32,12 +32,7 @@ type owner struct {
 // own runs the stand-in panel. handle, if any, is part of each action.
 func own(t *testing.T, handle func(o *owner, word string)) *owner {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "afk") // a test's own folder can be too long for a socket
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	t.Setenv("XDG_RUNTIME_DIR", dir)
+	runtimeDir(t)
 	o := &owner{views: make(chan View), done: make(chan error, 1)}
 	o.grant, o.end = context.WithCancel(context.Background())
 	t.Cleanup(o.end)
