@@ -4,6 +4,7 @@ package live
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -37,9 +38,10 @@ const (
 	theirs = `(?:his|her|their|[^ ]+'s?)`
 	into   = `\b(?:in|on|from|through|inside|across|within)`
 	places = `(?:inbox|e-?mails?|messages|mail|calendar|files|documents|desktop|drive|slack|gmail|outlook|contacts|page|history|tabs?)`
-	stores = `(?:inbox|mailbox|e[ -]?mails?|messages|texts|chats?|dms|voicemails?|calendar|contacts|files|folders?|docs|sheets|downloads|bookmarks|notes|photos|passwords?|accounts?|` + apps + `)`
-	apps   = `(?:gmail|outlook|hotmail|slack|dropbox|onedrive|icloud|whatsapp|telegram|sharepoint|evernote|notion|onenote|imessage|microsoft teams|yahoo mail|google (?:drive|calendar|docs|sheets|photos|keep))`
-	shared = `(?:shared|family|team|company|work|office) (?:drive|calendar|chat|folder|files|documents|notes|photos)`
+	stores = `(?:inbox|mailbox|e[ -]?mails?|messages|texts|chats?|dms|voicemails?|calendar|contacts|files|folders?|docs|sheets|downloads|bookmarks|notes|photos|passwords?(?: (?:manager|vault))?|keychain|accounts?|intranet|nas|` + apps + `)`
+	apps   = `(?:gmail|outlook|hotmail|slack|dropbox|onedrive|icloud|whatsapp|telegram|sharepoint|evernote|notion|onenote|imessage|(?:microsoft )?teams|yahoo mail|google (?:drive|calendar|docs|sheets|photos|keep)|` +
+		`discord|signal|messenger|jira|confluence|trello|1password|lastpass|bitwarden|proton ?mail)`
+	shared = `(?:shared|family|team|company|work|office|school) (?:drive|calendar|chat|channel|folder|files|documents|docs|notes|photos|wiki|server|inbox|mailbox|e-?mail)`
 	device = `(?:phone|tablet|computer|laptop|desktop)`
 	nth    = `(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)`
 	mind   = `(?:never ?mind|forget (?:it|that|about (?:it|that))|scratch that)`
@@ -57,7 +59,17 @@ var (
 	// The first group is a verb without "for": "search my email", "google cats".
 	find    = regexp.MustCompile(`^(?:(?:open|go to) google[,. ]+(?:and )?)?(?:search(?: google)? for[,.:!?]* |(search(?: google)?|google|look up) )(?:` + um + `[,.]+ )*(.+)$`)
 	replace = regexp.MustCompile(`^(?:make (?:that|it)|i meant|search instead for) (.+)$`)
-	narrow  = regexp.MustCompile(`^(?:focus on|only|show me|just) (.+?) (?:ones|options|results)$`)
+	// "Focus on wireless ones" and "the wireless ones". See modifier.
+	narrow  = regexp.MustCompile(`^(?:(focus on|only|show me|just) )?(.+?) (ones|options|results)(?: instead)?$`)
+	focus   = regexp.MustCompile(`^(?:just )?(?:focus on|only) .* ones\b`)
+	traits  = regexp.MustCompile(`^(?:(?:and |or )?` + trait + `(?:[ ,]+|$))+$`)
+	brand   = regexp.MustCompile(`^[^ ,:(]+(?: [^ ,:(]+){0,2}$`)
+	noBrand = regexp.MustCompile(`(?:^| )(?:for|with|of|about|to|from|by|in|on|at|and|or|not|no|without|than|is|are|loved|little|young)(?: |$)`)
+	people  = regexp.MustCompile(`[^ ] (?:for|with|of|about|to|from|by) (?:[^ ]+ )?(?:loved|little|young) ones$`)
+	// A correction that names no subject: "actually, wireless", "actually, only
+	// the quiet". Nor does a refinement of a question or of several things.
+	adrift  = regexp.MustCompile(`^(?:focus on|only|just|show me)\b|^(?:(?:the )?` + trait + `(?:[ ,]+|$))+$`)
+	several = regexp.MustCompile(`,| (?:and|or) `)
 	ordinal = regexp.MustCompile(`^(?:open|click|follow) (?:the )?(` + nth + `) (?:result|link|one)$`)
 	// "Google is down" and "Google deleted my account" are chat.
 	statement = regexp.MustCompile(`^(?:(?:maps|drive|docs|photos|chrome|search) )?(?:(?:is|isn't|was|wasn't|were|has|hasn't|had|doesn't|didn't|won't|can't|couldn't|and|just|still|always|never|keeps|says|said|seems|used to|(?:does|did|will|would|can|could|should) (?:not|never|be|have))\b|` +
@@ -82,7 +94,8 @@ var (
 		`|[,:] (?:(?:and|then|also|so|but|because)[ ,]+)*(?:(?:call|remind|tell|ask|e-?mail)|(?:i|we|let|you|he|she|they|it|that|there|this|here)(?:'[a-z]+)?|my|our|the password|` + action + `$)(?: |$)`)
 	// The same without a pause. A question may contain these words.
 	blurted = regexp.MustCompile(`[^ ] [("“]?(?:(?:my|our) (?:[^ ]+ ){1,3}|the (?:password|passcode|code|pin) )(?:is|are|was|were)\b|\b(?:and|but|so|because) i (?:need|want|have|am|will|think|don't|can't)\b|` +
-		`[^ ] (?:open|search|read|check|send|e-?mail|text|call) (?:my|the ` + nth + `|[^ ]+'s)\b|[^ ] (?:make that|i meant?) `)
+		`[^ ] (?:open|search|read|check|send|e-?mail|text|call) (?:my|the ` + nth + `|[^ ]+'s)\b|[^ ] (?:make that|i meant?) |[^ ] i [^ ]+ (?:my|our|his|her)\b|` +
+		`[^ ] (?:please|wait|actually) ` + quit + ` |[^ ] (?:(?:ignore|strike|disregard) (?:that|it|this)|don't search(?: for)? (?:that|it|this))$`)
 	// What may replace a search or narrow one down is a thing. "What I said",
 	// "tell me" and "a reminder to call" are not.
 	clause = regexp.MustCompile(`^(?:i|you|we|he|she|they|it|that|this|these|those|to|for|if|so|and|but|or|no|nope|not|nothing|none|never|don't|do not|really)(?:'[a-z]+)?(?:[ ,]|$)|^(?:wait|sorry|hold on|hang on)(?:,|$| a )|^` + action + `(?:$| ` + object + `)|` +
@@ -104,13 +117,16 @@ var (
 	public = regexp.MustCompile(into + ` (?:my|our) (?:[^ ]+ ){0,2}(?:sizes?|colou?r|style|area|city|town|state|country|county|region|neighbou?rhood|street|zip code|time zone|language|age|price range|budget|life|way|own|` +
 		`head|mind|heart|eyes?|ears?|nose|mouth|teeth|throat|hair|face|skin|chest|stomach|back|neck|shoulders?|arms?|hands?|fingers?|hips?|legs?|knees?|foot|feet|toes?|body|blood|` +
 		`house|home|apartment|bedroom|bathroom|kitchen|basement|attic|roof|walls?|lawn|garden|yard|garage|car|truck|bike|pool)\b`)
-	owned = regexp.MustCompile(into + `(?: all)?(?: of)? (?:` + whose + `|` + theirs + `) (?:[^ ]+ ){0,3}(?:` + stores + `|` + device + `)\b`)
+	owned = regexp.MustCompile(`\b(?:in|on|from|through|inside|across|within|at|using|via|under)(?: all)?(?: of)? (?:` + whose + `|` + theirs + `) (?:[^ ]+ ){0,3}(?:` + stores + `|` + device + `|` + shared + `)\b`)
 	named = regexp.MustCompile(`^the inbox\b|^(?:[^ ]+ ){0,3}(?:e[ -]?mails?|messages|texts|voicemails?) from |^(?:on|from|through|inside|across|within) (?:(?:all|of|the) )*(?:[^ ]+ )?` + stores + `\b|` +
-		into + ` (?:the (?:[^ ]+ ){0,2}|[^ ]+ )?(?:inbox|mailbox|e[ -]?mails?|` + shared + `|` + apps + `)(?: (?:inbox|messages|account|app|folders?|channels?|chats?|files))?(?: (?:from|since|before|after|today|yesterday|last|this|about|with|for|by|that|and|or)\b.*)?$`)
+		into + ` (?:(?:the (?:[^ ]+ ){0,2}|[^ ]+ )?(?:inbox|mailbox|e[ -]?mails?|` + shared + `|` + apps + `)|(?:the )?(?:` + stores + `|` + device + `))(?: (?:inbox|messages|account|app|folders?|channels?|chats?|files))?(?: (?:from|since|before|after|today|yesterday|last|this|about|with|for|by|that|and|or)\b.*)?$`)
+	// "John's email about rent" is a place too. "What's email marketing" is not.
+	letters = regexp.MustCompile(`^` + theirs + ` (?:[^ ]+ ){0,2}(?:inbox|mailbox|e[ -]?mails?|messages|texts|dms|voicemails?|contacts|chats?)\b`)
+	holiday = regexp.MustCompile(`^(?:mother|father|valentine|new year)'s (?:day|eve) `)
 	// "Search X for Y" looks inside X.
 	lookFor   = regexp.MustCompile(` (?:for|about|from|with|since) `)
-	onlyPlace = regexp.MustCompile(`^(?:(?:all|of|the|` + theirs + `) )*(?:` + places + `|` + stores + `|` + device + `)$`)
-	endPlace  = regexp.MustCompile(`(?:^| )` + stores + `$|\b(?:my|our) `)
+	onlyPlace = regexp.MustCompile(`^(?:(?:all|of|the|` + theirs + `) )*(?:` + places + `|` + stores + `|` + device + `|` + shared + `)$`)
+	endPlace  = regexp.MustCompile(`(?:^| )(?:` + stores + `|` + shared + `)$|\b(?:my|our) `)
 )
 
 // The ways to say Stop, and what people put before them.
@@ -120,28 +136,50 @@ const (
 	that    = `(?:the|that|this|my|your)`
 	soon    = `(?: (?:(?:right )?now|right away|immediately|at once|please|esc|thanks|thank you))*`
 	halt    = `(?:make it )?(?:(?:stop(?: it)? )*stop|cancel|abort)(?: (?:it|that|this|doing (?:it|that|this)|` + doing + `|` + that + ` (?:search(?: request)?|request|task)|everything))?` + soon
+	there   = `(?: (?:okay|ok|there|here))?`
 	pause   = `(?:pause(?: it| that)?|be quiet)` + soon
 	hush    = `quiet` + soon
 	softly  = `(?:(?:actually|wait|no|oh|okay|ok|please|just|now|then|and|well|sorry|(?:can|could|would|will) you|i said|i(?:['’ ]d| would)? (?:want|need|like)(?: you)? to|hey|esc|` + mind + `|` + um + `)[ ,.!?]+)*`
 	anyStop = softly + `(?:` + halt + `|` + pause + `|` + hush + `)`
-	more    = `(?:stop ` + doing + `|` + quit + ` ` + that + ` search for) `
+	more    = `(?:stop ` + doing + `|` + quit + ` ` + that + ` search for|stop (?:it|now|okay|ok|there|here)) `
 )
 
 var (
 	stopWords = regexp.MustCompile(`^` + anyStop + `$`)
 	// Stop as a sentence of its own, whatever follows. "Small, quiet" and
 	// "quiet, wireless ones" are descriptions, so a comma is not enough there.
-	stopFirst = regexp.MustCompile(`(?:^|[.!?] )` + softly + `(?:(?:` + halt + `|` + pause + `)[.!?,:]+ |` + hush + `[.!?:]+ |` + more + `)`)
+	stopFirst = regexp.MustCompile(`(?:^|[.!?] )` + softly + `(?:(?:` + halt + there + `|` + pause + `)[.!?,:]+ |` + hush + `[.!?:]+ |` + more + `)`)
 	// Stop at the end. Only a sentence of its own is clear in interim words.
-	stopLast = regexp.MustCompile(`(?:[.!?,] | (?:wait|please|no|okay)[ ,.!?]+)` + softly + `(?:` + halt + `|` + pause + `|` + mind + `)$|[.!?] ` + softly + hush + `$`)
+	stopLast = regexp.MustCompile(`(?:[.!?,] | (?:wait|please|no|okay|actually|and|then)[ ,.!?]+)` + softly + `(?:` + halt + `|` + pause + `|` + mind + `)` + there + `$|[.!?] ` + softly + hush + `$`)
 	stopNow  = regexp.MustCompile(`[.!?] ` + softly + halt + `$`)
-	// Stop between commas, after a request.
-	stopAmid = regexp.MustCompile(`^(.+?), ` + softly + `(?:` + halt + `[.!?,:]+ |` + more + `)`)
+	// Stop between commas.
+	stopAmid = regexp.MustCompile(`(?:, ` + softly + `|: (?:(?:please|wait|no|okay|actually)[ ,]+)+)(?:` + halt + there + `[.!?,:]+ |` + more + `)`)
 	// Stop without a pause before the next request, or after a request.
 	stopThen = regexp.MustCompile(`^(?:` + anyStop + `[ ,]+(?:(?:and|then|but) )*)+(.+)$`)
-	stopTail = regexp.MustCompile(`^(.*?[^ ]) (?:` + halt + `|` + mind + `)$`)
+	stopTail = regexp.MustCompile(`^(.*?[^ ]) (?:` + halt + `|` + mind + `)(` + there + `)$`)
+	// Stop without a pause on either side: before another request, or before a
+	// remark such as "that is wrong".
+	stopMid = regexp.MustCompile(`^(?:(.*?[^ ]) )?(?:` + halt + `|` + mind + `)` + there + ` (?:(?:and|then|but|no|okay) )*(?:(?:search (?:for|google|my|the)|look up|open (?:the|my|google)|scroll (?:up|down)|click|summarize|go to|focus on|make (?:that|it))\b|((?:that|it|this)(?:'s| is| was)|i (?:said|meant))\b)`)
+	// Words before a "stop" that belong to it: "bus stop", "how to stop", "don't stop".
+	notStop = regexp.MustCompile(`(?:^| )(?:to|not|never|don't|won't|can't|cannot|didn't|doesn't|i|you|we|they|he|she|it|bus|truck|tram|train|pit|rest|one|full|door|whistle|non)$`)
+	pausing = regexp.MustCompile(`[.!?,:]+ `)
+	bridge  = regexp.MustCompile(`(?: (?:and|then|but|or|actually|now|just|okay|please|wait|no))+$`)
+	// Requests without words of their own end at Stop, whatever follows.
+	stopFixed = regexp.MustCompile(`^(.*?[^ .!?,:])[,:]?(?: (?:please|wait|no|okay|actually),?)* ` + quit + `(?: |$)`)
+	// "Search for the last stop, Lego movie" may name a stop, unless a request
+	// or a remark about the search follows.
+	stopName   = regexp.MustCompile(`(?:^| )(?:last|next|first|final|f|street|avenue|road|square|station)$`)
+	stopComma  = regexp.MustCompile(` stop[,:] `)
+	stopTitle  = regexp.MustCompile(`^` + aside + `$`)
+	stopRemark = regexp.MustCompile(`^(?:that|it|this|i|you|no|now|please|okay|ok|there|here|right|thanks?)\b`)
+	// Chat: "stop there and pick up milk", "at the light, stop, then turn left".
+	stopChat  = regexp.MustCompile(`\bstop (?:it from ([^ ]+)|(?:there|here) (?:on (?:the|my|your|our)|and (?:pick up|grab|buy|eat))\b)`)
+	stopTold  = regexp.MustCompile(`^([^.!?]*), stop, then (` + action + ` [^.!?]+)$`)
+	stopDoing = regexp.MustCompile(` ` + doing + `$`)
+	// Chat: "show me which options stop", "only after the results stop".
+	stopTopic = regexp.MustCompile(`^(?:how|what|which|who|why|when|where|if|whether|after|before|until|because|once|while|as|don't|do not|never)\b`)
 	// "Search for mice, make that stop" does not correct the search.
-	stopOnly = regexp.MustCompile(`^` + softly + `(?:` + halt + `|` + pause + `|` + mind + `)$`)
+	stopOnly = regexp.MustCompile(`^` + softly + `(?:` + halt + there + `|` + pause + `|` + mind + `)$`)
 )
 
 // The words of a limit, such as "under fifty dollars".
@@ -187,11 +225,11 @@ func normalize(text string) string {
 	}), " ")
 }
 
-var (
-	// Transcribers may end words that were cut off with an ellipsis or a dash.
-	breaks = strings.NewReplacer("…", ". ", " — ", ". ", "—", ". ", " – ", ". ", " - ", ". ", ";", ". ", " | ", ". ", "•", ". ", "。", ". ", "、", ", ", "﹫", "@", "’", "'", "‘", "'", "ʼ", "'")
-	glued  = regexp.MustCompile(`(?i)([^ .!?,]{2}[.!?,])(` + quit + `|pause|quiet|never|actually|make|wait|please|my|i|i'm|open|search|then|and)\b`)
-)
+// Transcribers may end words that were cut off with an ellipsis or a dash.
+var breaks = strings.NewReplacer("…", ". ", " -- ", ". ", "--", ". ", "- and ", "- and ", "- or ", "- or ", " — ", ". ", "—", ". ", " – ", ". ", " - ", ". ", "- ", ". ", ";", ". ", " | ", ". ", "•", ". ", "。", ". ", "、", ", ", "﹫", "@", "’", "'", "‘", "'", "ʼ", "'")
+
+// "Keyboards -John is calling", but not "noise-cancelling" or "-5 degrees".
+var dashed = regexp.MustCompile(` -+(\pL|\d{3})`)
 
 // ending returns text as a request with plain punctuation. Every pause that is
 // longer than a comma becomes a full stop.
@@ -206,7 +244,7 @@ func ending(text string) string {
 		return r
 	}, text)
 	s = breaks.Replace(strings.TrimRight(plain(s), " –"))
-	return request(glued.ReplaceAllString(s, "$1 $2"))
+	return request(spaced(dashed.ReplaceAllString(s, ". $1")))
 }
 
 // hidden reports whether r shows nothing, so that it could split a word that
@@ -225,40 +263,96 @@ func continued(s string) string {
 // "Never mind" does not: "search for ..." can follow it. Nor do words that a
 // longer query could contain, such as "bus stop" or "search for quiet".
 func clearStop(text string) bool {
-	s := continued(ending(text))
+	s := continued(chatty(ending(text)))
 	return stopWords.MatchString(normalize(s)) || stopFirst.MatchString(s) || stopNow.MatchString(s)
+}
+
+// chatty returns s with other words for a "stop" that is clearly part of chat.
+func chatty(s string) string {
+	// "Hey, stop, then close it" has only openers before Stop, so it is no chat.
+	if m := stopTold.FindStringSubmatch(s); m != nil && !stopWords.MatchString(normalize(m[1]+" stop")) && !strings.Contains(m[1]+m[2], "stop") && !command.MatchString(m[1]) && read(request(m[1]), "").op == ask && read(request(m[2]), "").op == ask {
+		return m[1] + ", halt, then " + m[2]
+	}
+	return stopChat.ReplaceAllStringFunc(s, func(match string) string {
+		if stopDoing.MatchString(match) {
+			return match
+		}
+		return "halt" + strings.TrimPrefix(match, "stop")
+	})
 }
 
 // stops reports whether final words mean Stop. What follows Stop is never read
 // as a request or passed on as chat.
 func stops(text string) bool {
-	s := ending(text)
+	s := chatty(ending(text))
 	if clearStop(text) || stopOnly.MatchString(normalize(s)) || stopFirst.MatchString(s) || stopLast.MatchString(s) {
 		return true
 	}
 	// "Stop search for mice" is Stop. "Stop by the store" is chat.
-	for _, m := range [][]string{stopThen.FindStringSubmatch(s), stopAmid.FindStringSubmatch(s)} {
-		if m != nil && read(request(m[1]), "").op != ask {
+	if m := stopThen.FindStringSubmatch(s); stopAmid.MatchString(s) || m != nil && read(request(m[1]), "").op != ask || stopsAfter(s, false) {
+		return true
+	}
+	start := 0
+	for _, at := range append(pausing.FindAllStringIndex(s, -1), []int{len(s), len(s)}) {
+		sentence, rest := s[start:at[0]], s[at[1]:]
+		if stopsAfter(sentence, true) && !(strings.ContainsAny(s[at[0]:at[1]], ",:") && titled(sentence, rest)) {
+			return true
+		}
+		start = at[1]
+	}
+	if m := stopFixed.FindStringSubmatch(s); m != nil {
+		switch read(request(m[1]), "").op {
+		case home, open, scroll, summarize, battery, price:
 			return true
 		}
 	}
-	// "Scroll down stop" is Stop. "Search for stop" and "why did you stop" are not.
+	return false
+}
+
+// titled reports whether "stop" at the end of a search may be part of a title
+// or place that goes on after a comma.
+func titled(said, rest string) bool {
+	before, ok := strings.CutSuffix(said, " stop")
+	return ok && !bridge.MatchString(before) && read(request(before), "any earlier search").op == search && (stopName.MatchString(before) || stopTitle.MatchString(rest)) &&
+		!stopRemark.MatchString(rest) && !stopOnly.MatchString(normalize(rest)) && read(request(rest), "any earlier search").op == ask
+}
+
+// stopsAfter reports whether s has a request or chat and then Stop, without a
+// pause. "Scroll down stop" is Stop. "Search for stop" and "why did you stop"
+// are not. If more follows s, "search for the bus stop" is not Stop either.
+func stopsAfter(s string, more bool) bool {
+	does := func(before string) bool {
+		before = request(bridge.ReplaceAllString(before, ""))
+		op := read(before, "any earlier search").op
+		if op == clarify {
+			// "Show me hotel options" or a list with a remark in it is too unclear to
+			// search, but still a request.
+			if m := narrow.FindStringSubmatch(before); m != nil && m[3] != "ones" {
+				return !stopTopic.MatchString(emphasis.ReplaceAllString(m[2], ""))
+			}
+			op = read(series.ReplaceAllString(before, "$1"), "any earlier search").op
+		}
+		return op != ask && op != clarify
+	}
+	if m := stopMid.FindStringSubmatch(s); m != nil && !notStop.MatchString(m[1]) && (m[2] == "" || strings.TrimSpace(leadIn.ReplaceAllString(m[1]+" ", "")) == "" || does(m[1])) {
+		return true
+	}
 	m := stopTail.FindStringSubmatch(s)
-	if m == nil || strings.HasSuffix(m[1], " to") {
+	if m == nil || strings.HasSuffix(m[1], " to") || (more || m[2] != "") && notStop.MatchString(m[1]) {
 		return false
 	}
-	op := read(request(m[1]), "any earlier search").op
-	return op != ask && op != clarify
+	return does(m[1])
 }
 
 // parse reads final words. Anything that is not clearly a request is chat, and
 // a request that is unclear or out of bounds is a question. Stop comes first.
 func parse(text, previous string) intent {
-	if stops(text) {
+	lines := unwrapped(text)
+	if stops(text) || strings.ContainsAny(text, newLines) && stops(lines) {
 		return intent{op: stop}
 	}
 	i := read(ending(text), previous)
-	if i.op == search && strings.ContainsFunc(text, hidden) {
+	if i.op == search && (strings.ContainsFunc(text, hidden) || strings.ContainsAny(text, newLines) && read(ending(lines), previous) != i) {
 		return intent{op: clarify}
 	}
 	return i
@@ -289,51 +383,146 @@ func read(s, previous string) intent {
 		return intent{op: pageQuestion}
 	}
 	var verb, phrase string
-	var replaced, narrowed bool
+	corrects, refines := false, false // what the first part does to an earlier search
 	if m := find.FindStringSubmatch(s); m != nil {
 		verb, phrase = m[1], m[2]
 		if verb != "" && verb != "look up" && statement.MatchString(phrase) {
 			return intent{op: ask}
 		}
 	} else if m := replace.FindStringSubmatch(s); m != nil {
-		phrase, replaced = m[1], true
-	} else if m := narrow.FindStringSubmatch(s); m != nil {
-		phrase, narrowed = m[1], true
+		phrase, corrects = m[1], true
+	} else if m := narrow.FindStringSubmatch(s); m != nil && m[1] != "" {
+		phrase, corrects, refines = s, true, true
 	} else {
 		return intent{op: ask}
-	}
-	if previous == "" && (replaced || narrowed) {
-		return intent{op: clarify}
 	}
 	// The last correction counts, and is checked like a request of its own. What
 	// it corrects must still be one plain query.
 	parts := amend.Split(phrase, -1)
 	for i, part := range parts {
-		if endsInStop(part) || (i > 0 || replaced) && stopOnly.MatchString(part) {
+		if endsInStop(part) || (i > 0 || corrects) && stopOnly.MatchString(part) {
 			return intent{op: stop}
 		}
-		if runsOn(part) {
+	}
+	if corrects && previous == "" || len(parts) > 8 || len(phrase) > 2048 {
+		return intent{op: clarify}
+	}
+	for i, part := range parts {
+		how := fresh
+		if i > 0 || corrects {
+			part, how = modifier(part)
+		}
+		if i == 0 && refines && how == fresh || runsOn(part) {
 			return intent{op: clarify}
 		}
 	}
-	if len(parts) > 1 {
-		verb, phrase, replaced = "", parts[len(parts)-1], true
+	return settle(parts, verb, previous, corrects)
+}
+
+// How a correction refers to the search that it corrects.
+type reference uint8
+
+const (
+	fresh   reference = iota // it names its own subject: "earbuds", "gifts for loved ones"
+	unsure                   // "hotel options", which may be another subject
+	vague                    // "vegan options", which may be one too
+	focused                  // "focus on wireless ones"
+	bare                     // "wireless ones"
+	branded                  // "Nike ones", which is only clear after another "ones"
+)
+
+// modifier returns what a correction adds to a search, or all of it if it names
+// its own subject. Only traits before "ones" are always clear. "Focus on" and
+// "only" can also add a brand, but "show me hotel options" may be about something
+// else. So may "vegan options", and no list can tell it from "wireless options".
+func modifier(s string) (string, reference) {
+	m := narrow.FindStringSubmatch(s)
+	if m == nil {
+		return s, fresh
 	}
-	if m := again.FindStringSubmatch(phrase); m != nil && replaced {
-		return read(m[1], previous)
+	verb, words, noun := m[1], emphasis.ReplaceAllString(m[2], ""), m[3]
+	trait, named := traits.MatchString(words), brand.MatchString(words) && !noBrand.MatchString(words)
+	switch {
+	case trait && noun != "ones":
+		return words, vague
+	case verb != "" && (trait || named && focus.MatchString(s)):
+		return words, focused
+	case verb != "":
+		return words, unsure
+	case trait:
+		return words, bare
+	case noun == "results" || noun == "options" && !named || noun == "ones" && people.MatchString(s):
+		return s, fresh
+	case noun == "ones" && named:
+		return words, branded
 	}
-	if narrowed {
-		phrase = emphasis.ReplaceAllString(phrase, "")
+	return words, unsure
+}
+
+// settle returns the search that a query and its corrections ask for. Verb and
+// corrects say how the first part was put.
+func settle(parts []string, verb, previous string, corrects bool) intent {
+	last := len(parts) - 1
+	phrase, earlier := parts[last], ""
+	how, corrected := fresh, fresh
+	if last > 0 || corrects {
+		if m := again.FindStringSubmatch(phrase); m != nil {
+			i := read(m[1], previous)
+			if _, how := modifier(i.query); how == bare || how == vague || how != fresh && strings.HasSuffix(i.query, " ones") {
+				return intent{op: clarify}
+			}
+			return i
+		}
+		phrase, how = modifier(phrase)
+		if last > 1 || last == 1 && corrects {
+			earlier, corrected = modifier(parts[last-1])
+		}
+		if how == unsure || how == vague || how == branded && corrected == fresh || last > 0 && how == fresh && adrift.MatchString(phrase) ||
+			corrected != fresh && strings.HasSuffix(phrase, " results") {
+			return intent{op: clarify}
+		}
+	}
+	base := previous
+	if last > 0 && how != fresh {
+		// "Focus on wireless ones" needs what was said before it, which must be a
+		// search of its own. An earlier search is no substitute.
+		before := settle(parts[:last], verb, previous, corrects)
+		if before.op != search {
+			return intent{op: clarify}
+		}
+		if corrected != fresh && (last == 1 || how != focused) {
+			// "Nike ones, actually Adidas ones": the second takes the first one's
+			// place, so nothing of the first is searched.
+			replaced := append(slices.Clone(parts[:last-1]), parts[last])
+			if corrected == focused {
+				replaced[last-1] = "focus on " + phrase + " ones"
+			}
+			return settle(replaced, verb, previous, corrects)
+		}
+		if corrected != fresh && !(traits.MatchString(phrase) && traits.MatchString(earlier)) {
+			return intent{op: clarify}
+		}
+		base = before.query
+	}
+	// An earlier search must be one thing too, whichever turn it is from.
+	if subject := strings.ToLower(base); how != fresh && (several.MatchString(subject) || question.MatchString(subject)) {
+		return intent{op: clarify}
+	}
+	if last > 0 {
+		verb, corrects = "", true
 	}
 	// "Make it under fifty dollars" does not say what to search for, and "search
 	// my email for invoices" is outside this browser grant.
-	if filler(phrase) || pointing.MatchString(phrase) || replaced && limitsOnly(phrase) || narrowed && anyOnes.MatchString(phrase) ||
-		(replaced || narrowed) && clause.MatchString(phrase) || private(phrase, verb) {
+	if filler(phrase) || pointing.MatchString(phrase) || corrects && (how == fresh && limitsOnly(phrase) || clause.MatchString(phrase)) ||
+		how != fresh && anyOnes.MatchString(phrase) || private(phrase, verb) {
 		return intent{op: clarify}
 	}
 	query := phrase
-	if narrowed {
-		query = refine(phrase, previous)
+	if how != fresh {
+		query = refine(phrase, base)
+		if private(strings.ToLower(base), "") || private(query, "") || discloses(query) {
+			return intent{op: clarify}
+		}
 	}
 	if len(query) > 256 || strings.TrimSpace(query) == "" || strings.ContainsAny(query, "@\\") || strings.Contains(query, "://") {
 		return intent{op: clarify}
@@ -341,8 +530,18 @@ func read(s, previous string) intent {
 	return intent{op: search, query: query}
 }
 
+var (
+	connection = regexp.MustCompile(`\b(?:wired|wireless)\b`)
+	things     = regexp.MustCompile(`\b` + thing + `\b`)
+	// "Wireless" among the traits before a subject, or between a brand and a
+	// known thing. In "books about wireless networks" it is part of the subject.
+	connected      = regexp.MustCompile(`^((?:` + trait + ` )*)(?:wired|wireless) (.+)$`)
+	connectedBrand = regexp.MustCompile(`^((?:[^ ,]+ ){1,3}?)(?:wired|wireless) ((?:` + trait + ` )*` + thing + `(?: .*)?)$`)
+)
+
 // refine adds a modifier to the previous query. It keeps the original noun
-// phrase when the user refers back to "ones".
+// phrase when the user refers back to "ones", without a "wired" or "wireless"
+// that the modifier takes back.
 func refine(modifier, previous string) string {
 	lead, rest := "", previous
 	for _, prefix := range []string{"the best ", "best ", "top "} {
@@ -351,8 +550,14 @@ func refine(modifier, previous string) string {
 			break
 		}
 	}
-	if modifier == "wireless" || modifier == "wired" {
-		rest = strings.TrimPrefix(strings.TrimPrefix(rest, "wired "), "wireless ")
+	for traits.MatchString(modifier) && connection.MatchString(modifier) {
+		m := connected.FindStringSubmatch(rest)
+		if m == nil {
+			if m = connectedBrand.FindStringSubmatch(rest); m == nil || noBrand.MatchString(m[1]) || things.MatchString(m[1]) {
+				break
+			}
+		}
+		rest = m[1] + m[2]
 	}
 	return lead + modifier + " " + rest
 }
@@ -361,7 +566,7 @@ func refine(modifier, previous string) string {
 // cancel" does. "How to cancel" is a query.
 func endsInStop(query string) bool {
 	tail := stopTail.FindStringSubmatch(query)
-	return strings.HasSuffix(query, " stop") || tail != nil && tail[1] != "how to"
+	return strings.HasSuffix(query, " stop") || tail != nil && tail[1] != "how to" && (tail[2] == "" || !notStop.MatchString(tail[1]))
 }
 
 // runsOn reports whether a query goes on after its end: with another sentence,
@@ -369,7 +574,10 @@ func endsInStop(query string) bool {
 // a query ends, so none of it is searched.
 func runsOn(query string) bool {
 	s := thinking.ReplaceAllString(query, "")
-	if retracted.MatchString(s) {
+	if retracted.MatchString(s) || discloses(s) || !oneThing(s) {
+		return true
+	}
+	if at := stopComma.FindStringIndex(s); at != nil && !notStop.MatchString(s[:at[0]]) && !stopName.MatchString(s[:at[0]]) {
 		return true
 	}
 	s = continued(s)
@@ -387,13 +595,17 @@ func private(query, verb string) bool {
 	if howTo.MatchString(s) {
 		return false
 	}
-	if owned.MatchString(s) || named.MatchString(s) || mine.MatchString(public.ReplaceAllString(s, "")) {
+	if owned.MatchString(s) || named.MatchString(s) || !question.MatchString(s) && letters.MatchString(holiday.ReplaceAllString(s, "")) || mine.MatchString(public.ReplaceAllString(s, "")) {
 		return true
 	}
-	if at := lookFor.FindStringIndex(s); at != nil && verb != "" {
-		return onlyPlace.MatchString(s[:at[0]]) || endPlace.MatchString(s[:at[0]])
+	// "Search Google Keep" leaves "keep" after the verb.
+	isPlace := func(s string) bool {
+		return onlyPlace.MatchString(s) || strings.HasSuffix(verb, "google") && onlyPlace.MatchString("google "+s)
 	}
-	return strings.HasPrefix(verb, "search") && onlyPlace.MatchString(s)
+	if at := lookFor.FindStringIndex(s); at != nil && verb != "" {
+		return isPlace(s[:at[0]]) || endPlace.MatchString(s[:at[0]])
+	}
+	return strings.HasPrefix(verb, "search") && isPlace(s)
 }
 
 func (i intent) aboutPage() bool {
