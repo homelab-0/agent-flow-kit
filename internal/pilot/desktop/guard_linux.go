@@ -23,7 +23,8 @@ func sessionError(stop, task error) error {
 // binding. A second press, portal loss or timeout cancels even a busy
 // session. No shortcut registration survives this call. prompt must return
 // once its text is visible. A press that the bus sent here before then is
-// refused. One still on its way to the bus cannot be told from a later press.
+// refused, and so is one sent before the bus answers a query made right after.
+// One still on its way to the bus by then cannot be told from a later press.
 func Guard(parent context.Context, prompt func(string), run func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()

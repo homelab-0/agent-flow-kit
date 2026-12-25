@@ -80,7 +80,8 @@ func PressStop() error {
 // between polls is never noticed. A second session can overlap this one if the
 // lock is deleted.
 //
-// prompt must return once its text is visible. An earlier press is refused.
+// prompt must return once its text is visible. A connection queued by then is
+// refused. An earlier key press that connects later counts as the test.
 func KeyGuard(parent context.Context, prompt func(string), run func(context.Context) error) error {
 	if parent.Err() != nil {
 		return parent.Err()

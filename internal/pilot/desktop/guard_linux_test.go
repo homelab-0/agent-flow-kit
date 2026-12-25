@@ -3,6 +3,10 @@ package desktop
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +205,53 @@ func TestGuardsRefuseEarlyPress(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A press can follow the prompt and still precede the bus reply that ends the
+// early period. The relay holds the guard's query until the bus has sent a press.
+func TestGuardRefusesPressBeforeBusReply(t *testing.T) {
+	c, bound, _, _ := privatePortal(t, "activate")
+	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "relay"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := net.Dial("unix", strings.TrimPrefix(os.Getenv("DBUS_SESSION_BUS_ADDRESS"), "unix:path="))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+l.Addr().String())
+	prompted, relayed := make(chan struct{}, 1), make(chan struct{})
+	go func() {
+		defer close(relayed)
+		defer server.Close()
+		client, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		go io.Copy(client, server)
+		buf := make([]byte, 4096)
+		for n, err := client.Read(buf); err == nil; n, err = client.Read(buf) {
+			if len(bound) > 0 { // The first message after binding is the query.
+				if len(prompted) == 0 {
+					t.Error("queried the bus before the prompt returned")
+				}
+				activate(t, c, <-bound, stopID)
+			}
+			server.Write(buf[:n])
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := false
+	// The gap only exposes a misplaced query. The relay orders the press.
+	prompt := func(string) { time.Sleep(promptGap); prompted <- struct{}{} }
+	err = Guard(ctx, prompt, func(context.Context) error { started = true; return nil })
+	l.Close()
+	<-relayed
+	if started || !errors.Is(err, errEarly) {
+		t.Fatal("press before the bus reply not refused", started, err)
 	}
 }
 
