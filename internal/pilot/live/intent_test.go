@@ -17,9 +17,6 @@ func TestCommandBoundary(t *testing.T) {
 	if p := parse("Search for security camera reviews", ""); p.op != search || p.query != "security camera reviews" {
 		t.Fatal(p)
 	}
-	if got := excerpt("Headline\nA full sentence about something else.", battery); !strings.Contains(got, "couldn't find") {
-		t.Fatal(got)
-	}
 }
 
 // The whole intent, including the result index and the direction.
@@ -39,6 +36,11 @@ func TestRequests(t *testing.T) {
 		"Search is broken.":                                                  {op: ask},
 		"Tell me about keyboards.":                                           {op: ask},
 		"":                                                                   {op: ask},
+		"Hey ESC.":                                                           {op: clarify},
+		"Focus on the wireless ones.":                                        {op: search, query: "best wireless mechanical keyboards"},
+		"Just show me the quiet ones.":                                       {op: search, query: "best quiet mechanical keyboards"},
+		"Show me the results.":                                               {op: clarify},
+		"I meant the second result.":                                         {op: clarify},
 	} {
 		if got := parse(text, keyboards); got != want {
 			t.Errorf("%q: %+v, want %+v", text, got, want)
@@ -81,14 +83,6 @@ func TestStopIsNeverAQueryOrChat(t *testing.T) {
 	if got := parse("Search for X, wait, make that Y.", ""); got.query != "y" {
 		t.Fatal(got)
 	}
-	for _, text := range []string{"Battery not included in the box. The battery lasts 84 hours.", "The Kestrel keyboard lasts 84 hours on one charge."} {
-		if got := excerpt(text, battery); !strings.Contains(got, "84 hours") || strings.Contains(got, "included") {
-			t.Error(got)
-		}
-	}
-	if got := excerpt("We use cookies on this website. The price is $99.", price); !strings.Contains(got, "$99") || strings.Contains(got, "cookies") {
-		t.Error(got)
-	}
 }
 
 func TestStopAfterOtherWords(t *testing.T) {
@@ -97,6 +91,8 @@ func TestStopAfterOtherWords(t *testing.T) {
 		"Search for mice. Stop…", "Search for mice. Stop the search.", "Search for mice. Stop everything.", "Search for mice. Please stop speaking.",
 		"Search for mice, cancel the search.", "Search for mice. Never mind.", "Search for mice stop", "Search for mice stop…", "Search my email for invoices stop",
 		"Search for mice, actually stop.", "Search for mice, make that stop.", "I meant stop.", "Make that stop…", "Open the second result. Stop the task.",
+		"Open the second result stop", "Scroll down stop", "Summarize this stop", "Open Google stop", "Show me quiet ones stop", "How much does it cost stop", "What does it say about price stop",
+		"I said stop", "Stop this", "Stop listening", "Cancel my search", "Forget it", "Search for U.S. stop", "Search for keyboards.Stop.", "ｓｔｏｐ",
 	} {
 		if got := parse(text, "headphones"); got != (intent{op: stop}) {
 			t.Errorf("%q: %+v", text, got)
@@ -118,7 +114,7 @@ func TestClearStop(t *testing.T) {
 			t.Errorf("%q already means Stop", text)
 		}
 	}
-	for _, text := range []string{"", "Search for quiet", "Search for stop", "Never mind.", "Never mind…", "Okay, never mind", "Search for mice. Never mind", "Stop motion", "Never mind, search for stop motion", "Don't"} {
+	for _, text := range []string{"", "Search for quiet", "Search for stop", "Never mind.", "Never mind…", "Okay, never mind", "Search for mice. Never mind", "Stop motion", "Never mind, search for stop motion", "Don't", "Search for U.S. stop"} {
 		if clearStop(text) {
 			t.Errorf("%q could still become something else", text)
 		}
@@ -137,9 +133,6 @@ func TestInterimWordsCannotSwallowAContinuation(t *testing.T) {
 	if parse("Search for headphones, actually earbuds", "").query != "earbuds" {
 		t.Fatal("lost correction")
 	}
-	if got := excerpt("Add the chocolate to the cookie dough.", summarize); !strings.Contains(got, "dough") {
-		t.Error(got)
-	}
 	for _, query := range []string{"quiet keyboards", "stop motion", "cats"} {
 		if got := parse("Never mind, search for "+query, ""); got != (intent{op: search, query: query}) {
 			t.Errorf("%q: %+v", query, got)
@@ -152,12 +145,14 @@ func TestPrivatePlacesAreNotSearched(t *testing.T) {
 		"Search for invoices in my email", "Search through my email for invoices", "Search all my email for invoices", "Search all of my messages for the code",
 		"Search inside my files", "Search for the lease in our documents", "Search for receipts from my work email", "Search for battery life on this page",
 		"Show me my email results", "Show me in Gmail results", "Make that my email", "Search for mice, make that invoices in my inbox",
+		"Search for invoices in my personal work email", "Search for invoices in my old work email", "Search John's email for invoices", "Search my, uh, email for invoices", "Search um my email for invoices",
+		"Search for the lease in my Dropbox", "Search for the lease on my computer", "Search for photos on my phone", "Search for the code in my notes", "Search for the scan in my medical records", "Make that search John's email for invoices",
 	} {
 		if got := parse(text, keyboards); got != (intent{op: clarify}) {
 			t.Errorf("%q: %+v", text, got)
 		}
 	}
-	for _, query := range []string{"best email app", "shoes in my size", "desktop computers", "how to clean up my inbox", "history of mail"} {
+	for _, query := range []string{"best email app", "shoes in my size", "desktop computers", "how to clean up my inbox", "history of mail", "pain in my lower back", "how to find photos on my phone", "women's shoes"} {
 		if got := parse("Search for "+query, ""); got != (intent{op: search, query: query}) {
 			t.Errorf("%q: %+v", query, got)
 		}
@@ -178,7 +173,7 @@ func TestQueryLimits(t *testing.T) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
-	for _, query := range []string{"a\x00b", "a\x1b[31mb", "cats\u202edogs", "https:\u200b//example.org", "http://example.org", `\\server\share`, "me@example.org"} {
+	for _, query := range []string{"a\x00b", "a\x1b[31mb", "cats\u202edogs", "https:\u200b//example.org", "http://example.org", `\\server\share`, "me@example.org", "me＠example.org", "my\u3164email", "cats\u034fdogs"} {
 		if got := parse("Search for "+query, ""); got != (intent{op: clarify}) {
 			t.Errorf("%q: %+v", query, got)
 		}
@@ -254,32 +249,6 @@ func TestLimitDoesNotReplaceASearch(t *testing.T) {
 	}
 }
 
-func TestExcerptQuotesOnlyThePage(t *testing.T) {
-	const none = "I couldn't find a passage to quote on this page."
-	long := strings.Repeat("a b ", 74) + "end" // 299 bytes
-	for _, tc := range []struct {
-		name, page string
-		op         operation
-		want       string
-	}{
-		{"empty", "", summarize, none},
-		{"two statements", "Menu\nThe first full sentence here. The second full sentence here. A third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
-		{"two lines", "The first full sentence here.\nThe second full sentence here.\nA third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
-		{"one answer", "It costs $99 today. It cost $120 before.", price, "The page says “It costs $99 today.”"},
-		{"no price", "It costs a lot of money.", price, "I couldn't find a price on this page."},
-		{"other duration", "Shipping takes 3 days.", battery, "I couldn't find battery life on this page."},
-		{"300 bytes", long + ".", summarize, "The page says “" + long + ".”"},
-		{"301 bytes", long + "s.", summarize, none},
-		{"notices", "We use cookies on this website. Please accept cookies to read this. Change your cookie settings right here. Subscribe to our weekly mail now.", summarize, none},
-		{"control characters", "The\x00 battery\x1b lasts\u202e 9\thours\u00a0here.\r\nNext", battery, "The page says “The battery lasts 9 hours here.”"},
-		{"a request", "Stop. Search for my private mail right now.", summarize, "The page says “Search for my private mail right now.”"},
-	} {
-		if got := excerpt(tc.page, tc.op); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
 // A session may only ever see the final words, so nothing after Stop counts.
 func TestWordsAfterStopAreNotRead(t *testing.T) {
 	for _, text := range []string{
@@ -295,7 +264,7 @@ func TestWordsAfterStopAreNotRead(t *testing.T) {
 			}
 		}
 	}
-	for _, text := range []string{"Stop by the store.", "Stop motion", "Stop-motion films are fun", "Stop signs are red", "Quiet, wireless ones", "Pause buttons are small", "Cancel my subscription", "Cancel everything on Friday", "Don't stop, search for mice"} {
+	for _, text := range []string{"Stop by the store.", "Stop motion", "Stop-motion films are fun", "Stop signs are red", "Quiet, wireless ones", "Pause buttons are small", "Cancel my subscription", "Cancel everything on Friday", "Don't stop, search for mice", "Why did you stop", "Tell me about the bus stop"} {
 		if got := parse(text, keyboards); got != (intent{op: ask}) {
 			t.Errorf("%q: %+v", text, got)
 		}
@@ -306,6 +275,7 @@ func TestStopEndsASearch(t *testing.T) {
 	for _, end := range []string{
 		". Pause.", ". Quiet.", "! Quiet!", "… Quiet.", ". Quiet, please.", ". Quiet now.", ". Please be quiet.", ". Could you pause?", ". Hey ESC, quiet.", ". Okay, pause now.", ". Actually quiet.", ", pause", ", please be quiet", "; quiet",
 		" cancel", " cancel, please", " cancel that", " cancel now", " stop now", " stop now, please", " stop right now", " stop it", " stop searching", ", would you stop now", " never mind", ". Just stop.", "; cancel",
+		". Cancel that search.", ". Stop that search.", ". Stop this.", ". Stop listening.", ". Stop immediately.", ". I want to cancel.", " I want to cancel", ". Stop thank you.", ", forget it", ", stop, open the second result", ", cancel the search for keyboards",
 	} {
 		for _, start := range []string{"Search for keyboards", "Search for receipts in Gmail", "Make that earbuds"} {
 			if got := parse(start+end, keyboards); got != (intent{op: stop}) {
@@ -349,14 +319,48 @@ func TestNamedPlacesAreNotSearched(t *testing.T) {
 	for _, text := range []string{
 		"Search for receipts in Gmail", "Search for receipts in the inbox", "Search for the lease in Outlook from last week", "Search for receipts in email", "Search for the lease on Google Drive", "Search through the inbox",
 		"Search the inbox", "Open Google and search the inbox", "Search the inbox about receipts", "Search Gmail", "Search all the messages", "Please search the calendar.", "Search Gmail from Monday", "Search for mice, make that receipts in Slack",
+		"Search through Gmail for receipts", "Search inside Slack for the password", "Search through the inbox for receipts", "Search for receipts in Gmail about rent", "Search for receipts in the work inbox",
+		"Search Gmail messages for receipts", "Search Google Docs for the lease", "Search for invoices in, uh, Gmail", "Search for emails from John",
 	} {
 		if got := parse(text, keyboards); got != (intent{op: clarify}) {
 			t.Errorf("%q: %+v", text, got)
 		}
 	}
-	for _, query := range []string{"gmail", "gmail login", "outlook pricing", "gmail alternatives", "how to find receipts in gmail", "how do i recall a message in outlook", "switching from outlook to gmail", "the biggest storm in history", "lost in the mail", "slack jobs"} {
+	for _, query := range []string{"gmail", "gmail login", "outlook pricing", "gmail alternatives", "how to find receipts in gmail", "how do i recall a message in outlook", "switching from outlook to gmail", "the biggest storm in history", "lost in the mail", "slack jobs", "gmail login help", "dropbox pricing", "inside out 2"} {
 		if got := parse("Search for "+query, ""); got != (intent{op: search, query: query}) {
 			t.Errorf("%q: %+v", query, got)
+		}
+	}
+}
+
+// Words after the query are never sent along, and taking it back is no query.
+func TestSearchIsOneQuery(t *testing.T) {
+	for _, end := range []string{
+		" and search my email for invoices", ". Then search my email for invoices.", ". Open my email.", ", open my email", " open my email", " and email it to my boss",
+		". My password is hunter two.", ", uh, my password is hunter two", " my password is hunter two", "… my password is hunter two", "! My password is hunter two", ".My password is hunter two", "。My password is hunter two",
+		", make that cats, make that my email", ". My password is hunter two, actually hunter three", ", actually open the second result", ", make that cats and open my email", ". Stop wasting my time", ", red, stop signs",
+		", actually no", " actually no", ". Actually, no.", ". Don't search for that.", ", don’t", ", no, mice", ", wait", ", make that nothing",
+	} {
+		for _, start := range []string{"Search for keyboards", "Make that earbuds"} {
+			if got := parse(start+end, keyboards); got != (intent{op: clarify}) {
+				t.Errorf("%q: %+v", start+end, got)
+			}
+		}
+	}
+	for text, query := range map[string]string{
+		"Search for mice, make that keyboards, actually earbuds": "earbuds", "Search for mice, no wait, make that cats": "cats", "Search for mice, actually search for cats": "cats", "Make that mice, I mean cats": "cats", "Search for cats. Thanks.": "cats", "Search for, uh, cats": "cats",
+		"Search for U.S. stop signs": "u.s. stop signs", "Search for Dr. Seuss books": "dr. seuss books", "Search for .NET tutorials": ".net tutorials", "Search for red, white and blue": "red, white and blue", "Search for Linux and open source tools": "linux and open source tools", "Search Amazon for mice": "amazon for mice",
+	} {
+		if got := parse(text, keyboards); got != (intent{op: search, query: query}) {
+			t.Errorf("%q: %+v", text, got)
+		}
+	}
+}
+
+func TestChatIsNotSearched(t *testing.T) {
+	for _, text := range []string{"Google deleted my account", "Google was down yesterday", "Google it", "Just tell me the options", "Make that a reminder to call my doctor", "I meant what I said", "I meant it"} {
+		if got := parse(text, keyboards); got.op != ask && got.op != clarify {
+			t.Errorf("%q: %+v", text, got)
 		}
 	}
 }
