@@ -15,6 +15,12 @@ import (
 // finish interrupts it to flush output. Cancellation interrupts for at most
 // grace (zero kills immediately). Detached processes are outside the group.
 func Run(ctx context.Context, cmd *exec.Cmd, finish <-chan struct{}, grace time.Duration) (finished bool, err error) {
+	return RunPausable(ctx, cmd, finish, grace, nil)
+}
+
+// RunPausable also observes a reversible pause. Signals go only to the
+// unreaped private process group. Cancellation still kills a paused group.
+func RunPausable(ctx context.Context, cmd *exec.Cmd, finish <-chan struct{}, grace time.Duration, state func() (bool, <-chan struct{})) (finished bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -39,9 +45,25 @@ func Run(ctx context.Context, cmd *exec.Cmd, finish <-chan struct{}, grace time.
 	}()
 	cancel := ctx.Done()
 	var force <-chan time.Time
+	var changed <-chan struct{}
+	var paused bool
 wait:
 	for {
+		if state != nil {
+			var next bool
+			next, changed = state()
+			if next != paused && ctx.Err() == nil {
+				sig := unix.SIGCONT
+				if next {
+					sig = unix.SIGSTOP
+				}
+				_ = unix.Kill(-pid, sig)
+				paused = next
+			}
+		}
 		select {
+		case <-changed:
+			continue
 		case <-exited:
 			break wait
 		case <-cancel:
