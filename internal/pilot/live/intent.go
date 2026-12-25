@@ -198,12 +198,16 @@ var (
 	// me when the results stop", "only some options stop", "only loved ones stop".
 	stopTopic = regexp.MustCompile(`^(?:(?:the|only|just|show me|focus on|please) )*(?:how|what|which|who|why|when|where|if|whether|after|before|until|because|once|while|as|don't|do not|never)\b|` +
 		` (?:tell me|wondering|asking) (?:how|what|which|who)\b| (?:why|when|where|whether|if)(?: the)?(?: [^ ]+)? (?:ones|options|results)(?: instead)?$|` +
-		`^only (?:some|certain|most|many|a few|few) |^(?:only|just) (?:(?:the|my|our|your|his|her|their|very) )*(?:loved|little|young) ones\b`)
+		`^(?:only|just) (?:(?:the|my|our|your|his|her|their|very) )*(?:loved|little|young) ones\b`)
+	// Chat only if nothing else is said. "Only some options cancel that" is Stop.
+	stopSome = regexp.MustCompile(`^only (?:some|certain|most|many|a few|few) (?:[^ .!?,:]+ ){0,3}(?:ones|options|results)(?: instead)? stop(?: that)?$`)
 	// "Show me options" and "show me Nike ones for work" are requests.
 	stopAll = regexp.MustCompile(`^((?:just )?(?:show me|focus on) (?:[^ ]+ )*?(?:ones|options|results))(?: (?:with|without|for|from|in|under) (.+))?$`)
 	// "Make that Nike ones stop John is calling" has no subject of its own, so it
 	// ends at Stop too. "Reasons old ones stop working" is a subject.
-	stopOnes  = regexp.MustCompile(`^(.+? ones)(?: instead)? ` + quit + `(?: ` + doing + `\b.*|[ ,.!?:]+(.*))?$`)
+	stopOnes = regexp.MustCompile(`^(.+? ones)(?: instead)? ` + quit + `(?: ` + doing + `\b.*|[ ,.!?:]+(.*))?$`)
+	// "Why cancel culture is bad" and "what stop words are" are questions.
+	stopAsked = regexp.MustCompile(`^(?:what|how|why|when|where)$`)
 	stopTheme = regexp.MustCompile(`^(?:[a-z]+ing|motion|signs?)\b`)
 	// "Search for mice, make that stop" does not correct the search.
 	stopOnly = regexp.MustCompile(`^` + softly + `(?:` + halt + there + `|` + pause + `|` + mind + `)$`)
@@ -316,7 +320,7 @@ func stops(text string) bool {
 		return true
 	}
 	// "Stop search for mice" is Stop. "Stop by the store" is chat.
-	if m := stopThen.FindStringSubmatch(s); stopAmid.MatchString(s) || m != nil && read(request(m[1]), "").op != ask || stopsAfter(s, false) {
+	if m := stopThen.FindStringSubmatch(s); stopAmid.MatchString(s) || m != nil && read(request(m[1]), "").op != ask || !stopSome.MatchString(s) && stopsAfter(s, false) {
 		return true
 	}
 	// Stop may end the words since the last pause, or the whole sentence: "search
@@ -330,7 +334,7 @@ func stops(text string) bool {
 		// and a long list is not read again at every comma.
 		named := quitting.MatchString(part)
 		ends := func(said string) bool {
-			return stopsAfter(said, true) && !(strings.ContainsAny(pause, ",:") && titled(said, rest))
+			return stopsAfter(said, true) && !(pause == "" && stopSome.MatchString(said)) && !(strings.ContainsAny(pause, ",:") && titled(said, rest))
 		}
 		if named && (ends(part) || first < start && !stopOnly.MatchString(normalize(part)) && ends(sentence)) {
 			return true
@@ -361,33 +365,35 @@ func titled(said, rest string) bool {
 // pause. "Scroll down stop" is Stop. "Search for stop" and "why did you stop"
 // are not. If more follows s, "search for the bus stop" is not Stop either.
 func stopsAfter(s string, more bool) bool {
-	does := func(before string) bool {
-		before = request(bridge.ReplaceAllString(before, ""))
-		op := read(before, "any earlier search").op
-		if op == clarify {
-			// "Show me hotel options", "make that Nike ones" or a list with a remark in
-			// it is too unclear to search, but still a request.
-			if m := narrow.FindStringSubmatch(before); m != nil {
-				return m[1] == "" || !stopTopic.MatchString(before)
-			}
-			op = read(series.ReplaceAllString(before, "$1"), "any earlier search").op
-		}
-		if m := stopAll.FindStringSubmatch(before); m != nil {
-			return !stopTopic.MatchString(m[1]) && !question.MatchString(m[2]) && !notStop.MatchString(before)
-		}
-		return op != ask && op != clarify
-	}
-	if before, meant := remarked(s); meant == stop && does(before) {
+	if before, meant := remarked(s); meant == stop && requested(before) {
 		return true
 	}
-	if m := stopMid.FindStringSubmatch(s); m != nil && !notStop.MatchString(m[1]) && (m[2] == "" || strings.TrimSpace(leadIn.ReplaceAllString(m[1]+" ", "")) == "" || does(m[1])) {
+	if m := stopMid.FindStringSubmatch(s); m != nil && !notStop.MatchString(m[1]) && (m[2] == "" || strings.TrimSpace(leadIn.ReplaceAllString(m[1]+" ", "")) == "" || requested(m[1])) {
 		return true
 	}
 	m := stopTail.FindStringSubmatch(s)
 	if m == nil || strings.HasSuffix(m[1], " to") || (more || m[2] != "") && notStop.MatchString(m[1]) {
 		return false
 	}
-	return does(m[1])
+	return requested(m[1])
+}
+
+// requested reports whether the words before a Stop are a request.
+func requested(before string) bool {
+	before = request(bridge.ReplaceAllString(before, ""))
+	op := read(before, "any earlier search").op
+	if op == clarify {
+		// "Show me hotel options", "make that Nike ones" or a list with a remark in
+		// it is too unclear to search, but still a request.
+		if m := narrow.FindStringSubmatch(before); m != nil {
+			return m[1] == "" || !stopTopic.MatchString(before)
+		}
+		op = read(series.ReplaceAllString(before, "$1"), "any earlier search").op
+	}
+	if m := stopAll.FindStringSubmatch(before); m != nil {
+		return !stopTopic.MatchString(m[1]) && !question.MatchString(m[2]) && !notStop.MatchString(before)
+	}
+	return op != ask && op != clarify
 }
 
 // remarked looks for Stop and then a remark, without a pause between them. It
@@ -405,6 +411,14 @@ func remarked(s string) (before string, meant operation) {
 		}
 		last := before[strings.LastIndexByte(before, ' ')+1:]
 		place := stopKind.MatchString(last) || stopName.MatchString(last)
+		if stopAsked.MatchString(last) {
+			// Another Stop after the subject still counts.
+			theme := link.Split(s[at+m[0]+1:], 2)[0]
+			if words := quitting.FindAllStringIndex(s[at+m[0]:], 2); len(words) == 1 && words[0][0] == 1 && explained(before+" "+theme, len(before)+1) {
+				at += m[0] + 1
+				continue
+			}
+		}
 		switch {
 		case stopNoun.MatchString(subject) || stopVerb.MatchString(subject) || stopThat.MatchString(last):
 		case place && (perhaps || strings.HasSuffix(subject, "ing")) || m[6] >= 0 && strings.HasSuffix(s[:at+m[6]], "cancel "):
@@ -425,11 +439,22 @@ func parse(text, previous string) intent {
 	if stops(text) || strings.ContainsAny(text, newLines) && stops(lines) {
 		return intent{op: stop}
 	}
-	i := read(ending(text), previous)
+	said := ending(text)
+	i := read(said, previous)
+	if i.op == search && slices.ContainsFunc(append(amend.Split(said, -1), i.query), unexplained) || i.op == ask && trailing(said) {
+		return intent{op: clarify}
+	}
 	if i.op == search && (strings.ContainsFunc(text, hidden) || strings.ContainsAny(text, newLines) && read(ending(lines), previous) != i) {
 		return intent{op: clarify}
 	}
 	return i
+}
+
+// trailing reports whether chat is a request and then a Stop that may be meant
+// as one: "show me Nike ones stop John just walked in".
+func trailing(s string) bool {
+	at := quitting.FindStringIndex(s)
+	return at != nil && at[0] > 0 && !pausing.MatchString(s[:at[0]]) && stopAll.MatchString(request(bridge.ReplaceAllString(s[:at[0]-1], ""))) && requested(s[:at[0]-1]) && unexplained(s)
 }
 
 // read reads a request that does not start with Stop.

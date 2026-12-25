@@ -95,6 +95,99 @@ func oneThing(query string) bool {
 	return true
 }
 
+// A query may contain Stop only as part of a subject. No list of remarks can
+// tell "keyboards stop John walked in" from a subject, so these are the subjects
+// and what may follow them. Anything else is a question. The word is marked with
+// \x01 in these patterns.
+const (
+	halted  = `\x01(?:stop|cancel|abort)`
+	process = `(?:working|loading|charging|smoking|vesting|printing|responding|squeaking|syncing|crashing|freezing|leaking)`
+	noun    = `\x01(?:stop (?:motion|signs?|lights?|buttons?|loss|limits?|words?|codons?|orders?)|cancel (?:culture|buttons?))`
+	owner   = `(?:(?:my|our|your|his|her|their|this|the|an?) )?`
+	being   = `(?:dogs?|cats?|pupp(?:y|ies)|kittens?|pets?|birds?|baby|babies|toddlers?|kids?|child(?:ren)?|people|(?:wo)?m[ae]n|adults)`
+	system  = `(?:(?:windows|android|iphone|mac|linux)(?: \d{1,2})?|computer|browser|apps?|car)`
+	// What may follow a subject: known words and short phrases such as "in Ohio".
+	// Any place may follow "in", but only known words follow "with" or "to".
+	place = `(?:(?:the|an?|my|your|this) )?(?:(?:new|san|santa|los|las|north|south|east|west|st\.?|` + trait + `) )?[^ ]+(?: (?:street|avenue|road|square|park|city|station|airport|train|line|grammar|limit))?`
+	fact  = `(?:` + trait + `|` + thing + `|` + topic + `|` + region + `|` + year + `|near me|nearby|open now|today|(?:wait )?times?|schedules?|routes?|locations?|signs?|lights?|buttons?|loss|limits?|orders?|shops?|clothing|(?:women|men|kid|children)'s|trash can|showers?|` +
+		`bench(?:es)?|shelters?|animation|software|apps?|films?|videos?|kits?|aids?|devices?|tutorials?|examples?|list|table|chart|design|wiring|meaning|definition|strateg(?:y|ies)|trading|laws?|options|results|album|cast|[a-z]{1,3}[ -]?\d{1,4}|topic)`
+	detail = `(?:(?:,? (?:and|or)|,)? (?:` + fact + `|(?:in|on|near|at|around|outside|vs\.?) ` + place + `|flights (?:to|from) ` + place + `|(?:to|for|from|of|with|without|by) ` + owner + `(?:` + trait + ` )?(?:` + fact + `|` + being + `|sale)))*`
+	state  = `(?: (?:(?:is|are|was|were)(?: (?:not |too )?[^ ]+)?|not working|works?|means?))?`
+	about  = detail + state + detail + `$`
+	// What pills, apps and the like stop.
+	trouble = `(?:(?:my|your|an?|the) )?(?:cough(?:s|ing)?|hiccups|colds?|(?:back |foot |knee |tooth |head)?(?:pain|ache)s?|bleeding|snoring|itching|sweating|diarrhea|nausea|hair loss|spam(?: calls| emails| texts)?|ads|pop-?ups|noise|leaks?|rust|mou?ld|bugs|mosquitoes|weeds|viruses)`
+	anyone  = `(?:i|you|we|they|he|she|it|people)`
+	// What people, pets and things stop doing. "Calling" may be a remark.
+	habit = `(?:` + process + `|running|ringing|dripping|beeping|buffering|overheating|updating|sleeping|napping|dreaming|growing|crying|sneezing|coughing|sweating|itching|bleeding|vomiting|snoring|barking|whining|meowing|scratching|biting|chewing|` +
+		`digging|jumping|shedding|peeing|vaping|gambling|overeating|swearing|worrying|overthinking|procrastinating|stuttering|breastfeeding|drinking)`
+	habits  = `(?:` + habit + `|biting ` + owner + `nails|getting (?:signed|logged|locked) out|(?:drinking|eating|taking) (?:coffee|tea|alcohol|soda|caffeine|sugar|salt|meat|dairy|gluten|melatonin|medication|medicine|antibiotics|vitamins|supplements))`
+	fixture = `(?:taps?|faucets?|toilets?|sinks?|showers?|pipes?|drains?|roofs?|nose)`
+	// Any one word may name a booking: "my hotel reservation". See misnamed.
+	member  = `(?:subscription|membership)s?`
+	booked  = `(?:` + member + `|(?:account|order|flight|booking|reservation|appointment|free trial|payment|download|installation|shutdown|merge|rebase|print job)s?)`
+	booking = `(?:(?:my|our|your|his|her|their|this|the|an?) (?:[^ ]+ )?` + booked + `|[^ ]+ ` + member + `|` + booked + `)`
+	// What a question may stop, to its last word.
+	target = `(?:` + trouble + `|` + habits + `|it|them|search engines?|nosebleeds?|a nosebleed|headaches?|acne|dandruff|heartburn|anxiety|panic attacks|(?:the )?(?:ants|rats|flies|fleas)|` + booking + `|` +
+		owner + `(?:(?:` + system + `|automatic|push|phone|e-?mail|text|spam|junk|unwanted) )*(?:updates?|notifications?|(?:robo)?calls|(?:e-?)?mails?|texts|alerts|autoplay|autocorrect)|` +
+		owner + `(?:` + process + `|running|ringing|dripping|beeping|barking|crying|leaky|runny) (?:` + being + `|` + thing + `|` + fixture + `)|` +
+		`(?:it|them|search engines?|` + owner + `(?:` + being + `|` + thing + `|` + system + `|` + fixture + `)|` + trouble + `) (?:from [a-z]+ing(?: (?:me|us|it|(?:the )?furniture))?|that (?:is|are|keeps?) ` + habit + `|that (?:has|have) a leak))`
+	manner = `(?: (?:fast|quickly|naturally|permanently|forever|at (?:night|home|work)|(?:in|on|for|with|without|during) ` + owner + `(?:` + trait + ` )?(?:` + being + `|` + thing + `|` + system + `|` + region + `|public|pregnancy|house|kitchen|garden)|` + topic + `|apps?))*`
+)
+
+var (
+	subjects = regexp.MustCompile(strings.Join([]string{
+		// "Stop signs", "why cancel culture is bad".
+		noun + about, `^(?:is|are) ` + noun + ` [a-z]+$`,
+		// "Bus stop times", "the last stop in Queens". "The red one" is no place.
+		`(?:^| )(?:bus|truck|tram|train|pit|rest|full|door|whistle|non|emergency|the|an?|last|next|first|final|f|street|avenue|road|square|station) \x01stop` + about,
+		`(?:^| )one \x01stop (?:shop|clothing|(?:women|men|kid|children)'s)` + about,
+		`(?:^\x01cancel (?:[^ ]+ ){1,3}|^[^ ]+ \x01cancel my )(?:subscription|membership|free trial|prime)` + about, `\bnoise \x01cancel` + about,
+		// Titles and set phrases.
+		`^\x01stop (?:i'm in love|in the name of love|making sense|and (?:shop|go)|snoring|drinking|hair loss|spam calls)` + about, `(?:^|^musical )\x01stop the world(?: i want to get off)?` + about,
+		`^(?:` + anyone + ` )?(?:don't|never) \x01stop (?:me now|believin[g']?|the music|(?:he|she|it|they) (?:is|are) [a-z]+ing)` + about,
+		`\b(?:band|album|song|nirvana) \x01` + mind + `(?: the [^ ]+)?` + about, `^\x01never mind the bollocks` + about,
+		// Stop as the verb of a question or of a subject: "how to stop hiccups",
+		// "keyboards stop working". The words before it only show that it is a verb.
+		// What follows may still be a remark, so all of it must be known too. "Can you
+		// stop" is no question: people say it to stop the search.
+		halted + ` ` + process + manner + `(?: when (?:it|the (?:` + thing + `|screen|lid|app)) is [a-z]+| is it (?:dead|broken))?$`, halted + ` when the (?:` + thing + `|screen|lid|app) is [a-z]+$`,
+		`(?:(?:^|[^ ] )(?:how|when|where|what|whether|ways?|tips|time|things to do) to|\bwhat (?:happens|to do|to expect) (?:if|when|before|after) ` + anyone + `|` +
+			`^(?:how|when|where) (?:can|could) ` + anyone + `|^(?:can|should) (?:i|we)|^(?:how|when|where|why) (?:do|does|did|should) ` + anyone + `) ` +
+			halted + ` (?:my (?:dogs?|cats?|puppy|nose) (?:is|are) ` + habit + `|` + target + manner + `(?:(?:,? (?:and|or)|,) ` + target + manner + `)*)$`,
+		`(?:(?:^| )(?:to|that|which|who|can|could|will|would|may|might|must|should)|^(?:do|does|did|can|could|will|would) [^ ]+) \x01stop (?:` + trouble + `|(?:me|us|you|them) ` + habit + `|it ` + process + `)` + manner + `$`,
+		`^(?:why|when|how|where) (?:do|does|did) (?:(?:the|my|your|an?) )?[^ ]+ \x01stop (?:` + habit + `|here)` + manner + `$`,
+		`\b(?:won't|doesn't|didn't|can't) \x01stop [a-z]+ing` + manner + `$`,
+		`\b(?:reasons?|why|when|how to (?:make|help|get)) (?:[^ ]+ )?(?:(?:people|kids|children|babies|dogs|cats|ones) \x01stop ` + habit + manner + `|people \x01stop [a-z]+ing (?:me|us|you|it|(?:that )?they are [a-z]+))$`,
+	}, "|"))
+	// "Wants membership" is no name of a booking.
+	misnamed = regexp.MustCompile(` (?:it|them|` + finite + `) ` + booked)
+)
+
+// explained reports whether the word for Stop at s[at:] belongs to the subject
+// around it. Nothing in s may be left over.
+func explained(s string, at int) bool {
+	return subjects.MatchString(s[:at]+"\x01"+s[at:]) && !misnamed.MatchString(s)
+}
+
+// unexplained reports whether part of a request has a Stop that may be meant as
+// one, with more words after it. Stop at the end has rules of its own.
+func unexplained(part string) bool {
+	s := strings.ToLower(thinking.ReplaceAllString(part, ""))
+	if m := find.FindStringSubmatch(s); m != nil {
+		s = m[2]
+	} else if m := replace.FindStringSubmatch(s); m != nil {
+		s = m[1]
+	}
+	s = strings.Join(strings.Fields(strings.NewReplacer(`"`, "", "“", "", "”", "", "stop-", "stop ", "cancel-", "cancel ", "-stop", " stop").Replace(s)), " ")
+	for _, at := range quitting.FindAllStringIndex(s, -1) {
+		// A longer part is no query, and is not read again at every Stop.
+		if at[1] < len(s) && (len(s) > 256 || !explained(s, at[0])) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCode(s string) bool { return code.MatchString(s) && !years.MatchString(s) }
 
 const (

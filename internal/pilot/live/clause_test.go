@@ -171,7 +171,7 @@ func TestPlacesInBothOrders(t *testing.T) {
 }
 
 func TestLongClauses(t *testing.T) {
-	for _, unit := range []string{", red", " and cats", " at ", " password ", " is my ", ", actually focus on red ones", " stop it ", "a.bb", "\n", "\nred", " (", " between and "} {
+	for _, unit := range []string{", red", " and cats", " at ", " password ", " is my ", ", actually focus on red ones", " stop it ", "a.bb", "\n", "\nred", " (", " between and ", " how to stop", " why cancel culture is", " bus stop signs in"} {
 		text := "Search for keyboards" + strings.Repeat(unit, 3000/len(unit))
 		if got := parse(text, keyboards); got.op == search && len(got.query) > 256 {
 			t.Errorf("%q: %d bytes", unit, len(got.query))
@@ -544,4 +544,108 @@ func TestChatAboutOptions(t *testing.T) {
 	expect(t, ask, "Only little ones stop")
 	expect(t, search, "Search for stop", "Search for bus stop options", "Search for stop loss options", "Search for why do results stop loading", "Google options stop vesting", "Search for F stop, 2021")
 	expect(t, clarify, "Show me bus stop options", "Show me quiet options", "Only hotel results", "Search for the last stop, Lego movie")
+}
+
+// "Bus stop times" and "how to stop" are subjects. Any other Stop inside a query
+// may be meant as Stop, so the words around it are a question and never searched.
+func TestUnexplainedStopIsAQuestion(t *testing.T) {
+	remarks := []string{
+		"John just walked in", "John walked in", "Sarah at the door", "the baby woke up", "what are you doing", "hold on", "calling John", "wrong one", "not that",
+		"dinner", "and John walked in", "bus stop times", "stop signs John walked in", "John walked in stop signs",
+	}
+	for _, start := range []string{
+		"Search for keyboards", "Search for", "Search for Nike ones", "Search for how to clean keyboards", "Search for why keyboards", "Search for how", "Search for what", "Search for keyboards like that", "Search for keyboards that", "Search for shoes I need to", "Search for keyboards which can", "Search for does honey", "Search for the red one",
+		"Search for bus stop times", "Search for bus", "Search for stop signs", "Search for why cancel culture is bad", "Search for keyboards don't", "Search for how to stop hiccups", "Search for mice, make that keyboards",
+		"Make that Nike ones", "Make that Nike ones okay", "Make that Nike ones for kids", "Make that Fruit of the Loom ones", "Make that Little Tikes ones", "Show me Nike ones", "Show me hotel options", "Focus on wireless ones",
+	} {
+		for _, remark := range remarks {
+			for _, more := range []string{"", ", make that cats"} {
+				for _, previous := range []string{"", keyboards} {
+					text := start + " stop " + remark + more
+					if previous == "" && strings.HasPrefix(start, "Search") {
+						continue // a new search does not use an earlier one
+					}
+					if got := parse(text, previous); got != (intent{op: clarify}) && got != (intent{op: stop}) {
+						t.Errorf("%q after %q: %+v", text, previous, got)
+					}
+				}
+			}
+		}
+	}
+	expect(t, clarify,
+		"Search for keyboards stop John just walked in", "Search for keyboards don't stop John is calling", "Search for keyboards never stop John walked in", "Make that Nike ones okay stop John just walked in", "Show me Nike ones stop John just walked in",
+		"Search for bus stop John walked in", "Search for stop signs John walked in", "Search for why stop John walked in", "Search for how to stop John walked in", "Search for don't stop John is calling", "Search for stop John is calling", "Search for keyboards cancel John walked in", "Search for keyboards never mind John walked in",
+		"Search for keyboards can you stop John", "Search for how to stop signs John walked in", "Search for how to stop it hold on", "Search for keyboards like that stop it shouting",
+	)
+	// An earlier search is sent again with its refinement, so it counts too.
+	for previous, want := range map[string]intent{"keyboards stop John walked in": {op: clarify}, "Bus stop signs": {op: search, query: "red Bus stop signs"}} {
+		if got := parse("Focus on red ones", previous); got != want {
+			t.Errorf("after %q: %+v, want %+v", previous, got, want)
+		}
+	}
+}
+
+func TestExplainedStopIsSearched(t *testing.T) {
+	expect(t, search,
+		"Search for why cancel culture is bad", "Search for how cancel culture was started", "Search for what stop words are", "Search for how stop codons are recognized", "Search for how stop orders are executed", "Make that why cancel culture is bad",
+		"Search for bus stop times", "Search for bus stop times in Queens", "Search for the bus stop near Times Square", "Search for stop signs in my town", "Search for one stop shop", "Search for stop motion animation software", "Search for stop and shop hours",
+		"Search for how to stop hiccups", "Search for how to stop Windows updates on my laptop", "Search for how do I stop my dog from barking", "Search for what happens when you stop drinking coffee", "Search for apps that stop spam calls",
+		"Search for toilet won't stop running", "Search for what to do when a baby won't stop crying", "Search for don't stop believing lyrics", "Search for cancel Netflix subscription", "Search for how to cancel a gym membership", "Search for can I cancel my flight",
+	)
+	// Only the subject itself may follow the question word.
+	expect(t, stop, "Search for why cancel culture is bad stop John is calling", "Search for how to clean keyboards stop John is calling", "Search for why stop John is calling", "Search for why devices fail stop he is calling")
+}
+
+// "Only some options stop" may be chat. Nothing else that ends in Stop is.
+func TestStopAfterOnlySome(t *testing.T) {
+	for _, words := range []string{"some", "most", "certain", "a few"} {
+		request := "Only " + words + " options"
+		expect(t, stop, request+" cancel that", request+" never mind", request+" stop. Search for mice.", request+" stop that's wrong", request+" stop now")
+		expect(t, ask, request+" stop", request+" stop that", request+" stop working", request+" stop signs")
+	}
+}
+
+// A question may stop many things, but its first words say nothing about what
+// follows Stop. Only a known object, to its last word, is searched.
+func TestUnknownObjectOfAQuestion(t *testing.T) {
+	openers := []string{"how to", "how do I", "how can we", "ways to", "when to", "what to do when you", "what happens if you", "why should I", "should I", "can I"}
+	objects := []string{
+		"Mike fell asleep", "dinner", "calling John", "calling", "John", "Sarah at the door", "the pizza arrived", "my boss", "that", "and dinner", "one second", "cooking", "Mike from work", "the door",
+		"hiccups Mike fell asleep", "hiccups dinner", "hiccups and dinner", "hiccups with John", "hair loss at dinner", "updates John", "my dog Mike fell asleep", "my dog from barking dinner", "my dog is calling", "smoking with John", "smoking and dinner", "signs and John",
+		"drinking dinner", "it dinner", "it calling John", "search engines calling John", "a running tap Mike left", "my subscription dinner", "my boss wants membership", "wants membership", "John missed his flight", "my flight John", "snoring, John and dinner",
+	}
+	for _, opener := range openers {
+		for _, word := range []string{" stop ", " cancel ", " abort "} {
+			for _, object := range objects {
+				for _, start := range []string{"Search for ", "Make that ", "Search for mice. Actually, search for "} {
+					text := start + opener + word + object
+					if got := parse(text, keyboards); got != (intent{op: clarify}) && got != (intent{op: stop}) {
+						t.Errorf("%q: %+v", text, got)
+					}
+				}
+			}
+		}
+	}
+	expect(t, clarify,
+		"Search for how do I stop Mike fell asleep", "Search for how to stop dinner", "Search for how to stop calling John", "Search for how to cancel dinner", "Search for how to abort Mike fell asleep", "Search for mice, make that how to stop dinner",
+		"Search for things that stop hiccups with John", "Search for why do phones stop calling", "Search for bus stop to John", "Search for bus stop with John at work",
+	)
+	expect(t, stop, "Search for how to stop hiccups stop", "Search for how to stop hiccups, stop, dinner", "Search for how to stop dinner. Stop.", "Search for how to stop hiccups. Cancel that. Mike fell asleep")
+	// A second Stop, and an earlier search that a refinement sends again.
+	expect(t, clarify, "Search for how to stop hiccups stop dinner", "Search for how to stop hiccups cancel Mike fell asleep", "Search for how to stop hiccups never mind dinner")
+	for previous, want := range map[string]intent{"ways to stop dinner": {op: clarify}, "tips to cancel calling John": {op: clarify}, "ways to stop hiccups": {op: search, query: "red ways to stop hiccups"}} {
+		if got := parse("Focus on red ones", previous); got != want {
+			t.Errorf("after %q: %+v, want %+v", previous, got, want)
+		}
+	}
+}
+
+func TestKnownObjectOfAQuestion(t *testing.T) {
+	expect(t, search,
+		"Search for how to stop search engines from tracking me", "Search for how to stop hair loss in women", "Search for how do I stop hiccups fast", "Search for how to stop a nosebleed", "Search for ways to stop snoring at night", "Search for how to stop smoking and drinking",
+		"Search for how to stop updates", "Search for how to stop automatic updates on Windows 11", "Search for how to stop spam calls on my phone", "Search for how can I stop my phone from ringing", "Search for how to stop it from updating",
+		"Search for how to stop my cat from scratching the furniture", "Search for how to stop a dog that is barking", "Search for how do I stop a barking dog", "Search for how to stop a running tap", "Search for how to stop a leaking toilet", "Search for how to stop a faucet that has a leak",
+		"Search for what happens if you stop eating sugar", "Search for when to stop breastfeeding", "Search for how to stop getting signed out", "Search for why do kids stop growing", "Search for how to stop them",
+		"Search for how to stop ants in the kitchen", "Search for how to stop robocalls", "Search for stop smoking apps", "Search for how to cancel Netflix subscription", "Search for how to cancel my hotel reservation", "Search for how to cancel an order", "Search for how to abort a git merge", "Make that how to cancel a flight", "Search for mice, make that how to stop hiccups", "Search for non-stop flights to Paris",
+	)
 }
