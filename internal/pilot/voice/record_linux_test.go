@@ -333,10 +333,11 @@ func TestRecordDeadlines(t *testing.T) {
 			}))
 			defer e.Cancel()
 			finish := make(chan struct{})
+			// Before the timer, or a pause between the two looks like an early end.
+			began := time.Now()
 			if tc.cancel > 0 {
 				time.AfterFunc(tc.cancel, cancel)
 			}
-			began := time.Now()
 			r.audio, r.err = recorders[i].RecordWithEarly(ctx, finish, func() {
 				r.started = true
 				if tc.finish > 0 {
