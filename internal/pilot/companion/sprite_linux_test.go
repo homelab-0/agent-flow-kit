@@ -52,6 +52,26 @@ func TestFramesAreStablePictures(t *testing.T) {
 	}
 }
 
+func TestMovingFrames(t *testing.T) {
+	got, err := frames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["talk0"].Src == got["talk1"].Src {
+		t.Error("the mouth does not move")
+	}
+	for name, pose := range map[string]tui.Pose{
+		"talk0": {Stand: true, X: 7, Eyes: "lidded", Mouth: "o"},
+		"talk1": {Stand: true, X: 7, Eyes: "lidded"},
+		"walk0": {Stand: true, X: 2, Eyes: "right", Legs: "a"},
+		"walk1": {Stand: true, X: 3, Eyes: "right", Legs: "b", Bob: true},
+	} {
+		if want, err := dataURI(tui.EscFrame(pose)); err != nil || got[name].Src != want {
+			t.Errorf("%s is not %+v (%v)", name, pose, err)
+		}
+	}
+}
+
 func TestDataURIPixels(t *testing.T) {
 	px := tui.EscPixels{Rows: []string{"a.", ".b"}, Palette: map[string]string{"a": "#010203", "b": "#fffefd"}}
 	src, err := dataURI(px)

@@ -29,7 +29,7 @@ func frames() (map[string]frame, error) {
 		"blink":   {Stand: true, X: 7, Eyes: "closed"},
 		"happy":   {Stand: true, X: 7, Eyes: "happy"},
 		"talk0":   {Stand: true, X: 7, Eyes: "lidded", Mouth: "o"},
-		"talk1":   {Stand: true, X: 7, Eyes: "lidded", Mouth: "smile"},
+		"talk1":   {Stand: true, X: 7, Eyes: "lidded"}, // "smile" would look like "o"
 		"ahead":   {Stand: true, X: 7, Eyes: "lidded"},
 		"left":    {Stand: true, X: 7, Eyes: "left"},
 		"right":   {Stand: true, X: 7, Eyes: "right"},

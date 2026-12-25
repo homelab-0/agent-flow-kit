@@ -3,6 +3,7 @@ package companion
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -59,6 +60,16 @@ func TestCleanPlainText(t *testing.T) {
 		t.Errorf("microphone %q, route %q", v.Microphone, v.Route)
 	}
 
+	// Only an approval keeps its ends and spells out characters.
+	const other = " \n a\\tb \u0645\u06cc\u200c\u062e \U0001f469\u200d\U0001f4bb \n "
+	const kept = "a\\tb \u0645\u06cc\u200c\u062e \U0001f469\u200d\U0001f4bb"
+	v = View{Scope: other, Transcript: other, Detail: other, Microphone: other, Route: other}.clean()
+	for _, got := range []string{v.Scope, v.Transcript, v.Detail, v.Microphone, v.Route} {
+		if got != kept {
+			t.Errorf("%q, want %q", got, kept)
+		}
+	}
+
 	exact, over := strings.Repeat("é", maxLine), strings.Repeat("é", maxLine+1)
 	if v := (View{Microphone: exact, Route: over}).clean(); v.Microphone != exact || v.Route != exact+"…" {
 		t.Errorf("microphone %q, route %q", v.Microphone, v.Route)
@@ -68,8 +79,10 @@ func TestCleanPlainText(t *testing.T) {
 func TestApprovalShowsHiddenCharacters(t *testing.T) {
 	for in, want := range map[string]string{
 		"rm a b\nrm c":    "rm a b\nrm c",
-		"rm a\r\nrm b":    "rm a\nrm b",
+		"rm a\r\nrm b":    `rm a\r` + "\nrm b",
 		"rm a\rls":        `rm a\rls`,
+		`rm a\ b`:         `rm a\\ b`,
+		`say "hi" 'x'`:    `say "hi" 'x'`,
 		"rm\ta":           `rm\ta`,
 		"rm \u202egpj.a":  `rm \u202egpj.a`,
 		"rm a\u200db":     `rm a\u200db`,
@@ -86,6 +99,41 @@ func TestApprovalShowsHiddenCharacters(t *testing.T) {
 	}
 }
 
+// TestFittingApprovalsAreExact recovers the original text from what is shown,
+// so no two of these approvals can look the same.
+func TestFittingApprovalsAreExact(t *testing.T) {
+	quote := strings.NewReplacer(`"`, `\"`, "\n", `\n`)
+	for _, in := range []string{
+		"rm build\tmp", `rm build\tmp`, `rm build\\tmp`, "rm a\u200bb", `rm a\u200bb`, "a\U000e0041", `a\U000e0041`,
+		"rm a\nrm b", "rm a\r\nrm b", "rm a\rrm b", `rm a\nrm b`, `rm a\r` + "\nrm b", "a\x00", `a\x00`, "a\ufffd", `a\ufffd`,
+		"rm a", " rm a", "rm a ", "\nrm a", "rm a\n", "rm a\r\n", "rm a\t", `rm a\`, `rm a\ `, "rm a\u00a0",
+		strings.Repeat(" ", 400) + `"open the second result"`, "x" + strings.Repeat("\n", maxAsk-1),
+	} {
+		if !FitsApproval(in) {
+			t.Errorf("%.20q does not fit", in)
+		}
+		shown := View{Approval: in}.clean().Approval
+		if got, err := strconv.Unquote(`"` + quote.Replace(shown) + `"`); err != nil || got != in {
+			t.Errorf("%.20q shown as %.20q, which reads as %.20q (%v)", in, shown, got, err)
+		}
+	}
+}
+
+func TestUnusableApprovals(t *testing.T) {
+	for in, want := range map[string]string{
+		" ": "", "\n\n": "", " \n ": "", strings.Repeat("\n", maxAsk): "",
+		"\t": `\t`, "\r\n": `\r` + "\n", "\u00a0": `\u00a0`, "\u2028": `\u2028`, " \u200b\u3164\u2800": ` \u200b\u3164\u2800`,
+		"\xff": `\ufffd`, "rm a\xffb": `rm a\ufffdb`, "rm \xe2\x82": `rm \ufffd\ufffd`, "\xed\xa0\x80 rm": `\ufffd\ufffd\ufffd rm`,
+	} {
+		if FitsApproval(in) {
+			t.Errorf("%.20q fits", in)
+		}
+		if got := (View{Approval: in}).clean().Approval; got != want {
+			t.Errorf("%.20q shown as %.20q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestApprovalLength(t *testing.T) {
 	pad := func(n int) string { return strings.Repeat("é", n) }
 	for _, tc := range []struct {
@@ -98,8 +146,18 @@ func TestApprovalLength(t *testing.T) {
 		{"hidden character at the limit", pad(maxAsk-6) + "\u200b", true},
 		{"hidden character over the limit", pad(maxAsk-5) + "\u200b", false},
 		{"long escape over the limit", pad(maxAsk-9) + "\U000e0041", false},
-		{"invalid byte at the limit", pad(maxAsk-6) + "\xff", true},
+		{"replacement character at the limit", pad(maxAsk-6) + "\ufffd", true},
+		{"replacement character over the limit", pad(maxAsk-5) + "\ufffd", false},
 		{"invalid byte over the limit", pad(maxAsk-5) + "\xff", false},
+		{"backslash at the limit", pad(maxAsk-2) + `\`, true},
+		{"backslash over the limit", pad(maxAsk-1) + `\`, false},
+		{"CRLF at the limit", pad(maxAsk-3) + "\r\n", true},
+		{"CRLF over the limit", pad(maxAsk-2) + "\r\n", false},
+		{"leading spaces at the limit", strings.Repeat(" ", maxAsk-1) + "x", true},
+		{"leading spaces over the limit", strings.Repeat(" ", maxAsk) + "x", false},
+		{"trailing spaces at the limit", "x" + strings.Repeat(" ", maxAsk-1), true},
+		{"trailing spaces over the limit", "x" + strings.Repeat(" ", maxAsk), false},
+		{"blank over the limit", strings.Repeat(" ", maxAsk+1), false},
 	} {
 		if got := FitsApproval(tc.in); got != tc.fits {
 			t.Errorf("%s: fits %v", tc.name, got)
