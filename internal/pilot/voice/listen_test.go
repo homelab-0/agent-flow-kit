@@ -59,6 +59,19 @@ func (s *session) want(want Event) {
 	}
 }
 
+// next returns the next event, whatever it is. One that never comes fails the
+// test instead of blocking all the others.
+func (s *session) next() Event {
+	s.Helper()
+	select {
+	case e := <-s.events:
+		return e
+	case <-time.After(5 * time.Second):
+		s.Fatal("no more events")
+	}
+	return Event{}
+}
+
 func (s *session) end(want error) {
 	s.Helper()
 	select {
@@ -243,6 +256,66 @@ func TestListenCallerEnds(t *testing.T) {
 	}
 }
 
+// The caller can also end after the input did, while a helper takes its time to
+// exit. That is still what is reported. If the caller stays, the input decides.
+func TestListenCallerEndsWhileStopping(t *testing.T) {
+	talk := bytes.Repeat(append(bytes.Clone(one[:200*bytesPerSec/1000]), hiss(100*time.Millisecond)...), 97)
+	speech := slices.Concat(hiss(listenPause), one, hiss(200*time.Millisecond))
+	// Nothing is unresolved after this, but its transcription was only withdrawn.
+	tooLong := slices.Concat(hiss(listenPause), talk, one, one)
+	lost := errors.New("lost input")
+	for _, tc := range []struct {
+		name   string
+		pcm    []byte
+		end    error // of the input
+		warmed bool  // the slow one is a preloaded helper, not a transcription
+		want   error // if the caller stays
+	}{
+		{"transcribing, input fails", speech, lost, false, lost},
+		{"transcribing, input ends", tooLong, io.EOF, false, nil},
+		{"preloaded, input fails", hiss(listenPause), lost, true, lost},
+		{"preloaded, input ends", hiss(listenPause), io.EOF, true, nil},
+	} {
+		for _, ends := range []bool{false, true} {
+			t.Run(fmt.Sprint(tc.name, ", caller ends ", ends), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					exits := 0
+					exit := func() {
+						time.Sleep(time.Second) // long after the last of the input
+						if ends {
+							cancel()
+						}
+						time.Sleep(time.Second)
+						exits++
+					}
+					var tr Transcriber = fake(func(ctx context.Context, _ Audio) (string, error) {
+						<-ctx.Done()
+						exit()
+						return "late", nil
+					})
+					if tc.warmed {
+						tr = warmStub{tr, tr, exit}
+					}
+					err := ListenPCM(ctx, &lastRead{pcm: tc.pcm, err: tc.end}, tr, func(e Event) {
+						if ctx.Err() != nil || e.Partial != "" || e.Final != "" {
+							t.Errorf("unexpected %+v", e)
+						}
+					})
+					want := tc.want
+					if ends {
+						want = context.Canceled
+					}
+					if err != want || exits != 1 {
+						t.Errorf("got %v, want %v, after %d exits", err, want, exits)
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestListenKeepsPreRollAndHesitation(t *testing.T) {
 	var got Audio
 	s := open(t, fake(func(_ context.Context, a Audio) (string, error) { got = a; return " one\n two ", nil }))
@@ -370,7 +443,8 @@ func TestListenEndlessSound(t *testing.T) {
 	long := bytes.Repeat(append(buzz(200*time.Millisecond), hiss(100*time.Millisecond)...), 110)
 	s.say(hiss(listenPause), long)
 	s.want(Event{Onset: true})
-	for e := range s.events {
+	for {
+		e := s.next()
 		if e.Dropped {
 			if !e.TooLong {
 				t.Error("taken for a noise")

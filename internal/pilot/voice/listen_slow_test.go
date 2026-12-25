@@ -75,6 +75,30 @@ func TestListenSpeechBeforeText(t *testing.T) {
 	})
 }
 
+// Helpers never run at the same time, even if one ignores its cancellation and
+// others are withdrawn while they wait for it. Virtual time makes sure that they
+// would meet, however many processors there are.
+func TestListenOneHelperAtATime(t *testing.T) {
+	const ms = time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		calls, running, most := 0, 0, 0
+		got, err := follow(t, fake(func(_ context.Context, a Audio) (string, error) {
+			calls, running = calls+1, running+1
+			most = max(most, running)
+			time.Sleep(3 * time.Second)
+			running--
+			return spoken(a), nil
+		}), nil, hiss(listenPause), one, hiss(1200*ms), two, hiss(400*ms), two, hiss(8*time.Second))
+		want := []Event{{Onset: true}, {Onset: true, Joined: true}, {Partial: "two"}, {Partial: "one two"}, {Final: "one two"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("got %+v, %v", got, err)
+		}
+		if calls != 3 || most != 1 || running != 0 {
+			t.Errorf("%d calls, %d at once, %d still running", calls, most, running)
+		}
+	})
+}
+
 // Only the transcription of a whole utterance can end listening. A partial,
 // or the newest words by themselves, can fail without losing anything.
 func TestListenEarlyFailure(t *testing.T) {
@@ -157,6 +181,22 @@ func TestListenWordRightAfterTooLong(t *testing.T) {
 		}
 		if last := clips[len(clips)-1]; !bytes.Contains(last.pcm, mark) || !near(last.Duration(), preRoll-60*ms+word+settlePause) {
 			t.Error("lost the start of the word, transcribed", last.Duration())
+		}
+	})
+}
+
+// One frame less of quiet does not end a too-long sound. A word after it is
+// ignored too, and the next one has to wait for a whole pause again.
+func TestListenWordJustTooSoonAfterTooLong(t *testing.T) {
+	const ms = time.Millisecond
+	talk := bytes.Repeat(append(bytes.Clone(one[:200*bytesPerSec/1000]), hiss(100*ms)...), 97)
+	synctest.Test(t, func(t *testing.T) {
+		// The detector hears a sound for the first frame of this, so 680 ms count.
+		pause := hiss(endPause)
+		got, _, err := paced(t, slices.Concat(hiss(listenPause), talk, one, one, pause, one, hiss(listenPause), two, hiss(listenPause)), 50*ms)
+		want := []Event{{Onset: true}, {Partial: "one"}, {Dropped: true, TooLong: true}, {Onset: true}, {Partial: "two"}, {Final: "two"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("got %+v, %v", got, err)
 		}
 	})
 }
