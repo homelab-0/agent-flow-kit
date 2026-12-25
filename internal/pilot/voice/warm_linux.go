@@ -26,22 +26,31 @@ const (
 	windowClip = 8 * bytesPerSec // longer clips get the full window
 )
 
+// A build that cannot do this fails on every clip. A helper that was killed or
+// could not read once looks the same, but the next one works. So preloading
+// ends only after this many failures with no text from a helper in between.
+// Each one runs a clip twice. Until the first text, so does a clip without
+// words, which proves nothing either way.
+const maxFailures = 3
+
 // warmWhisper keeps one whisper-cli started with its model loaded, blocked
 // reading standard input. Each helper still serves one clip and exits, so
 // cancelling can kill it. Same program and model as the measured Whisper,
 // with more threads where the machine has them and a shorter window.
 type warmWhisper struct {
 	Whisper
-	mu     sync.Mutex
-	next   *helper
-	works  bool // has returned text once
-	broken bool // this build cannot do it
+	mu       sync.Mutex
+	next     *helper
+	works    bool // has returned text once
+	failures int  // since the last text
+	off      bool // stopped, or failed too often
 }
 
 type helper struct {
 	cancel context.CancelFunc
 	stdin  *io.PipeWriter
 	out    capture
+	logs   tail // only searched, never shown
 	err    error
 	done   chan struct{}
 }
@@ -55,7 +64,7 @@ func (w Whisper) warm() (Transcriber, func()) {
 func (s *warmWhisper) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.broken = true
+	s.off = true
 	if s.next != nil {
 		s.next.kill()
 		s.next = nil
@@ -82,7 +91,7 @@ func (s *warmWhisper) spawn() *helper {
 	cmd.Args[0] = s.Path
 	cmd.Env = append(environment(), "LANG=C.UTF-8")
 	cmd.ExtraFiles = []*os.File{s.model, s.binary}
-	cmd.Stdin, cmd.Stdout = stdin, &h.out
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &h.out, &h.logs
 	cmd.Dir = "/"
 	// Unblock exec's copy so a killed helper is reaped at once.
 	context.AfterFunc(ctx, func() { stdin.CloseWithError(context.Canceled) })
@@ -96,7 +105,7 @@ func (s *warmWhisper) spawn() *helper {
 
 func (s *warmWhisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	s.mu.Lock()
-	if s.broken || len(a.pcm) > windowClip {
+	if s.off || len(a.pcm) > windowClip {
 		s.mu.Unlock()
 		return s.Whisper.Transcribe(ctx, a)
 	}
@@ -127,18 +136,36 @@ func (s *warmWhisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	}
 	text := h.out.buf.String()
 	empty := len(bytes.TrimSpace(h.out.buf.Bytes())) == 0
+	// Some versions exit 0 after failing to read the audio.
+	failed := err != nil || h.err != nil || h.out.over || empty && bytes.Contains(h.logs.buf, []byte("error:"))
 	s.mu.Lock()
-	works := s.works
-	ok := err == nil && h.err == nil && !h.out.over && (works || !empty)
-	s.works = works || ok
+	if !failed && !empty {
+		s.works, s.failures = true, 0
+	}
+	// Empty output is silence only from a build known to print text.
+	ok := !failed && s.works
 	s.mu.Unlock()
 	if ok {
 		return text, nil
 	}
 	// Fall back to the plain invocation, which also explains failures.
 	text, err = s.Whisper.Transcribe(ctx, a)
-	if err == nil && len(bytes.TrimSpace([]byte(text))) > 0 {
+	if err != nil {
+		return "", err // the helper may not be what is wrong
+	}
+	// A helper that stayed quiet was right if there are no words.
+	if _, none := clean(text); failed || !errors.Is(none, ErrNoSpeech) {
+		s.failure()
+	}
+	return text, nil
+}
+
+func (s *warmWhisper) failure() {
+	s.mu.Lock()
+	s.failures++
+	last := s.failures >= maxFailures
+	s.mu.Unlock()
+	if last {
 		s.close()
 	}
-	return text, err
 }
