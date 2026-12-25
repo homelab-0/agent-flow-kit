@@ -24,7 +24,9 @@ const (
 	item     = `(?:(?:` + trait + ` )*(?:` + trait + `|` + thing + `)|` + aside + `)` + audience
 	aside    = `(?:` + region + `(?: ` + topic + `)?|(?:no|without) (?:numpad|numbers|backlight|lights|rgb|wires?|cables?|subscription|ads)|for (?:two|kids|beginners)|` +
 		`the (?:movie|film|book|show|series|game|album|song|band)|(?:part|season|episode|chapter) (?:\d{1,3}|` + counted + `)|size \d{1,2}(?:\.5)?|` + year + `|[a-z]+\.js|[a-z]-[a-z]|c\+\+|c#|\.net)`
-	year = `(?:19|20)\d\d`
+	year   = `(?:19|20)\d\d`
+	amount = `[1-9]\d{0,7}`
+	sum    = `(?:[$£€] ?` + amount + `(?: (?:` + cash + `))?|` + amount + ` ` + unit + `)`
 )
 
 var (
@@ -37,8 +39,8 @@ var (
 	command  = regexp.MustCompile(`^(?:` + action + `|` + quit + `|yes|no|nope|nah|sorry|forget|actually|okay|ok|wait|mine|it|that|this|so|then|not)(?: |$)`)
 	// "Between" explains one "and", but not "between mice and John is calling".
 	between = regexp.MustCompile(`\bbetween [^,]*$`)
-	remark  = regexp.MustCompile(`(?:^| )(?:(?:is|are|was|were|am|has|had|have|will|can|said|says|told|called|wants|needs|sorry|ignore|don't)(?: |$)|[^ ]+'s [^ ]+ing$)`)
-	// A plain list: "desks, lamps and chairs".
+	remark  = regexp.MustCompile(`(?:^| )(?:(?:is|are|was|were|am|has|had|have|will|can|said|says|told|called|phoned|rang|texted|emailed|asked|replied|arrived|came|went|wants|needs|sorry|ignore|don't)(?: |$)|[^ ]+'s [^ ]+ing$)`)
+	// A plain list: "desks, lamps and chairs", but not "John, called and left".
 	series  = regexp.MustCompile(`^([^,]+)((?:, [^ ,]+)+,? (?:and|or) [^ ,]+)$`)
 	resumed = regexp.MustCompile(`^[^ ]+ (?:it|them)$`) // "how to buy a house and sell it"
 	// A limit has a number and says what it limits. Other numbers may be codes.
@@ -46,6 +48,10 @@ var (
 	quantity = regexp.MustCompile(`[$£€] ?\d|\d ?%|(?:\d|\b` + counted + `\b).*\b(?:` + unit + `|` + bound + `|percent)\b|\b(?:` + compared + `|between) .*(?:\d|\b` + counted + `\b)`)
 	code     = regexp.MustCompile(`\d{7}|\d{3}[ -]\d{3}|^\d{4,}$|\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)(?: |$)){3}|(?:\b\d ){3}`)
 	years    = regexp.MustCompile(`^` + year + `$`)
+	// "Under 1000000 dollars" has the digits of a phone number, but it says what
+	// they count. Nothing else may stand between two pauses. Longer numbers may
+	// still be those of a card, and no number is safe near a word like "pin".
+	explicit = regexp.MustCompile(`^(?:(?:for )?` + compared + ` ` + sum + `|` + sum + ` ` + bound + `|between (?:[$£€] ?)?` + amount + `(?: ` + unit + `)? and ` + sum + `)\)?(?:, | and | or |$)`)
 )
 
 // oneThing reports whether everything after the first pause or joining word of
@@ -55,7 +61,7 @@ func oneThing(query string) bool {
 	s = idiom.ReplaceAllString(s, "phrase")
 	if m := series.FindStringSubmatch(s); m != nil && !slices.ContainsFunc(link.Split(m[2], -1), func(item string) bool {
 		// "Phone 12, 13 and 14", but not "keyboards, 4, 8 and 2".
-		return command.MatchString(item) || isCode(item) || number.MatchString(item) && !number.MatchString(m[1])
+		return command.MatchString(item) || remark.MatchString(item) || isCode(item) || number.MatchString(item) && !number.MatchString(m[1])
 	}) {
 		return oneThing(m[1])
 	}
@@ -66,7 +72,12 @@ func oneThing(query string) bool {
 			end = links[i+1][0]
 		}
 		word, rest := strings.Trim(s[at[0]:at[1]], " ,:(["), strings.Trim(s[at[1]:end], ` ,:)]"”`)
-		if isCode(rest) && !(word == "and" && number.MatchString(s[:at[0]])) { // "between 1000 and 1500"
+		pair := between.FindString(s[:at[0]])
+		if strings.Contains(pair, " and ") {
+			pair = ""
+		}
+		if isCode(rest) && !(word == "and" && number.MatchString(s[:at[0]])) && // "between 1000 and 1500"
+			(secrets.MatchString(s) || !explicit.MatchString(s[at[1]:]) && !explicit.MatchString(pair+s[at[0]:])) {
 			return false
 		}
 		if only.MatchString(rest) || limitsOnly(rest) && quantity.MatchString(rest) || rest == "" && word == "" {
@@ -75,8 +86,7 @@ func oneThing(query string) bool {
 		if word != "and" && word != "or" || command.MatchString(rest) {
 			return false
 		}
-		pair := between.FindString(s[:at[0]])
-		paired := pair != "" && !strings.Contains(pair, " and ") && strings.Count(rest, " ") < 4 && !remark.MatchString(rest)
+		paired := pair != "" && strings.Count(rest, " ") < 4 && !remark.MatchString(rest)
 		if !joinedTo.MatchString(rest) && !paired && !(question.MatchString(s) && resumed.MatchString(rest)) {
 			return false
 		}
@@ -94,6 +104,7 @@ const (
 )
 
 var (
+	secrets = regexp.MustCompile(`\b` + secret + `\b`)
 	// Questions about secrets that do not contain one.
 	aboutSecrets = regexp.MustCompile(`\b` + secret + ` (?:managers?|generators?|reviews?|rules|requirements|protectors?|reset|strength|polic(?:y|ies)|checkers?)\b|` +
 		`\b` + secret + ` ` + are + ` (?:wrong|incorrect|invalid|expired|stolen|leaked|compromised|lost|forgotten|hacked|required|rejected|disabled|locked|not (?:working|accepted|recognized)|too (?:short|long|weak))(?: (?:on|in|for|after)\b|$)|` +

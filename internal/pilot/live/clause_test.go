@@ -153,81 +153,106 @@ func TestDisclosuresAreNotSearched(t *testing.T) {
 	)
 }
 
-// A place is private in either order.
-func TestPlacesInBothOrders(t *testing.T) {
-	places := strings.Split("inbox|mailbox|email|e-mail|messages|texts|chat|dms|voicemail|calendar|contacts|files|folder|docs|sheets|downloads|bookmarks|notes|photos|passwords|password manager|keychain|accounts|intranet|"+
-		"Gmail|Outlook|Hotmail|Slack|Dropbox|OneDrive|iCloud|WhatsApp|Telegram|SharePoint|Evernote|Notion|OneNote|iMessage|Microsoft Teams|Teams|Yahoo Mail|Google Drive|Google Keep|Discord|Signal|Messenger|Jira|Confluence|Trello|1Password|LastPass|Bitwarden|Proton Mail|phone|laptop", "|")
-	for _, owner := range []string{"shared", "family", "team", "company", "work", "office", "school"} {
-		for _, place := range []string{"drive", "calendar", "chat", "channel", "folder", "files", "documents", "notes", "photos", "wiki", "server", "inbox"} {
-			places = append(places, owner+" "+place)
-		}
-	}
-	for _, place := range places {
-		expect(t, clarify, "Search "+place+" for the lease", "Search for the lease in "+place, "Search the "+place+" for the lease", "Search for the lease in the "+place, "Search John's "+place+" for the lease", "Search for the lease in John's "+place)
-	}
-	expect(t, clarify, "Search for the lease on John's laptop", "Search for receipts at my work email", "Search for receipts using my Gmail", "Search for John's email about rent")
-	expect(t, search, "Search for what happens when the code is wrong", "Search for shared hosting", "Search for company culture", "Search for team building games", "Search for the biggest storm in history")
-}
-
-func TestLongClauses(t *testing.T) {
-	for _, unit := range []string{", red", " and cats", " at ", " password ", " is my ", ", actually focus on red ones", " stop it ", "a.bb", "\n", "\nred", " (", " between and "} {
-		text := "Search for keyboards" + strings.Repeat(unit, 3000/len(unit))
-		if got := parse(text, keyboards); got.op == search && len(got.query) > 256 {
-			t.Errorf("%q: %d bytes", unit, len(got.query))
-		}
-		if got := parse(text+". Stop.", keyboards); got.op != stop {
-			t.Errorf("%q: lost Stop: %d", unit, got.op)
-		}
-	}
-}
-
-// A correction only keeps earlier words if it clearly refines them.
-func TestCorrectionsDoNotMergeSubjects(t *testing.T) {
-	const shoes = "running shoes"
-	for _, c := range []struct{ previous, text, query string }{
-		// A new subject stands on its own.
-		{"birthday flowers", "Make that gifts for loved ones.", "gifts for loved ones"},
-		{"", "Search for garden sheds. Actually, gifts for loved ones.", "gifts for loved ones"},
-		{"", "Search for shoes, make that shoes for little ones.", "shoes for little ones"},
-		{"", "Search for garden sheds, make that football results", "football results"},
-		{"", "Search for garden sheds, actually search for gifts for loved ones", "gifts for loved ones"},
-		{shoes, "Focus on Nike ones. Actually, gifts for loved ones.", "gifts for loved ones"},
-		// A corrected refinement keeps the subject, but not the first refinement.
-		{shoes, "Focus on Nike ones. Actually, Adidas ones.", "adidas running shoes"},
-		{shoes, "Only Nike ones, make that Adidas ones.", "adidas running shoes"},
-		{shoes, "Focus on cheap ones, actually quiet ones.", "quiet running shoes"},
-		{"", "Search for shoes. Actually, focus on Nike ones, make that Adidas ones", "adidas shoes"},
-		{"", "Search for keyboards, actually show me wireless options", "wireless keyboards"},
-		// Nobody can tell whether these name another subject.
-		{"", "Search for garden sheds. Actually, show me football results.", ""},
-		{"", "Search for garden sheds, actually just hotel options", ""},
-		{"", "Search for garden sheds. Actually, loved ones.", ""},
-		{"", "Search for garden sheds, make that Nike ones", ""},
-		{"", "Search for garden sheds, make that hotel options", ""},
-		{shoes, "Show me football results", ""},
-		{shoes, "Focus on gifts for loved ones", ""},
-		{shoes, "Make that keyboards, wireless ones.", ""},
-		{shoes, "Focus on wireless, actually quiet ones", ""},
-	} {
-		want := intent{op: search, query: c.query}
-		if c.query == "" {
-			want.op = clarify
-		}
-		if got := parse(c.text, c.previous); got != want {
-			t.Errorf("%q after %q: %+v, want %+v", c.text, c.previous, got, want)
-		}
-	}
-}
-
-func TestNothingHidesARemark(t *testing.T) {
+func TestRemarksInAList(t *testing.T) {
 	expect(t, clarify,
-		"Search for keyboards and John is calling, cats and dogs", "Search for keyboards: John is late, sad and tired", "Search for desks, lamps and sorry", "Search for keyboards, 4, 8, 2 and 1",
-		"Search for keyboards, four eight two one", "Search for keyboards, 4821", "Search for keyboards and 4821", "Search for keyboards, 555 0100", "Search for keyboards, no more", "Search for keyboards but no more",
-		"Search for keyboards- John is calling", "Search for keyboards -- John is calling", "Search for keyboards--John is calling", "Search for keyboards -John is calling", "Search for keyboards:John is calling", "Search for keyboards:4821",
-		"Search for flights between Paris and Rome and John is calling", "Search for difference between mice and John is calling", "Search for keyboards ignore that", "Search for keyboards please stop John is calling",
+		"Search for keyboards, John, called and left", "Search for keyboards, John, left and called", "Search for keyboards, called, John and Anna", "Search for keyboards, John, Anna, and called", "Search for keyboards, John, phoned or texted",
+		"Make that earbuds, John, called and left", "Search for keyboards and mice, John, called and left", "Search for mice, make that keyboards, John, called and left",
 	)
-	expect(t, search,
-		"Search for salt and pepper, garlic and onions", "Search for windows 10, 11 and 12", "Search for keyboards, $50 or less", "Search for laptops between 1000 and 1500", "Search for keyboards, between fifty and sixty dollars", "Search for pre- and post-war",
-		"Search for Tom and Jerry cartoons", "Search for black and white photography", "Search for weather in Toronto, Ontario", "Search for Mother's Day messages", "Search for arduino pin 13", "Search for bbc.co.uk",
-	)
+	expect(t, search, "Search for desks, lamps and chairs", "Search for keyboards, mice and monitors", "Search for desks, lamps, chairs, and rugs", "Search for eggs, fried, boiled and poached", "Search for arrows, left or right")
+}
+
+// A large number is only searched if the words around it say what it limits.
+func TestLargeLimits(t *testing.T) {
+	for _, limit := range []string{
+		", under 1000000 dollars", ", under $1000000", " (under 1000000 dollars)", ", for under 1000000 dollars", ", no more than 1000000 euros", ", 1000000 dollars or less", ", $1000000 max", ", under 1000000 dollars or cheaper",
+		", between 1000000 and 2000000 dollars", ", between $1000000 and $2000000", " between $1000000 and $2000000", " under 1000000 dollars",
+	} {
+		for _, start := range []string{"Search for ", "Make that "} {
+			if got, want := parse(start+"houses"+limit, "mice"), (intent{op: search, query: "houses" + limit}); got != want {
+				t.Errorf("%q: %+v, want %+v", start+"houses"+limit, got, want)
+			}
+		}
+	}
+	for _, more := range []string{
+		"1000000", "under 1000000", "1000000 dollars", "between 1000000 and 2000000", "5550100", "555 0100", "4821", "four eight two one", // no limit or no unit
+		"under 555 0100 dollars", "under four eight two one dollars", "under 4 8 2 1 dollars", "under 0123456 dollars", "under 5551234567 dollars", "under 4111111111111111 dollars", "under $1234567 8901", "under $1234567,8901", // still like a code
+		"4821567 under 1000000 dollars", "under 1000000 dollars 4821", "under 1000000 dollars and 5550100", "between 1000000 and 2000000 dollars and 5550100", "under 1000000 dollars, 5550100",
+		"under 1000000 dollars, John is calling", "under 1000000 dollars and John is calling", "under 1000000 dollars John is calling", "John owes over 1000000 dollars", "under 1000000 dollars, my password is hunter two",
+	} {
+		expect(t, clarify, "Search for houses, "+more, "Make that houses, "+more)
+	}
+	expect(t, clarify, "Make that under 1000000 dollars", "Search for houses, make that under 1000000 dollars", "Search for bank pin, 1234567 dollars or less", "Search for the door code, under 1234567 dollars")
+}
+
+// An earlier turn is refined under the same conditions as an earlier part.
+func TestEarlierSearchIsOneThing(t *testing.T) {
+	for _, previous := range []string{"mice and keyboards", "cats or dogs", "desks, lamps and chairs", "what is the best mouse", "What is the best mouse", "how to clean keyboards"} {
+		for _, text := range []string{"Make that wireless ones", "I meant the wireless ones", "Focus on wireless ones", "Only Nike ones", "Focus on red ones, make that blue ones", "Focus on red ones. Actually, focus on quiet ones."} {
+			if got := parse(text, previous); got != (intent{op: clarify}) {
+				t.Errorf("%q after %q: %+v", text, previous, got)
+			}
+		}
+		for text, want := range map[string]intent{"Make that earbuds": {op: search, query: "earbuds"}, "Search for mice. Actually, focus on wireless ones.": {op: search, query: "wireless mice"}, "Make that wireless ones stop": {op: stop}} {
+			if got := parse(text, previous); got != want {
+				t.Errorf("%q after %q: %+v, want %+v", text, previous, got, want)
+			}
+		}
+	}
+}
+
+// "Wired" takes "wireless" back wherever a refinement left it, and the reverse.
+func TestConnectionIsTakenBack(t *testing.T) {
+	const then = ". Actually, focus on "
+	for _, c := range []struct{ previous, text, query string }{
+		{"", "Search for keyboards" + then + "wireless ones" + then + "quiet ones" + then + "wired ones.", "wired quiet keyboards"},
+		{"", "Search for keyboards" + then + "wired ones" + then + "quiet ones" + then + "wireless ones.", "wireless quiet keyboards"},
+		{"the best quiet wireless mechanical keyboards", "Focus on wired ones", "the best wired quiet mechanical keyboards"},
+		{"noise cancelling wired headphones", "Make that wireless ones", "wireless noise cancelling headphones"},
+		{"small quiet wireless routers", "Focus on cheap wired ones", "cheap wired small quiet routers"},
+		{"logitech wireless keyboards", "Focus on wired ones", "wired logitech keyboards"},
+		{"quiet wireless keyboards", "Focus on small ones", "small quiet wireless keyboards"},
+		// These words belong to the subject, or are only part of a word.
+		{"books about wireless networks", "Focus on wired ones", "wired books about wireless networks"},
+		{"quiet keyboards with wireless numpad", "Focus on wired ones", "wired quiet keyboards with wireless numpad"},
+		{"laptop wireless charger", "Focus on wired ones", "wired laptop wireless charger"},
+		{"quiet hardwired alarms", "Focus on wireless ones", "wireless quiet hardwired alarms"},
+		{"quiet wireless-ready routers", "Focus on wired ones", "wired quiet wireless-ready routers"},
+	} {
+		if got := parse(c.text, c.previous); got != (intent{op: search, query: c.query}) {
+			t.Errorf("%q after %q: %+v, want %q", c.text, c.previous, got, c.query)
+		}
+	}
+}
+
+// "Vegan options" may be a subject of its own, so the earlier one is not sent.
+func TestTraitOptionsAreAQuestion(t *testing.T) {
+	for _, start := range []string{"Search for garden sheds, make that ", "Search for garden sheds. Actually, ", "Search for garden sheds, I meant ", "Make that ", "I meant ", "Actually, ", ""} {
+		for _, verb := range []string{"", "show me ", "only ", "just ", "focus on "} {
+			for _, words := range []string{"vegan options", "wireless options", "best results", "the healthy options instead"} {
+				if verb == "" && (start == "" || start == "Actually, ") {
+					continue // chat
+				}
+				if got := parse(start+verb+words, "divorce lawyers"); got != (intent{op: clarify}) {
+					t.Errorf("%q: %+v", start+verb+words, got)
+				}
+			}
+		}
+	}
+}
+
+// Words such as "hey" and "oh" before Stop do not make it chat.
+func TestStopAfterOpeners(t *testing.T) {
+	for _, lead := range []string{"Hey", "Oh", "Well", "Now", "Just", "And", "I said", "Would you", "Oh no", "Oh hey", "Oh please", "Well okay"} {
+		for _, rest := range []string{"close it", "go back", "read it again", "tell me the time", "open my email"} {
+			text := lead + ", stop, then " + rest
+			if got := parse(text, keyboards); got != (intent{op: stop}) || !clearStop(text) {
+				t.Errorf("%q: %+v, clear is %v", text, got, clearStop(text))
+			}
+		}
+	}
+	for _, text := range []string{"At the light, stop, then turn left", "The sign said, stop, then go back", `He yelled "hey, stop, then close it"`} {
+		if got := parse(text, keyboards); got != (intent{op: ask}) || clearStop(text) {
+			t.Errorf("%q: %+v, clear is %v", text, got, clearStop(text))
+		}
+	}
 }

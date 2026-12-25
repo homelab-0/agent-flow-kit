@@ -267,7 +267,8 @@ func clearStop(text string) bool {
 
 // chatty returns s with other words for a "stop" that is clearly part of chat.
 func chatty(s string) string {
-	if m := stopTold.FindStringSubmatch(s); m != nil && !strings.Contains(m[1]+m[2], "stop") && !command.MatchString(m[1]) && read(request(m[1]), "").op == ask && read(request(m[2]), "").op == ask {
+	// "Hey, stop, then close it" has only openers before Stop, so it is no chat.
+	if m := stopTold.FindStringSubmatch(s); m != nil && !stopWords.MatchString(normalize(m[1]+" stop")) && !strings.Contains(m[1]+m[2], "stop") && !command.MatchString(m[1]) && read(request(m[1]), "").op == ask && read(request(m[2]), "").op == ask {
 		return m[1] + ", halt, then " + m[2]
 	}
 	return stopChat.ReplaceAllStringFunc(s, func(match string) string {
@@ -413,14 +414,16 @@ type reference uint8
 const (
 	fresh   reference = iota // it names its own subject: "earbuds", "gifts for loved ones"
 	unsure                   // "hotel options", which may be another subject
+	vague                    // "vegan options", which may be one too
 	focused                  // "focus on wireless ones"
 	bare                     // "wireless ones"
 	branded                  // "Nike ones", which is only clear after another "ones"
 )
 
 // modifier returns what a correction adds to a search, or all of it if it names
-// its own subject. Only traits are always clear. "Focus on" and "only" can also
-// add a brand, but "show me hotel options" may be about something else.
+// its own subject. Only traits before "ones" are always clear. "Focus on" and
+// "only" can also add a brand, but "show me hotel options" may be about something
+// else. So may "vegan options", and no list can tell it from "wireless options".
 func modifier(s string) (string, reference) {
 	m := narrow.FindStringSubmatch(s)
 	if m == nil {
@@ -429,6 +432,8 @@ func modifier(s string) (string, reference) {
 	verb, words, noun := m[1], emphasis.ReplaceAllString(m[2], ""), m[3]
 	trait, named := traits.MatchString(words), brand.MatchString(words) && !noBrand.MatchString(words)
 	switch {
+	case trait && noun != "ones":
+		return words, vague
 	case verb != "" && (trait || named && focus.MatchString(s)):
 		return words, focused
 	case verb != "":
@@ -452,7 +457,7 @@ func settle(parts []string, verb, previous string, corrects bool) intent {
 	if last > 0 || corrects {
 		if m := again.FindStringSubmatch(phrase); m != nil {
 			i := read(m[1], previous)
-			if _, how := modifier(i.query); how == bare || how != fresh && strings.HasSuffix(i.query, " ones") {
+			if _, how := modifier(i.query); how == bare || how == vague || how != fresh && strings.HasSuffix(i.query, " ones") {
 				return intent{op: clarify}
 			}
 			return i
@@ -461,7 +466,7 @@ func settle(parts []string, verb, previous string, corrects bool) intent {
 		if last > 1 || last == 1 && corrects {
 			earlier, corrected = modifier(parts[last-1])
 		}
-		if how == unsure || how == branded && corrected == fresh || last > 0 && how == fresh && adrift.MatchString(phrase) ||
+		if how == unsure || how == vague || how == branded && corrected == fresh || last > 0 && how == fresh && adrift.MatchString(phrase) ||
 			corrected != fresh && strings.HasSuffix(phrase, " results") {
 			return intent{op: clarify}
 		}
@@ -483,10 +488,14 @@ func settle(parts []string, verb, previous string, corrects bool) intent {
 			}
 			return settle(replaced, verb, previous, corrects)
 		}
-		if several.MatchString(before.query) || question.MatchString(before.query) || corrected != fresh && !(traits.MatchString(phrase) && traits.MatchString(earlier)) {
+		if corrected != fresh && !(traits.MatchString(phrase) && traits.MatchString(earlier)) {
 			return intent{op: clarify}
 		}
 		base = before.query
+	}
+	// An earlier search must be one thing too, whichever turn it is from.
+	if subject := strings.ToLower(base); how != fresh && (several.MatchString(subject) || question.MatchString(subject)) {
+		return intent{op: clarify}
 	}
 	if last > 0 {
 		verb, corrects = "", true
@@ -510,8 +519,18 @@ func settle(parts []string, verb, previous string, corrects bool) intent {
 	return intent{op: search, query: query}
 }
 
+var (
+	connection = regexp.MustCompile(`\b(?:wired|wireless)\b`)
+	things     = regexp.MustCompile(`\b` + thing + `\b`)
+	// "Wireless" among the traits before a subject, or between a brand and a
+	// known thing. In "books about wireless networks" it is part of the subject.
+	connected      = regexp.MustCompile(`^((?:` + trait + ` )*)(?:wired|wireless) (.+)$`)
+	connectedBrand = regexp.MustCompile(`^((?:[^ ,]+ ){1,3}?)(?:wired|wireless) ((?:` + trait + ` )*` + thing + `(?: .*)?)$`)
+)
+
 // refine adds a modifier to the previous query. It keeps the original noun
-// phrase when the user refers back to "ones".
+// phrase when the user refers back to "ones", without a "wired" or "wireless"
+// that the modifier takes back.
 func refine(modifier, previous string) string {
 	lead, rest := "", previous
 	for _, prefix := range []string{"the best ", "best ", "top "} {
@@ -520,8 +539,14 @@ func refine(modifier, previous string) string {
 			break
 		}
 	}
-	if modifier == "wireless" || modifier == "wired" {
-		rest = strings.TrimPrefix(strings.TrimPrefix(rest, "wired "), "wireless ")
+	for traits.MatchString(modifier) && connection.MatchString(modifier) {
+		m := connected.FindStringSubmatch(rest)
+		if m == nil {
+			if m = connectedBrand.FindStringSubmatch(rest); m == nil || noBrand.MatchString(m[1]) || things.MatchString(m[1]) {
+				break
+			}
+		}
+		rest = m[1] + m[2]
 	}
 	return lead + modifier + " " + rest
 }
