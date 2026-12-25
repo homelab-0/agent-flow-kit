@@ -55,6 +55,10 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 	return c, nil
 }
 
+// errReply keeps a reply without usable window data from reading as "no such
+// window", which a caller could take for a closed one.
+var errReply = errors.New("unexpected compositor reply")
+
 type sway string
 
 func (s sway) ask(ctx context.Context, kind uint32, body string, out any) error {
@@ -73,8 +77,8 @@ func (s sway) ask(ctx context.Context, kind uint32, body string, out any) error 
 		return err
 	}
 	size := binary.NativeEndian.Uint32(reply[6:])
-	if string(reply[:6]) != "i3-ipc" || size > 16<<20 {
-		return errors.New("unexpected compositor reply")
+	if string(reply[:6]) != "i3-ipc" || size > 16<<20 || binary.NativeEndian.Uint32(reply[10:]) != kind {
+		return errReply
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(c, data); err != nil {
@@ -101,8 +105,8 @@ func (sway) restore(context.Context, string) {}
 type swayNode struct {
 	App      string `json:"app_id"`
 	Type     string
-	Focused  bool
-	Visible  bool
+	Focused  *bool // nil if Sway doesn't report it
+	Visible  *bool // the same, and normal for anything but a window
 	Nodes    []swayNode
 	Floating []swayNode `json:"floating_nodes"`
 }
@@ -110,7 +114,7 @@ type swayNode struct {
 // Sway focuses the first container on an empty workspace even with
 // no_focus. Only accept that case when no application had keyboard focus.
 func (n swayNode) emptyFocus() bool {
-	if n.Focused && n.Type == "workspace" && len(n.Nodes)+len(n.Floating) == 0 {
+	if n.Focused != nil && *n.Focused && n.Type == "workspace" && len(n.Nodes)+len(n.Floating) == 0 {
 		return true
 	}
 	for _, child := range n.Nodes {
@@ -121,14 +125,26 @@ func (n swayNode) emptyFocus() bool {
 	return false
 }
 
-func (n swayNode) match(app string) (found []window) {
+// match refuses a window whose focus or visibility is unknown. Reading an
+// unknown focus as "not focused" would hide that the window took it.
+func (n swayNode) match(app string) (found []window, err error) {
 	if n.App == app {
-		found = append(found, window{n.Focused, n.Visible})
+		if n.Focused == nil || n.Visible == nil {
+			return nil, errors.New("sway did not report whether the Pilot browser window is focused and visible")
+		}
+		found = append(found, window{*n.Focused, *n.Visible})
 	}
 	for _, c := range append(n.Nodes, n.Floating...) {
-		found = append(found, c.match(app)...)
+		if c.Type == "" || c.Type == "root" {
+			return nil, errReply
+		}
+		below, err := c.match(app)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, below...)
 	}
-	return found
+	return found, nil
 }
 
 func (s sway) find(ctx context.Context, app string) (window, bool, error) {
@@ -136,7 +152,14 @@ func (s sway) find(ctx context.Context, app string) (window, bool, error) {
 	if err := s.ask(ctx, 4, "", &root); err != nil {
 		return window{}, false, err
 	}
-	return only(root.match(app))
+	if root.Type != "root" || root.Nodes == nil {
+		return window{}, false, errReply
+	}
+	found, err := root.match(app)
+	if err != nil {
+		return window{}, false, err
+	}
+	return only(found)
 }
 
 func only(found []window) (window, bool, error) {
@@ -209,6 +232,9 @@ func (h hyprland) find(ctx context.Context, app string) (window, bool, error) {
 	}
 	if err := json.Unmarshal(out, &clients); err != nil {
 		return window{}, false, err
+	}
+	if clients == nil { // null, where no windows is an empty list
+		return window{}, false, errReply
 	}
 	var found []window
 	for _, c := range clients {
