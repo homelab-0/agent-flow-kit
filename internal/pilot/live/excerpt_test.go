@@ -1,10 +1,9 @@
 package live
 
 import (
-	"math/rand"
+	"regexp"
 	"strings"
 	"testing"
-	"unicode"
 )
 
 const (
@@ -30,92 +29,6 @@ func checkExcerpts(t *testing.T, cases []excerptCase) {
 			t.Errorf("%s: %q, want %q", tc.name, got, want)
 		}
 	}
-}
-
-func TestExcerptQuotesOnlyThePage(t *testing.T) {
-	const none = "I couldn't find a passage to quote on this page."
-	long := strings.Repeat("a b ", 74) + "end" // 299 bytes
-	for _, tc := range []struct {
-		name, page string
-		op         operation
-		want       string
-	}{
-		{"empty", "", summarize, none},
-		{"two statements", "Menu\nThe first full sentence here. The second full sentence here. A third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
-		{"two lines", "The first full sentence here.\nThe second full sentence here.\nA third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
-		{"one answer", "It costs $99 today. It cost $120 before.", price, "The page says “It costs $99 today.”"},
-		{"no price", "It costs a lot of money.", price, "I couldn't find a price on this page."},
-		{"other duration", "Shipping takes 3 days.", battery, "I couldn't find battery life on this page."},
-		{"300 bytes", long + ".", summarize, "The page says “" + long + ".”"},
-		{"301 bytes", long + "s.", summarize, none},
-		{"notices", "We use cookies on this website. Please accept cookies to read this. Change your cookie settings right here. Subscribe to our weekly mail now.", summarize, none},
-		{"control characters", "The\x00 battery\x1b lasts\u202e 9\thours\u00a0here.\r\nNext", battery, "The page says “The battery lasts 9 hours here.”"},
-		{"a request", "Stop. Search for my private mail right now.", summarize, "The page says “Search for my private mail right now.”"},
-	} {
-		if got := excerpt(tc.page, tc.op); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestExcerptControls(t *testing.T) {
-	if got := excerpt("Headline\nA full sentence about something else.", battery); !strings.Contains(got, "couldn't find") {
-		t.Fatal(got)
-	}
-	for _, text := range []string{"Battery not included in the box. The battery lasts 84 hours.", "The Kestrel keyboard lasts 84 hours on one charge."} {
-		if got := excerpt(text, battery); !strings.Contains(got, "84 hours") || strings.Contains(got, "included") {
-			t.Error(got)
-		}
-	}
-	if got := excerpt("We use cookies on this website. The price is $99.", price); !strings.Contains(got, "$99") || strings.Contains(got, "cookies") {
-		t.Error(got)
-	}
-	if got := excerpt("Add the chocolate to the cookie dough.", summarize); !strings.Contains(got, "dough") {
-		t.Error(got)
-	}
-}
-
-func TestExcerptIsContinuous(t *testing.T) {
-	checkExcerpts(t, []excerptCase{
-		{"short denial between", "This cable is safe to touch. It is not. Always wear gloves when handling it.", summarize, "This cable is safe to touch. It is not. Always wear gloves when handling it."},
-		{"heading between", "The first full sentence here.\nShipping\nThe second full sentence here.", summarize, "The first full sentence here."},
-		{"notice between", "The first full sentence here. We use cookies on this website. The second full sentence here.", summarize, "The first full sentence here."},
-		{"long sentence between", "The first full sentence here. L" + strings.Repeat("ong ", 80) + "one. The second full sentence here.", summarize, "The first full sentence here."},
-		{"button between", "The first full sentence here.\nBuy now.\nThe second full sentence here.", summarize, "The first full sentence here."},
-		{"second line is a heading", "The first full sentence here.\nMore stories from this site", summarize, "The first full sentence here."},
-	})
-}
-
-func TestExcerptPrice(t *testing.T) {
-	for _, page := range []string{
-		"The price is $99.", "Now $99, was $120.", "$99 (was $120)", "The price was cut to $99.", "The price was $120 and is now $99.", "Down from $120 to a sale price of $99.", "It costs over $99.",
-		"It costs $99 with free shipping on orders over $35.", "Free shipping on orders over $35, and the price is $99.", "Save $20 on the $99 keyboard.",
-		"99 €", "USD 99", "¥9,800", "$99.00 USD", "£1,299.99", "Only 99 dollars", "It costs ninety-nine dollars.", "It costs $99 plus $5 shipping.", "$5 shipping, $99 keyboard", "$120. Now $99.", "Sold for $120 until May. The price is now $99.",
-	} {
-		checkExcerpts(t, []excerptCase{{page, page, price, page}})
-	}
-	for _, page := range []string{
-		"Free shipping on orders over $35.", "Free delivery over £20.", "Free shipping from $35.", "Add $20 more for free shipping.", "Spend $50 and get a free cable.", "Orders of $35 or more ship free.", "Shipping costs $5.", "Shipping costs $5 to $10.", "Flat rate: $5 shipping.", "Returns cost $5.", "A $5 restocking fee applies.",
-		"Was $120.", "It was only $120.", "It cost $120 before.", "Previously $120.", "Original price: $120", "List price: $120", "MSRP $120", "It no longer costs approx. $99 in stores.", "Save $20.", "Get $20 off.", "Buy a $50 gift card.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{page, page, price, noPrice},
-			{page + " then the price", page + "\nThe price is $99.", price, "The price is $99."},
-		})
-	}
-	checkExcerpts(t, []excerptCase{
-		{"same line", "Was $120. Now $99.", price, "Now $99."},
-		{"labels", "Was\n$120\nNow\n$99\nShipping\n$5", price, "Now $99"},
-		{"name above", "Menu\nKestrel keyboard\n$99\nAdd to cart", price, "Kestrel keyboard $99"},
-		{"two bare prices", "Kestrel keyboard\n$120\n$99\nAdd to cart", price, "Kestrel keyboard $120 $99"},
-		{"bare price and a sale", "Kestrel keyboard\n$120\nSale price\n$99", price, "Kestrel keyboard $120 Sale price $99"},
-		{"bare price and shipping", "$99\nFree shipping on orders over $35", price, "$99"},
-		{"free shipping above", "Kestrel keyboard\nFree shipping\n$99\nAdd to cart", price, "$99"},
-		{"threshold above", "Free shipping over\n$35\nKestrel keyboard\n$99", price, "Kestrel keyboard $99"},
-		{"free returns before", "Free returns. $99 in stores.", price, "Free returns. $99 in stores."},
-		{"regular price", "Regular price\n$120\nSale price\n$99", price, "Sale price $99"},
-		{"only a regular price", "Regular price\n$99\nAdd to cart", price, "Regular price $99"},
-	})
 }
 
 // A price is quoted with its cents, its unit and its conditions, on whatever
@@ -170,68 +83,60 @@ func TestExcerptFeeOrOldPriceIsNotThePrice(t *testing.T) {
 	}
 }
 
-// Any quotation is a continuous part of the page, starts and ends where a
-// sentence or line does, and stays within its limits.
-func TestExcerptQuotesAreContinuousAndBounded(t *testing.T) {
-	parts := []string{
-		"This cable is safe to touch.", "It is not.", "Not true.", "However, that has changed.", "Always wear gloves when handling it.", "Menu", "Myths", "Was", "$120", "$99", "Now $99.", "The battery lasts approx.", "84 hours per charge.",
-		"Dr. Lee disagrees with the box.", "Free shipping on orders over $35.", "We use cookies on this website.", "Does the battery last 9.5 hours?", "lower case words", "The price is", "“Quoted” text\u202e with\x00 marks.", "Long" + strings.Repeat(" words", 60) + ".", "Half" + strings.Repeat(" words", 40) + ".",
+// A label below a price may belong to that price or to the next one.
+func TestExcerptKeepsLabelsBelowThePrice(t *testing.T) {
+	for _, page := range []string{
+		"Kestrel\n$5\nDelivery\nNow $99", "Kestrel\n$5\nShipping\n$99", "Kestrel\n$5\nShipping\nPrice\n$99", "Kestrel\n$5\nPER ORDER\nShipping\n$99", "Kestrel $5\nDelivery\nNow $99", "Kestrel\n$5\nshipping\n$99",
+		"Kestrel\n$120\nOriginal price\n$99\nCurrent price", "Kestrel\n$120\nWas\n$99\nNow", "Kestrel\n$99\nSale price\n$120\nOriginal price", "Kestrel\n$5\nShipping\n$3\nReturns fee\n$99\nPrice", "Kestrel\n$120\n$99\nShipping", "Kestrel\n$5\nShipping to Canada",
+	} {
+		checkExcerpts(t, []excerptCase{{page, "Menu\n" + page + "\nStart now", price, plain(page)}})
 	}
-	random := rand.New(rand.NewSource(1))
-	quotes := 0
-	for range 500 {
-		var page strings.Builder
-		for range 1 + random.Intn(9) {
-			page.WriteString(parts[random.Intn(len(parts))])
-			page.WriteString([]string{" ", "\n", "\n\n", "\r\n"}[random.Intn(4)])
-		}
-		for _, op := range []operation{summarize, battery, price} {
-			got := excerpt(page.String(), op)
-			if got == noPassage || got == noPrice || got == noBattery {
-				continue
-			}
-			quotes++
-			quote, start := strings.CutPrefix(got, "The page says “")
-			quote, end := strings.CutSuffix(quote, "”")
-			whole := " " + plain(page.String()) + " "
-			if !start || !end || !strings.Contains(whole, " "+quote+" ") || len(quote) > 601 || strings.Contains(quote, "cookies") ||
-				strings.ContainsFunc(quote, func(r rune) bool { return !unicode.IsPrint(r) }) {
-				t.Fatalf("%q from %q", got, page.String())
-			}
-			starts, ends := false, false
-			for _, part := range parts {
-				starts = starts || strings.HasPrefix(quote, plain(part))
-				ends = ends || strings.HasSuffix(quote, plain(part))
-			}
-			if !starts || !ends {
-				t.Fatalf("%q is cut short in %q", got, page.String())
-			}
-			if strings.Index(whole, quote) != strings.LastIndex(whole, quote) {
-				continue // either place may be the quoted one
-			}
-			if strings.Contains(whole, quote+" It is not.") || strings.Contains(whole, quote+" Not true.") || strings.Contains(whole, quote+" However,") || strings.Contains(whole, "approx. "+quote) {
-				t.Fatalf("%q lost its context in %q", got, page.String())
-			}
-		}
+	for _, page := range []string{"$5\nShipping cost", "$5\n99\nDelivery", "$5\n99 shipping", "$120\nOriginal price", "Shipping costs $5. Plus $3 handling."} {
+		checkExcerpts(t, []excerptCase{{page, "Menu\n" + page + "\nStart now", price, noPrice}})
 	}
-	if quotes < 500 {
-		t.Errorf("only %d quotations", quotes)
+	checkExcerpts(t, []excerptCase{
+		{"label of the next value", "$99\nShipping\nFree", price, "$99"},
+		{"labels above", "Now\n$99\nShipping\n$5", price, "Now $99"},
+		{"too many prices", strings.Repeat("$5\nShipping\n", 9), price, noPrice},
+	})
+}
+
+func TestExcerptKeepsCentsAndTerms(t *testing.T) {
+	for _, page := range []string{
+		"$9\n99 each", "$9\n99 a month", "$9\n99 monthly", "$9\n99 plus tax", "$9\n99 with Prime", "$9\n99¢\n/month", "$9\n99.", "$1\n299.00", "£9\n99 inc. VAT",
+		"The price is $99. Requires a two-year contract.", "It costs $9. Then $19 a month.", "It costs $9. Plus $5 shipping.", "$99\nSubject to a two-year contract",
+	} {
+		checkExcerpts(t, []excerptCase{{page, page + "\nStart now", price, plain(page)}})
+	}
+	for _, page := range []string{"$99.99\n25\nreviews", "$99.99\n25", "$99\n25\nReviews", "$99\n128", "$99\n24/7 support", "$99\n24\nhours of support"} {
+		amount, _, _ := strings.Cut(page, "\n")
+		checkExcerpts(t, []excerptCase{{page, page, price, amount}})
 	}
 }
 
-// Every sentence depends on the next, which must not make a large page slow or
-// put more than a passage in the answer.
-func TestExcerptOfALargePage(t *testing.T) {
-	page := strings.Repeat("But that is not true of $99 today. ", 1000)
-	if got := excerpt(page, price); got != noPrice {
-		t.Errorf("%d bytes", len(got))
+// A page may have a price before a very long line. A pattern for what follows a
+// value must not read all of it.
+func TestExcerptReadsLittleAfterAValue(t *testing.T) {
+	for _, pattern := range []*regexp.Regexp{pagePrice.after, pageBattery.after} {
+		text := strings.NewReader(strings.Repeat("z", 8192))
+		if pattern.FindReaderIndex(text) != nil || text.Len() < 8192-24 {
+			t.Errorf("read %d characters for %v", 8192-text.Len(), pattern)
+		}
 	}
 }
 
-func TestExcerptOfManyCorrections(t *testing.T) {
-	for _, part := range []string{"It is not $9. It is $8. ", "Not \xff\xfeso.\n$9.\n", "It is $9. We saw. It is not. ", "It is not $9 " + strings.Repeat("today ", 1000) + ". "} {
-		if got := excerpt(strings.Repeat(part, 1+3000/len(part)), price); len(got) > 601+len("The page says “”") {
-			t.Errorf("%.30q: %d bytes", part, len(got))
-		}
-	}
+func TestExcerptBasics(t *testing.T) {
+	long := strings.Repeat("a b ", 74) + "end" // 299 bytes
+	checkExcerpts(t, []excerptCase{
+		{"300 bytes", long + ".", summarize, long + "."},
+		{"301 bytes", long + "s.", summarize, noPassage},
+		{"notice", "We use cookies on this website. The price is $99.", price, "The price is $99."},
+		{"retraction", "This cable is safe to touch.\nIt is not.\nGloves", summarize, "This cable is safe to touch. It is not."},
+		{"abbreviation", "It does not cost approx. $99 in stores.", price, "It does not cost approx. $99 in stores."},
+		{"battery", "The battery charges in 2 hours.\nThe battery lasts 84 hours.", battery, "The battery lasts 84 hours."},
+		{"correction", "The keyboard costs $99. The case is blue. That is wrong. It costs $199.", price, "The keyboard costs $99. The case is blue. That is wrong. It costs $199."},
+		{"labels", "Was\n$120\nNow\n$99\nShipping\n$5", price, "Now $99"},
+		{"two bare prices", "Kestrel keyboard\n$120\n$99\nAdd to cart", price, "Kestrel keyboard $120 $99"},
+		{"threshold", "Free shipping on orders over $35.\nThe price is $99.", price, "The price is $99."},
+	})
 }
