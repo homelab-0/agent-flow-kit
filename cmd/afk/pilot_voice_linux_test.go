@@ -42,8 +42,9 @@ func voiceFixtureWithDenials(t testing.TB, denied string) (dir, model, wav strin
 	header := voice.Audio{}.WAV()
 	header[40], header[41] = 0x00, 0x7d // 32000 bytes
 	write(wav, string(header)+strings.Repeat("a", 32000), 0o600)
-	// Stand-ins only. The recorder reads no device.
-	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n", 0o755)
+	// Stand-ins only. The recorder reads no device. It delivers a second of
+	// sound at once and then keeps up with real time, as a live microphone does.
+	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nwhile :; do head -c 3200 /dev/zero | tr '\\0' a; sleep .1; done\n", 0o755)
 	write(dir+"/whisper-cli", "#!/bin/sh\n[ -f \"$2\" ] && [ \"$(cat \"$2\")\" = model ] || exit 43\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
 	write(dir+"/pw-dump", `#!/bin/sh
 touch `+dir+`/listed
@@ -280,6 +281,7 @@ func TestPilotVoiceSession(t *testing.T) {
 		{name: "other input", consent: "code", finish: "stop\n", want: "The recording was discarded.", recorded: true},
 		{name: "speaker default", consent: "code", want: "no default microphone", fails: true},
 		{name: "unplugged", consent: "code", want: "stopped early", recorded: true, fails: true},
+		{name: "stalled", consent: "code", want: "the microphone stopped delivering audio. Check that it is still connected.", recorded: true, fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, model, _ := voiceFixture(t)
@@ -312,6 +314,13 @@ func TestPilotVoiceSession(t *testing.T) {
 			}
 			if tc.name == "unplugged" {
 				body := "#!/bin/sh\necho $$ > " + dir + "/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexit 1\n"
+				if err := os.WriteFile(dir+"/pw-record", []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "stalled" {
+				// It keeps running but goes quiet. Nobody presses Enter.
+				body := "#!/bin/sh\necho $$ > " + dir + "/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n"
 				if err := os.WriteFile(dir+"/pw-record", []byte(body), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -443,6 +452,9 @@ func TestPilotVoiceSession(t *testing.T) {
 			}
 			if _, err := os.Stat(dir + "/transcribed"); (err == nil) != tc.transcribed {
 				t.Error("transcriber ran:", err == nil)
+			}
+			if strings.Contains(text, "Delete it.") != tc.transcribed {
+				t.Error("transcript shown:", !tc.transcribed, text)
 			}
 			// Only the fixture's own files may remain.
 			left, _ := os.ReadDir(dir)

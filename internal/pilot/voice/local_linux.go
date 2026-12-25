@@ -18,12 +18,14 @@ import (
 
 const (
 	startLimit      = 5 * time.Second
+	stallLimit      = 2 * time.Second
 	transcribeLimit = 2 * time.Minute
 )
 
 var (
 	errLimit   = errors.New("recording limit reached")
 	errNoAudio = errors.New("the recorder delivered no audio. Check the default microphone")
+	errStalled = errors.New("the microphone stopped delivering audio. Check that it is still connected")
 	language   = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
 )
 
@@ -74,11 +76,13 @@ func (r Recorder) command(in Input) *exec.Cmd {
 
 // Record opens the default microphone until finish closes, the limit passes
 // or ctx ends. It stays with the microphone that is the default at the start
-// and fails if there is no certain one. Cancellation, or a recorder that exits
-// by itself, discards the audio. A microphone lost while the recorder keeps
-// running can go unnoticed: Record then returns what came before. The recorder
-// has exited by the time Record returns. The audio stays in memory. Started
-// runs once, when the first samples arrive.
+// and fails if there is no certain one. Cancellation discards the audio, and so
+// does a recorder that exits by itself or, once started, delivers nothing for
+// stallLimit. Silence arrives as samples and is no reason to fail. A microphone
+// lost less than stallLimit before finish or the time limit can go unnoticed:
+// Record then returns what came before. The recorder has exited by the time
+// Record returns. The audio stays in memory. Started runs once, when the first
+// samples arrive.
 func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started func()) (Audio, error) {
 	return r.RecordWithEarly(ctx, finish, started, nil)
 }
@@ -94,29 +98,39 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 	}()
 	rec, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	starting := time.AfterFunc(startLimit, func() { cancel(errNoAudio) })
-	defer starting.Stop()
 	// PipeWire may open the device before it delivers the first samples.
 	// Include the lookup, startup and any final flush in the advertised
 	// wall-clock cap.
 	limit := time.AfterFunc(r.limit, func() { cancel(errLimit) })
 	defer limit.Stop()
+
+	in, err := r.lister.defaultInput(rec)
+	switch {
+	case ctx.Err() != nil:
+		return Audio{}, ctx.Err()
+	case err != nil && rec.Err() != nil: // the limit above, not the caller
+		return Audio{}, errNoList
+	case err != nil:
+		return Audio{}, err
+	}
+
+	// The lookup has a limit of its own. A slow one must not use up the
+	// recorder's, or the error would blame the microphone.
+	starting := time.AfterFunc(startLimit, func() { cancel(errNoAudio) })
+	defer starting.Stop()
 	pcm := &capture{max: int(r.limit * bytesPerSec / time.Second)}
 	pcm.first = func() {
 		starting.Stop()
 		started()
 	}
 	pcm.full = func() { cancel(errLimit) }
+	// A recorder can outlive its link to the microphone. From the first sample
+	// until it exits, every chunk puts off this timer. Until then the two
+	// timers above come first.
+	stalled := time.AfterFunc(r.limit+stallLimit, func() { cancel(errStalled) })
+	defer stalled.Stop()
+	pcm.more = func() { stalled.Reset(stallLimit) }
 
-	in, err := r.lister.defaultInput(rec)
-	switch {
-	case ctx.Err() != nil:
-		return Audio{}, ctx.Err()
-	case err != nil && rec.Err() != nil: // one of the timers above, not the caller
-		return Audio{}, errNoList
-	case err != nil:
-		return Audio{}, err
-	}
 	cmd := r.command(in)
 	cmd.Stdout = pcm
 	if early != nil && early.t != nil {
@@ -135,6 +149,8 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 		return Audio{}, ctx.Err()
 	case context.Cause(rec) == errNoAudio || context.Cause(rec) == errLimit && pcm.buf.Len() == 0:
 		return Audio{}, errNoAudio
+	case context.Cause(rec) == errStalled: // also when finish closed at the same time
+		return Audio{}, errStalled
 	case !finished && context.Cause(rec) != errLimit:
 		return Audio{}, fmt.Errorf("pw-record stopped early (%s). Check that the default microphone is still connected and that pw-record supports --raw", outcome(err))
 	}
@@ -331,17 +347,20 @@ func outcome(err error) string {
 	return "could not run it"
 }
 
-// capture keeps up to max bytes and reports the first and the excess ones.
+// capture keeps up to max bytes and reports the first, all and the excess ones.
 type capture struct {
-	buf         bytes.Buffer
-	max         int
-	first, full func()
-	over        bool
+	buf               bytes.Buffer
+	max               int
+	first, more, full func()
+	over              bool
 }
 
 func (c *capture) Write(p []byte) (int, error) {
 	if len(p) > 0 && c.buf.Len() == 0 && c.first != nil {
 		c.first()
+	}
+	if len(p) > 0 && c.more != nil {
+		c.more()
 	}
 	if room := c.max - c.buf.Len(); len(p) > room {
 		c.buf.Write(p[:room])
