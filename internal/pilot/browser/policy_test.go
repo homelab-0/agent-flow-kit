@@ -19,6 +19,7 @@ func TestSearchURL(t *testing.T) {
 		"": google, google: google, "http://127.0.0.1:80/": "http://127.0.0.1:80/", "http://[::1]:9": "http://[::1]:9/",
 		"https://example.com/": "", "http://www.google.com/": "", "http://localhost:80/": "", "http://127.0.0.1.example.com/": "",
 		"https://127.0.0.1/": "", "file:///etc/passwd": "", "http://u:p@127.0.0.1/": "", "http://127.0.0.1/?x=1": "",
+		"http://127.0.0.1/#x": "",
 	} {
 		got, err := searchURL(Config{in})
 		if (err == nil) != (want != "") || err == nil && got.String() != want {

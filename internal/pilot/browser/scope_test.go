@@ -240,6 +240,121 @@ func TestTargetRedirectStaysInScope(t *testing.T) {
 	if (scope{at(t, google)}).target(at(t, "https://www.intranet/"), at(t, "https://intranet/")) {
 		t.Error("reached a name without a domain")
 	}
+	// So is the address itself, because dropping "www." can leave the public web.
+	if (scope{at(t, google)}).target(at(t, "https://intranet/"), at(t, "https://www.intranet/")) {
+		t.Error("left the public web without www.")
+	}
+}
+
+func TestTargetRedirectNeverJoinsValues(t *testing.T) {
+	for base, page := range map[string]string{google: "https://shop.example/a", fixture: "http://127.0.0.1:9/a"} {
+		s, want, site := scope{at(t, base)}, at(t, page), url.QueryEscape(strings.TrimSuffix(page, "a"))
+		check(t, "target", func(u *url.URL) bool { return s.target(u, want) }, map[string]bool{
+			base + "url?q=" + site + "&url=a": false, base + "url?url=a&q=" + site: false,
+		})
+	}
+}
+
+// Go escapes | and ^ in a path. A link may leave them as they are.
+func TestTargetRedirectKeepsLiteralPath(t *testing.T) {
+	for base, site := range map[string]string{google: "https://shop.example/", fixture: "http://127.0.0.1:9/"} {
+		s := scope{at(t, base)}
+		for _, c := range []struct {
+			want string
+			ok   bool
+			dest []string
+		}{
+			{site + "a|b", true, []string{site + "a|b", site + "a%7Cb"}},
+			{site + "a^b", true, []string{site + "a^b", site + "a%5Eb"}},
+			{site + "x|%7C?q=a|b#c", true, []string{site + "x|%7C?q=a|b#c"}},
+			{site + "a|b", false, []string{
+				site + "a|c", site + "a^b", site + "ab", site + "a||b", site + "a%7cb", site + "a%257Cb", site + "a|b/",
+				site + "a|b?", site + "a|b?x=1", site + "a|b#", site + "a|b#x", site + "a|b ", site + "./a|b", "/a|b",
+				strings.Replace(site, "://", "://u@", 1) + "a|b", strings.Replace(site, "://", "://@", 1) + "a|b",
+				strings.Replace(site, "://", "://www.", 1) + "a|b", strings.ToUpper(site) + "a|b", "https://evil.example/a|b",
+			}},
+			{site + "a%7Cb", false, []string{site + "a|b"}},
+			{site + "a?x=a|b", false, []string{site + "a?x=a%7Cb"}},
+			{site + "a?x=a%7Cb", false, []string{site + "a?x=a|b"}},
+			{site + "a|b%2Fc", false, []string{site + "a|b%2Fc", site + "a|b/c"}},
+			{site + "a|b#c|d", false, []string{site + "a|b#c|d", site + "a|b#c%7Cd"}},
+			{site + `a|b\c`, false, []string{site + `a|b\c`, site + "a|b/c"}},
+		} {
+			for _, dest := range c.dest {
+				for _, name := range []string{"q", "url"} {
+					if got := s.target(at(t, base+"url?"+name+"="+url.QueryEscape(dest)), at(t, c.want)); got != c.ok {
+						t.Errorf("%s=%s for %s: %v", name, dest, c.want, got)
+					}
+				}
+			}
+		}
+	}
+	for base, page := range map[string]string{google: fixture + "a|b", fixture: "https://shop.example/a|b"} {
+		if (scope{at(t, base)}).target(at(t, base+"url?q="+url.QueryEscape(page)), at(t, page)) {
+			t.Errorf("%s reached %s", base, page)
+		}
+	}
+}
+
+// A literal | makes Go rebuild the whole path, which turns %2F into / and ( into
+// %28. Those are other pages, whichever side has them.
+func TestEscapedSeparatorIsAnotherPage(t *testing.T) {
+	for base, site := range map[string]string{google: "https://shop.example/", fixture: "http://127.0.0.1:9/"} {
+		s := scope{at(t, base)}
+		redirect := func(dest, want string) bool {
+			q := s.target(at(t, base+"url?q="+url.QueryEscape(site+dest)), at(t, site+want))
+			if s.target(at(t, base+"url?url="+url.QueryEscape(site+dest)), at(t, site+want)) != q {
+				t.Errorf("q and url differ for %s and %s", dest, want)
+			}
+			return q
+		}
+		for _, c := range []struct {
+			a, b string
+			page bool
+		}{
+			{"x|%2Fy", "x|/y", false}, {"x|%2Fy", "x%7C/y", false}, {"x|%2fy", "x|/y", false}, {"x^%2Fy", "x^/y", false},
+			{"x^%2Fy", "x%5E/y", false}, {"%2Fx|", "/x|", false}, {"x|%2F", "x|/", false}, {"x|%2F", "x|", false},
+			{"x%7C%2Fy", "x|/y", false}, {"x%7C%2Fy", "x%7C/y", false}, {"x|%252Fy", "x|%2Fy", false}, {"x|%252Fy", "x|/y", false},
+			{"x|%3By", "x|;y", false}, {"x|%28y", "x|(y", false}, {"x|(y", "x%7C%28y", false}, {"x|%41", "x|A", false},
+			{"x %2Fy", "x /y", false}, {"\u00e9%2Fy", "\u00e9/y", false}, {`x|\y`, "x|%5Cy", false}, {`x|\y`, "x|/y", false},
+			// The same page, but the first path cannot be compared safely once Go has rebuilt it.
+			{"x|%2Fy", "x%7C%2Fy", false},
+
+			{"x|/y", "x%7C/y", true}, {"x^/y", "x%5E/y", true}, {"x|%7C", "x%7C%7C", true}, {"x|%20y", "x%7C%20y", true},
+			{"x y", "x%20y", true}, {"\u00e9%20y", "%C3%A9%20y", true},
+		} {
+			for _, p := range [][2]string{{c.a, c.b}, {c.b, c.a}} {
+				a, b := at(t, site+p[0]), at(t, site+p[1])
+				if samePage(a, b) != c.page || s.target(a, b) != c.page {
+					t.Errorf("%s and %s: page %v, target %v", p[0], p[1], samePage(a, b), s.target(a, b))
+				}
+				if !c.page && redirect(p[0], p[1]) {
+					t.Errorf("a redirect to %s matched %s", p[0], p[1])
+				}
+			}
+			// An escaped address is accepted for a link that left the character as it was.
+			if c.page && !redirect(c.b, c.a) {
+				t.Errorf("a redirect to %s did not match %s", c.b, c.a)
+			}
+		}
+		// Every address is still its own page, with or without a final slash.
+		for _, p := range []string{"x|%2Fy", "x^%2Fy", "x|/y", "x|(y)", "x%2Fy", "x%7C%2Fy", "x/y", "x(y)", "x%28y", "x;y", "x%3By", "x%2fy", "\u00e9"} {
+			a := at(t, site+p)
+			if slash := at(t, site+p+"/"); !s.target(a, a) || !s.target(a, slash) || !s.target(slash, a) {
+				t.Errorf("%s is not its own page", p)
+			}
+		}
+		for _, p := range []string{"x|/y", "x^/y", "x%2Fy", "x%7C%2Fy", "x/y", "x(y)", "x%28y", "x;y", "x%3By", "x%2fy"} {
+			if !redirect(p, p) {
+				t.Errorf("a redirect to %s did not match itself", p)
+			}
+		}
+	}
+	// The path that is sent decides, even if a caller changed only that one.
+	a, b := at(t, "https://shop.example/x(y"), at(t, "https://shop.example/x(y")
+	if a.Path = "/z"; samePage(a, b) || samePage(b, a) {
+		t.Error("matched a stale spelling")
+	}
 }
 
 func TestQueryAndPageText(t *testing.T) {
@@ -253,11 +368,27 @@ func TestQueryAndPageText(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"": "", "caf\u00e9 \U0001f3b9\n5 < 6": "caf\u00e9 \U0001f3b9\n5 < 6", "a\r\n\tb": "a\nb",
+		"": "", "caf\u00e9 \U0001f3b9\n5 < 6": "caf\u00e9 \U0001f3b9\n5 < 6", "a\r\n\tb": "a\n b",
 		"\ufeffa\u00ad\u2066b\u2069\U000e0041": "ab", "a\x00\x7f\u009bb": "ab",
 	} {
 		if got := plain(in); got != want {
 			t.Errorf("plain(%+q) = %+q", in, got)
+		}
+	}
+}
+
+func TestPlainKeepsWordsAndRowsApart(t *testing.T) {
+	for in, want := range map[string]string{
+		"10\t20": "10 20", "Price\t$99\nWeight\t1 kg\n": "Price $99\nWeight 1 kg\n", "a\t\tb": "a  b", "\ta\t": " a ",
+		"one\vtwo": "one two", "one\ftwo": "one two",
+
+		"one\ntwo": "one\ntwo", "one\rtwo": "one\ntwo", "one\u0085two": "one\ntwo", "10\t20\r\n30\t40\r\n": "10 20\n30 40\n",
+		"a\n\nb": "a\n\nb", "a\r\rb": "a\n\nb", "a\r\n\r\nb": "a\n\nb", "a\n\rb": "a\n\nb", "a\r\x00\u200b\nb": "a\nb",
+
+		"1\x000\x1b[31m\t\u200b2\x07\u202e0": "10[31m 20", "a\x08\x1c\x1f\u0080\u009fb": "ab", "a\u00a0b\u2028c": "a\u00a0b\u2028c",
+	} {
+		if got := plain(in); got != want {
+			t.Errorf("plain(%+q) = %+q, want %+q", in, got, want)
 		}
 	}
 }
