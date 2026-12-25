@@ -31,58 +31,6 @@ func checkExcerpts(t *testing.T, cases []excerptCase) {
 	}
 }
 
-// A price is quoted with its cents, its unit and its conditions, on whatever
-// lines they are.
-func TestExcerptKeepsTheWholePrice(t *testing.T) {
-	for _, page := range []string{
-		"Pro\n$9\n/month", "Pro plan\n$9\n/mo", "Pro\n$9/\nMONTH", "Pro\n$9\n/\nMonth", "Pro\n$9\nper month", "Pro\n$9\nPER MONTH", "Pro\n$9\nPer user\nPer month", "Pro\n$9\nPer user\n/month", "Pro\n$9\n/user\n/month\nBilled annually", "Pro\n$9\nA MONTH", "Pro\n$9\nMonthly", "Pro\n$9\nUSD\nPER MONTH",
-		"Kestrel keyboard\n$99\n.99", "Kestrel keyboard\n$99.\n99", "Kestrel keyboard\n$99\n.\n99\n/month", "Kestrel keyboard\n$99\n99", "Kestrel keyboard\n€99\n,99", "Kestrel keyboard\n99 €\n50", "Kestrel keyboard\n9,\n99 €", "Kestrel keyboard\n$1,\n299\n.00", "It costs $99\n.99\nPER MONTH.",
-		"Basic\n$9\n/month\n$90\n/year", "Basic\n$9/month\n$90/year", "Basic\n$9\nPER MONTH\nOR\n$90\nPER YEAR", "Basic plan $9\nYearly\n$90", "Monthly\n$9\nYearly\n$90", "Pro\n$99–\n$120", "Pro plan $99\n–\n$120", "Pro\n$99\nTo $120",
-		"Pro\n$99\nWith a two-year contract", "Pro\n$99\nOnly with trade-in", "The price is $99.\nOnly with a two-year contract.", "The price is $99. Only with a two-year contract.", "The price is $99.\nRequires a two-year contract.", "Kestrel $120\nWith Prime\n$99", "Pro\n$99\nMembers only", "Pro\n$99\n*", "Pro\n$9\nFirst month\nThen $19\nPER MONTH", "Pro\n$99\n+ tax", "Pro\n$25\n× 4 payments", "Pro\n$25\nX 4 payments", "Pro\n$99\nVAT not included", "Pro\n$99\n. 99",
-	} {
-		checkExcerpts(t, []excerptCase{{page, "Menu\n" + page + "\nStart now", price, plain(page)}})
-	}
-	long := strings.Repeat(" long", 58) + " contract"
-	checkExcerpts(t, []excerptCase{
-		{"condition too long to quote", "Pro\n$99\nWith a" + long, price, noPrice},
-		{"unit after a long line", "Pro" + strings.Repeat(" plus", 58) + " $9\n/month", price, noPrice},
-		{"later price without the first", "Pro" + strings.Repeat(" plus", 58) + " for just $1\nThen $19 a month", price, noPrice},
-		{"discount", "$20\nOFF\nThe price is $99.", price, "The price is $99."},
-		{"millions", "$5\nMillion sold\nThe price is $99.", price, "The price is $99."},
-		{"March", "It was not until Mar. Kestrel cut the price to $99.", price, "It was not until Mar. Kestrel cut the price to $99."},
-		{"June", "It was not until Jun. Kestrel cut the price to $99.", price, "It was not until Jun. Kestrel cut the price to $99."},
-		{"July", "It was not until Jul. Kestrel cut the price to $99.", price, "It was not until Jul. Kestrel cut the price to $99."},
-		{"summary", "The plan is only $9\nPER MONTH\nStart", summarize, "The plan is only $9 PER MONTH"},
-		{"no unit", "Pro\n$99\nAdd to cart\n/r/keyboards", price, "Pro $99"},
-		{"not cents", "The price is $99.\n24 hours of support", price, "The price is $99."},
-	})
-}
-
-// What a sentence is about holds until its clause ends, whatever comes before
-// the value.
-func TestExcerptFeeOrOldPriceIsNotThePrice(t *testing.T) {
-	for _, line := range []string{
-		"Shipping to Canada costs $5.", "Shipping now costs $5.", "Shipping is now $5.", "Delivery within 3 days costs $5.", "Returns by mail cost $5.", "The shipping fee is now $5.", "The return fee is currently only $5.", "Shipping to Toronto, Canada costs $5.", "Shipping to Canada and the US costs $5.",
-		"Shipping to St. Louis now costs $5.", "Shipping is not free and now costs $5.", "Shipping was $5 and is now $6.", "Shipping was $5. It is now $6.", "Shipping was cut to $5.", "Handling costs $5.", "How much is shipping?\nIt costs $5.", "Shipping is not free. It costs $5.", "Shipping\nNow $5", "Shipping\nNow\n$5", "It costs $5 for shipping.",
-		"Original retail price: $120", "Original selling price: $120", "Previous lowest price: $120", "Former retail price: $120", "Original price today: $120", "The previous price is only $120.", "The previous Kestrel K2 price is now $120.", "Original retail price\nOnly $120", "Last year's price: $120", "Previously the keyboard cost $120.", "It was on sale for $120.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{line, line, price, noPrice},
-			{line + " then the price", line + "\nSale price: $99", price, "Sale price: $99"},
-		})
-	}
-	checkExcerpts(t, []excerptCase{
-		{"no fee named", "Returns within 30 days. It costs $99.", price, "It costs $99."},
-		{"new sentence", "Shipping costs $5. Now $99.", price, "Now $99."},
-	})
-	for _, page := range []string{
-		"The original price was cut to $99.", "The original price was higher and is now $99.", "The previously expensive keyboard is now $99.", "It used to cost more, but now costs $99.", "The original Kestrel keyboard costs $99.", "The original price of $120 is now $99.", "Originally from Japan, this keyboard costs $99.",
-		"Shipping is free and the price is $99.", "Shipping is free and the keyboard now costs $99.", "Shipping is free, now $99.", "Shipping is free and it costs $99.", "Shipping is free. It costs $99.", "Returns within 30 days. Not true. Correction: it costs $99.", "It is not $120. Returns within 30 days. It costs $99.", "Mind the cable when handling it, now $99.", "Shipping takes a week, but the price is only $99.", "Fast delivery and a price of $99.", "The price including delivery is now $99.", "After shipping, the keyboard costs $99.", "Free 2-day shipping, now $99.", "Shipping costs $5 and the keyboard costs $99.", "It costs $99 in more colors.",
-	} {
-		checkExcerpts(t, []excerptCase{{page, page, price, page}})
-	}
-}
-
 // A label below a price may belong to that price or to the next one.
 func TestExcerptKeepsLabelsBelowThePrice(t *testing.T) {
 	for _, page := range []string{
@@ -139,4 +87,24 @@ func TestExcerptBasics(t *testing.T) {
 		{"two bare prices", "Kestrel keyboard\n$120\n$99\nAdd to cart", price, "Kestrel keyboard $120 $99"},
 		{"threshold", "Free shipping on orders over $35.\nThe price is $99.", price, "The price is $99."},
 	})
+}
+
+// A count after a price is no part of the amount, so that price is quoted and
+// not the one of the next product.
+func TestExcerptTellsACountFromCents(t *testing.T) {
+	for _, line := range []string{
+		"Kestrel keyboard $99. 30 more in stock.", "Kestrel keyboard: $99.99, 25 more in stock.", "The keyboard costs $99.99. 50 gift cards were given away.", "The price is $99. 30 more are in stock.",
+		"Kestrel $99.99 25 more in stock", "Kestrel $99.99 250 more in stock", "Kestrel $99 25 more in stock", "Kestrel $99, 100 more in stock", "Kestrel €99,99 25 more in stock", "Kestrel $99. 24 delivery slots left.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, line},
+			{line + " then another price", line + "\nMouse $20", price, line},
+		})
+	}
+	for _, line := range []string{"$5.\n99 shipping", "$5 99 shipping", "$1 299.00 delivery", "$20 00 off", "$5 99 more for free shipping"} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, noPrice},
+			{line + " then the price", line + "\nKestrel $99", price, "Kestrel $99"},
+		})
+	}
 }

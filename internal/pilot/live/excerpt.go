@@ -2,6 +2,7 @@ package live
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ type pageSentence struct {
 	words    int
 	newLine  bool // starts a line
 	complete bool // ends like a sentence
+	wraps    bool // has a line break before a number
 	terms    bool // goes on with the price above it
 	known    bool // clues are set
 	clues    pageClue
@@ -75,6 +77,7 @@ const (
 	pageCode   = `(?:usd|eur|gbp|cad|aud|jpy)`
 	pageUnit   = `(?:months?|mo|mth|years?|yr|annum|weeks?|wk|days?|hours?|hr|nights?|quarters?|users?|seats?|persons?|people|members?|devices?|items?|pairs?|pieces?|units?)`
 	pageFees   = `(?:shipping|delivery|postage|handling costs?|returns?|refunds?|fees?|deposits?|surcharges?)`
+	pageKinds  = `(?: (?:extra|flat[- ]rate|standard|express|return|restocking|handling|gift))*`
 	// First words of a condition or a unit.
 	pageCondition = `(?:(?:only )?(?:with|if|when|for|until|after|before|while)|per|plus|requires?|subject to|then|first|min(?:imum)?|excl(?:uding)?|inc(?:l(?:uding)?)?|ex|or|and|each|every|billed|paid|payable|down payment|renews?|monthly|yearly|annual(?:ly)?|weekly|daily|hourly|nightly|quarterly|ends|expires|valid|limited|vat|tax(?:es)?|an? ` + pageUnit + `|p/?m|pp|` + pageCode + `)`
 	pageGroups    = `\d+(?:(?:[.,] ?| )\d{3})*`
@@ -90,7 +93,7 @@ var (
 			`|(?:` + pageFree + `|ships? free) (?:from|over|above|on|with|when|if|for)|instead of|(?:down|cut|reduced) from|compared? (?:at|to|with)|sav(?:es?|ings?)|discount|fees?|deposit|orders|order (?:over|above|of|from)|purchases?|spend(?:ing)?|minimum|gift cards?|coupon|voucher|credit)\b` +
 			`|\b(?:over|under|above|below)\W*$)|(\bregular(?:ly)?(?: price)?\b)|\b(?:` + pageFree + `|ships? free|now|today|currently|sale|(?:cut|reduced|lowered|dropped|down|discounted) to|(?:prices?|costs?)(?: (?:is|just|only|over|under|above|below))*)\b`),
 		// Cents may come first: "$5 99 shipping".
-		after: regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b)*(?: (?:for|in)(?: (?:standard|express|return))* ` + pageFees + `\b|(?: (?:extra|flat[- ]rate|standard|express|return|restocking|handling|gift))* (?:shipping|delivery|postage|off|more|cashback|discount|rebate|savings?|coupon|voucher|cards?|credit|fees?|deposit|minimum|list price|rrp|msrp|million|billion)\b| (?:before|previously|originally|last (?:week|month|year))(?:[.,;!)]|$))`),
+		after: regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,3}(?: (?:for|in)(?: (?:standard|express|return))* ` + pageFees + `\b|` + pageKinds + ` (?:shipping|delivery|postage|off|more|cashback|discount|rebate|savings?|coupon|voucher|cards?|credit|fees?|deposit|minimum|list price|rrp|msrp|million|billion)\b| (?:before|previously|originally|last (?:week|month|year))(?:[.,;!)]|$))`),
 	}
 	pageBattery = pageFact{
 		value: regexp.MustCompile(`(?i)` + pageNumber + `\+?(?: *(?:-|–|to|or) *` + pageNumber + `\+?)?[ -]*(?:h|hours?|hrs?|days?|weeks?|months?)\b`),
@@ -108,6 +111,30 @@ var (
 	// Both ends of a range mean the same thing.
 	pageRange = regexp.MustCompile(`(?i)^ *(?:-|–|to|or|and|/) *$`)
 )
+
+// A number after an amount is either its cents or thousands, or a count.
+var (
+	pageNumberNext = regexp.MustCompile(`^ ?[.,]? ?\d`)
+	pageHasCents   = regexp.MustCompile(`[.,]\d{1,2}\D*$`)
+	// "$99. 30 more", but not "$5. 99 shipping". No count starts with a zero.
+	pageNewClause = regexp.MustCompile(`^ ?[.,] [1-9]\d{1,2} `)
+	pageClauseFee = regexp.MustCompile(`(?i)^ ?[.,] \d{2}(?: (?:for|in))?` + pageKinds + ` ` + pageFees + `(?: (?:to|for|per|and|is|applies|costs?|fees?|charges?)\b|[^\w ]|$)`)
+	// "$99 25 more in stock". With the group it is money: "$5 99 more for shipping".
+	pageCount = regexp.MustCompile(`(?i)^(?: ?[.,]? ?\d{2,3}(?:[.,]\d{2})?\b){0,2}? ?[.,]? ?[1-9](?:\d{1,2}(?:` + pageKinds + ` cards\b| more (?:((?:for|to|than|per|an?|each|every|monthly|if|when|with|and|or|on|at|before|until|in ` + pageFees + `)\b)|\w))|\d [mb]illion\b)`)
+)
+
+// pageCounts reports whether rest, the text after an amount, starts with a count.
+// Only a line break puts cents after a stop and a space.
+func pageCounts(amount, rest string, wraps bool) bool {
+	if !pageNumberNext.MatchString(rest) {
+		return false
+	}
+	if pageHasCents.MatchString(amount) || !wraps && pageNewClause.MatchString(rest) && !pageClauseFee.MatchString(rest) {
+		return true
+	}
+	count := pageCount.FindStringSubmatchIndex(rest)
+	return count != nil && count[2] < 0
+}
 
 // Prices that are broken over several lines.
 var (
@@ -246,7 +273,7 @@ func readPage(page string) pageText {
 		}
 	}
 	lines = append(lines, "") // so that each has one after it
-	newLine := true
+	newLine, wraps := true, false
 	end := func() {
 		if len(words) == 0 {
 			return
@@ -260,10 +287,10 @@ func readPage(page string) pageText {
 			terms = (above.terms || above.is(cluePrice)) && (!above.complete || len(words) <= 8 || pageFragment.MatchString(text) || pagePrice.value.MatchString(text))
 		}
 		rows = append(rows, pageSentence{
-			text: text, words: len(words), newLine: newLine, terms: terms,
+			text: text, words: len(words), newLine: newLine, terms: terms, wraps: wraps,
 			complete: strings.HasSuffix(last, "!") || strings.HasSuffix(last, "?") || strings.HasSuffix(last, "…") || strings.HasSuffix(last, ".") && !pageAbbreviation(last),
 		})
-		words = nil
+		words, wraps = nil, false
 	}
 	for n, line := range lines {
 		for i, word := range strings.Fields(line) {
@@ -271,6 +298,7 @@ func readPage(page string) pageText {
 				end()
 				newLine = i == 0
 			}
+			wraps = wraps || i == 0 && len(words) > 0 && strings.ContainsAny(line[:1], ".,0123456789")
 			words = append(words, word)
 		}
 	}
@@ -629,6 +657,7 @@ func (rows pageText) answers(from, i int, op operation) pageAnswer {
 		return clearAnswer
 	}
 	text := rows[from : i+1].join()
+	wraps := slices.ContainsFunc(rows[from:i+1], func(row pageSentence) bool { return row.wraps })
 	best, this, end, fee := noAnswer, clearAnswer, 0, false
 	for _, m := range fact.value.FindAllStringIndex(text, -1) {
 		if lead := text[end:m[0]]; end == 0 || !pageRange.MatchString(lead) {
@@ -647,7 +676,7 @@ func (rows pageText) answers(from, i int, op operation) pageAnswer {
 			}
 		}
 		end = m[1]
-		if after := fact.after.FindStringIndex(text[end:]); after != nil {
+		if after := fact.after.FindStringIndex(text[end:]); after != nil && (op != price || !pageCounts(text[m[0]:end], text[end:], wraps)) {
 			end += after[1] // "$5 shipping, $99 keyboard"
 		} else if m[0] >= len(text)-len(rows[i].text) && this > best {
 			best = this
