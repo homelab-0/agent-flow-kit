@@ -216,7 +216,8 @@ func (b *Browser) permits(main bool, loader, method, raw string) bool {
 	if p == nil {
 		return false
 	}
-	if p.ctx.Err() != nil || !ok || !p.allow(u) {
+	// Without a loader ID, outcome could not report the document.
+	if p.ctx.Err() != nil || !ok || loader == "" || !p.allow(u) {
 		p.refused = true
 		return false
 	}

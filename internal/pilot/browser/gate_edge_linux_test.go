@@ -70,6 +70,37 @@ func TestCancelledPermitCountsItsRefusals(t *testing.T) {
 	}
 }
 
+// A document of the page without a loader ID could never be reported, so it is
+// refused. Nothing else needs the ID.
+func TestDocumentNeedsItsLoader(t *testing.T) {
+	for name, field := range map[string]string{"absent": "", "empty": `"networkId":"",`} {
+		t.Run(name, func(t *testing.T) {
+			b, p := piped(t)
+			try := func(frame, kind, want string) {
+				t.Helper()
+				p.send(t, `{"method":"Fetch.requestPaused","sessionId":"S","params":{"requestId":"1",`+field+`"frameId":%q,"resourceType":%q,"request":{"url":%q,"method":"GET"}}}`, frame, kind, site)
+				if got := decision(p.next(t)); got != want+" 1" {
+					t.Errorf("%s %s: sent %s", frame, kind, got)
+				}
+			}
+			try("main", "Script", "continueRequest")
+			try("child", "Document", "continueRequest")
+			for _, last := range []string{"", "loader A"} {
+				before, permit := b.grant(t.Context(), anywhere), b.grant(t.Context(), anywhere)
+				if last != "" {
+					p.document(t, "A")
+					p.next(t)
+				}
+				try("main", "Document", "failRequest")
+				after := b.grant(t.Context(), anywhere)
+				if refused, loader := b.outcome(permit); !refused || loader != last || before.refused || after.refused {
+					t.Errorf("%v %q, before %v, after %v", refused, loader, before.refused, after.refused)
+				}
+			}
+		})
+	}
+}
+
 // Each case has a fresh permit, so no earlier refusal can hide a missing one.
 func TestOutcomeCountsOnlyThePage(t *testing.T) {
 	b, p := piped(t)
