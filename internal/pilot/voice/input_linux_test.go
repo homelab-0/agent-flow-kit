@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
@@ -98,6 +99,7 @@ func TestDefaultInputAfterChanges(t *testing.T) {
 	const source, name = "default.audio.source", `"node.name":"headset"`
 	mic, chosen := node("Audio/Source", name), defaults("default", source, `{"name":"headset"}`)
 	const none, unclear = "no default microphone", "cannot tell which microphone"
+	elsewhere := strings.Replace(defaults("default", source, `{"name":"headset"}`), `"subject":0`, `"subject":77`, 1)
 	dir := tools(t, "headset")
 	for _, tc := range []struct {
 		change string
@@ -130,7 +132,21 @@ func TestDefaultInputAfterChanges(t *testing.T) {
 		{"device of that name", []string{strings.Replace(mic, "Node", "Device", 1), mic, chosen}, ""},
 		{"others that share a name", []string{node("Audio/Source", `"node.name":"other"`), node("Audio/Source", `"node.name":"other"`), mic, chosen}, ""},
 
-		{"both ways", []string{node("Audio/Duplex", name), chosen}, ""},
+		// Hidden nodes may still take the recording, so they count.
+		{"device for both ways of that name", []string{mic, node("Audio/Duplex", name), chosen}, unclear},
+		{"internal source of that name", []string{node("Audio/Source/Internal", name), mic, chosen}, unclear},
+		{"unknown kind of that name", []string{node("Audio/Source/Input", name), mic, chosen}, unclear},
+
+		{"default of another object", []string{mic, elsewhere}, none},
+		{"another object's default too", []string{mic, elsewhere, chosen, elsewhere}, ""},
+		{"default without an object", []string{mic, strings.Replace(chosen, `"subject":0,`, "", 1)}, none},
+		{"misspelled default", []string{mic, defaults("default", source, `{"Name":"headset"}`)}, none},
+		{"huge numbers", []string{`{"type":"PipeWire:Interface:Client","info":{"props":{"x":1e999}}}`, node("Audio/Source", name+`,"x":-1e999`), chosen}, ""},
+		{"metadata with a number as key", []string{mic, strings.Replace(chosen, `[{`, `[{"subject":1e999,"key":42,"value":1e999},{`, 1)}, ""},
+
+		// Some versions of WirePlumber may not link a recorder to one.
+		{"both ways", []string{node("Audio/Duplex", name), chosen}, none},
+		{"internal", []string{node("Audio/Source/Internal", name), chosen}, none},
 		{"virtual", []string{node("Audio/Source/Virtual", name), chosen}, ""},
 		{"monitor", []string{node("Audio/Source", name+`,"device.class":"monitor"`), chosen}, none},
 		{"speaker", []string{node("Audio/Sink", name), chosen}, none},
@@ -159,6 +175,72 @@ func TestInputsOrder(t *testing.T) {
 	writeGraph(t, dir, "[]")
 	if list, err := Inputs(t.Context()); err != nil || len(list) != 0 {
 		t.Fatal(list, err)
+	}
+}
+
+// A second entry makes the default unclear, whichever comes first.
+func TestUnclearDefault(t *testing.T) {
+	const source = "default.audio.source"
+	dir := tools(t, "headset")
+	mics := node("Audio/Source", `"node.name":"laptop"`) + "," + node("Audio/Source", `"node.name":"headset"`) + ","
+	chosen := defaults("default", source, `{"name":"headset"}`)
+	for _, value := range []string{"null", "{}", `{"name":""}`, `{"name":7}`, `"headset"`, "[]", `{"name":"other"}`} {
+		second := defaults("default", source, value)
+		for _, order := range []string{chosen + "," + second, second + "," + chosen} {
+			writeGraph(t, dir, "["+mics+order+"]")
+			if in, err := DefaultInput(t.Context()); err == nil || in != (Input{}) || !strings.Contains(err.Error(), "cannot tell which microphone") {
+				t.Errorf("%s: %+v %v", order, in, err)
+			}
+			if list, err := Inputs(t.Context()); err != nil || !slices.Equal(list, []Input{{"laptop", "laptop"}, {"headset", "headset"}}) {
+				t.Errorf("%s: %+v %v", order, list, err)
+			}
+		}
+	}
+}
+
+func TestInputClasses(t *testing.T) {
+	mic := node("Audio/Source", `"node.name":"mic"`)
+	for class, listed := range map[string]bool{
+		"Audio/Source": true, "Audio/Source/Virtual": true,
+		"Audio/Source/Internal": false, "Audio/Source/Monitor": false, "Audio/Source/Input": false, "Audio/Source/Virtual/Sink": false,
+		"Audio/Source/": false, "Audio/Sources": false, "audio/source": false, "Audio/Duplex": false, "Stream/Output/Audio": false, "": false,
+	} {
+		other := node(class, `"node.name":"mic","node.description":"other"`)
+		found, err := parseInputs([]byte("[" + other + "]"))
+		if in, count := found.find("mic"); err != nil || (count == 1) != listed || (in == Input{"mic", "other"}) != listed || (len(found.list) == 1) != listed {
+			t.Errorf("%q alone: %+v %v", class, found, err)
+		}
+		// Listed or not, it makes a real microphone's name unsafe.
+		found, err = parseInputs([]byte("[" + mic + "," + other + "]"))
+		if in, count := found.find("mic"); err != nil || count != 2 || in != (Input{"mic", "mic"}) {
+			t.Errorf("%q beside a microphone: %+v %v", class, found, err)
+		}
+	}
+}
+
+func TestLongInputNames(t *testing.T) {
+	for _, size := range []int{128, 129, 5000, 100000} {
+		long := strings.Repeat("é", size)
+		for _, props := range []string{`"node.name":"` + long + `"`, `"node.name":"mic","node.description":"` + long + `"`} {
+			found, err := parseInputs([]byte("[" + node("Audio/Source", props) + "]"))
+			if err != nil || len(found.list) != 1 {
+				t.Fatal(size, len(found.list), err)
+			}
+			in := found.list[0]
+			if in.ID != long && in.ID != "mic" {
+				t.Error("changed the ID of", size)
+			}
+			if n := utf8.RuneCountInString(in.Name); n > 128 || !utf8.ValidString(in.Name) || size == 128 && in.Name != long || size == 129 && in.Name != long[:2*127]+"…" {
+				t.Error("wrong name for", size, n)
+			}
+		}
+	}
+	// A name for people never selects a microphone.
+	found, err := parseInputs([]byte("[" + node("Audio/Source", `"node.name":"a","node.description":"b"`) + "," + node("Audio/Source", `"node.name":"b","node.description":"c"`) + "]"))
+	for id, want := range map[string]Input{"a": {"a", "b"}, "b": {"b", "c"}, "c": {}} {
+		if in, _ := found.find(id); err != nil || in != want {
+			t.Error(id, in, err)
+		}
 	}
 }
 
@@ -198,6 +280,36 @@ func TestIsTarget(t *testing.T) {
 	}
 }
 
+func TestPinnedLister(t *testing.T) {
+	dir := tools(t, "headset")
+	script(t, dir, "pw-dump", "pwd > "+dir+"/cwd; cat "+dir+"/graph")
+	l, err := findLister()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// Another program takes its place on disk. The pinned one still runs.
+	if err := os.Rename(script(t, dir, "new", "echo '[]'"), dir+"/pw-dump"); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := l.defaultInput(t.Context()); err != nil || in != (Input{"headset", "Headset"}) {
+		t.Error(in, err)
+	}
+	if cwd, err := os.ReadFile(dir + "/cwd"); err != nil || string(cwd) != "/\n" {
+		t.Errorf("ran in %q %v", cwd, err)
+	}
+}
+
+// Without its own deadline this would succeed, but only after 20 seconds.
+func TestDiscoveryDeadline(t *testing.T) {
+	dir := tools(t, "headset")
+	script(t, dir, "pw-dump", "sleep 20 & echo $$ $! > "+dir+"/pids; cat "+dir+"/graph; wait")
+	if in, err := DefaultInput(t.Context()); in != (Input{}) || !errors.Is(err, errNoList) {
+		t.Error(in, err)
+	}
+	gone(t, dir+"/pids")
+}
+
 func TestDiscoveryFailures(t *testing.T) {
 	dir := tools(t, "headset")
 	refused := func(name, want string) {
@@ -233,6 +345,7 @@ func TestDiscoveryFailures(t *testing.T) {
 	script(t, dir, "pw-dump", "sleep 60 & echo $$ $! > "+dir+"/pids.new; mv "+dir+"/pids.new "+dir+"/pids; cat "+dir+"/graph; wait")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	cancelled := make(chan time.Time, 1)
 	go func() {
 		// Cancel once it runs. The deadline is only for a test that fails.
 		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -240,10 +353,15 @@ func TestDiscoveryFailures(t *testing.T) {
 				break
 			}
 		}
+		cancelled <- time.Now()
 		cancel()
 	}()
 	if in, err := DefaultInput(ctx); in != (Input{}) || !errors.Is(err, context.Canceled) {
 		t.Error(in, err)
+	}
+	// The lookup's own limit of five seconds also ends it, only later.
+	if took := time.Since(<-cancelled); took > 3*time.Second {
+		t.Error("cancelling took", took)
 	}
 	gone(t, dir+"/pids")
 
