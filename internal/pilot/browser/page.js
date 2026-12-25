@@ -85,8 +85,9 @@
       const url = destination(a).split('#')[0]
       return !marked.has(a) && !seen.has(url) && seen.add(url)
     }).slice(0, 20)
-    // Half of a character at the cut would not come back from Go as the same text.
-    return all.map(a => ({a, title: squash(a.querySelector('h3').innerText).slice(0, 300).replace(/[\ud800-\udbff]$/, ''), url: destination(a)}))
+    // Drop a split pair at the cut and replace any other unpaired surrogates
+    // as Go does when decoding the title.
+    return all.map(a => ({a, title: squash(a.querySelector('h3').innerText).slice(0, 300).replace(/[\ud800-\udbff]$/, '').toWellFormed(), url: destination(a)}))
   }
 
   // The element that Go means, if it is still the same one.
@@ -127,8 +128,8 @@
       // A heading or span inside the link is fine. A nested control could
       // handle the click itself, even though the link is still on the path.
       const path = e.composedPath(), at = path.indexOf(guard.el)
-      const control = 'a[href], area[href], button, input, select, textarea, label, summary, [contenteditable], audio[controls], video[controls]'
-      if (at > 0 && path.slice(0, at).some(el => el.matches?.(control))) guard.changed = true
+      const control = 'a, area, button, input, select, textarea, label, summary, audio[controls], video[controls]'
+      if (at > 0 && path.slice(0, at).some(el => el.isContentEditable || el.matches?.(control))) guard.changed = true
       const on = !guard.changed && at >= 0
       if (!on) e.preventDefault()
       if (!on || guard.el.localName === 'a') e.stopImmediatePropagation()
