@@ -649,3 +649,38 @@ func TestKnownObjectOfAQuestion(t *testing.T) {
 		"Search for how to stop ants in the kitchen", "Search for how to stop robocalls", "Search for stop smoking apps", "Search for how to cancel Netflix subscription", "Search for how to cancel my hotel reservation", "Search for how to cancel an order", "Search for how to abort a git merge", "Make that how to cancel a flight", "Search for mice, make that how to stop hiccups", "Search for non-stop flights to Paris",
 	)
 }
+
+// A first Stop that is unclear, or part of a subject, does not hide a clear one
+// after it, whatever is said next.
+func TestSecondStopBeforeAnotherSentence(t *testing.T) {
+	for _, request := range []string{
+		"Search for keyboards stop calling me", "Search for keyboards stop talking to me", "Search for keyboards stop someone's here", "Search for keyboards stop you got it wrong", "Search for mice, make that keyboards stop you got it wrong",
+		"Search for bus stop times I said", "Search for bus stop times John is calling", "Search for the last stop John is calling", "Make that keyboards stop calling me",
+	} {
+		expect(t, clarify, request+".", request+". Hold on.")
+		for _, end := range []string{" stop", " stop. Hold on.", " stop. Search for mice.", " stop, search for mice", " please stop. Hold on.", " cancel that. Search for mice.", " never mind. Hold on."} {
+			expect(t, stop, request+end)
+		}
+	}
+	expect(t, stop, "Open the second result, make that mice stop calling me stop.", "Only wireless ones, make that mice stop calling me cancel that. Hold on.")
+	// The second Stop must be one, and a polite opener is none.
+	expect(t, clarify,
+		"Search for Paris, Texas bus stop. Search for mice.", "Search for keyboards, John said stop. Search for mice.", "Search for the bus stop. Search for mice.",
+		"Please search for keyboards stop calling me. Hold on.", "Search for keyboards stop calling me at the bus stop. Hold on.", "Search for bus stop times John is calling don't stop. Hold on.",
+	)
+	expect(t, search, "Search for bus stop times", "Search for the bus stop near Times Square", "Please search for how to stop hiccups")
+}
+
+// A courtesy after Stop changes the request. One before it does not.
+func TestPoliteStopAfterOnlySome(t *testing.T) {
+	for _, words := range []string{"some", "most", "certain", "a few"} {
+		request := "Only " + words + " options"
+		for _, end := range []string{" stop please", " stop, please", " stop that, please.", " stop thanks", " stop, thanks", " stop. Thanks.", " stop - thank you so much!", " stop, please, thanks"} {
+			expect(t, stop, request+end, "Hey ESC, "+request+end, "I looked. "+request+end)
+		}
+		for _, end := range []string{" stop", " stop.", " stop that"} {
+			expect(t, ask, request+end, "Please, "+request+end, "Hey ESC, please, "+request+end, "Thanks. "+request+end)
+		}
+	}
+	expect(t, ask, "Why do only some options stop, please?", "Only loved ones stop, please")
+}

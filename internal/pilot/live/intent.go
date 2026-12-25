@@ -262,9 +262,12 @@ var breaks = strings.NewReplacer("…", ". ", " -- ", ". ", "--", ". ", "- and "
 // "Keyboards -John is calling", but not "noise-cancelling" or "-5 degrees".
 var dashed = regexp.MustCompile(` -+(\pL|\d{3})`)
 
-// ending returns text as a request with plain punctuation. Every pause that is
-// longer than a comma becomes a full stop.
-func ending(text string) string {
+// ending returns text as a request with plain punctuation.
+func ending(text string) string { return request(punctuated(text)) }
+
+// punctuated returns text with plain punctuation. Every pause that is longer than
+// a comma becomes a full stop.
+func punctuated(text string) string {
 	s := strings.Map(func(r rune) rune {
 		if hidden(r) {
 			return -1
@@ -275,7 +278,7 @@ func ending(text string) string {
 		return r
 	}, text)
 	s = breaks.Replace(strings.TrimRight(plain(s), " –"))
-	return request(spaced(dashed.ReplaceAllString(s, ". $1")))
+	return spaced(dashed.ReplaceAllString(s, ". $1"))
 }
 
 // hidden reports whether r shows nothing, so that it could split a word that
@@ -319,8 +322,12 @@ func stops(text string) bool {
 	if clearStop(text) || stopOnly.MatchString(normalize(s)) || stopFirst.MatchString(s) || stopLast.MatchString(s) {
 		return true
 	}
+	// Treat a trailing courtesy as part of the command. ending removed it from s.
+	some := func(said string) bool {
+		return stopSome.MatchString(said) && !courtesy.MatchString(strings.ToLower(punctuated(text)))
+	}
 	// "Stop search for mice" is Stop. "Stop by the store" is chat.
-	if m := stopThen.FindStringSubmatch(s); stopAmid.MatchString(s) || m != nil && read(request(m[1]), "").op != ask || !stopSome.MatchString(s) && stopsAfter(s, false) {
+	if m := stopThen.FindStringSubmatch(s); stopAmid.MatchString(s) || m != nil && read(request(m[1]), "").op != ask || !some(s) && stopsAfter(s, false) {
 		return true
 	}
 	// Stop may end the words since the last pause, or the whole sentence: "search
@@ -334,7 +341,7 @@ func stops(text string) bool {
 		// and a long list is not read again at every comma.
 		named := quitting.MatchString(part)
 		ends := func(said string) bool {
-			return stopsAfter(said, true) && !(pause == "" && stopSome.MatchString(said)) && !(strings.ContainsAny(pause, ",:") && titled(said, rest))
+			return stopsAfter(said, true) && !(pause == "" && some(said)) && !(strings.ContainsAny(pause, ",:") && titled(said, rest))
 		}
 		if named && (ends(part) || first < start && !stopOnly.MatchString(normalize(part)) && ends(sentence)) {
 			return true
@@ -383,6 +390,13 @@ func requested(before string) bool {
 	before = request(bridge.ReplaceAllString(before, ""))
 	op := read(before, "any earlier search").op
 	if op == clarify {
+		// "Search for keyboards stop calling me" is unclear because of its own Stop,
+		// but another Stop after it is not.
+		if find.MatchString(before) || replace.MatchString(before) {
+			if _, meant := remarked(before); meant == clarify {
+				return true
+			}
+		}
 		// "Show me hotel options", "make that Nike ones" or a list with a remark in
 		// it is too unclear to search, but still a request.
 		if m := narrow.FindStringSubmatch(before); m != nil {
