@@ -278,14 +278,12 @@ func TestFullLineOfRefusals(t *testing.T) {
 	}
 }
 
-// Files that cannot be deleted are reported by every Cleanup, without saying where
-// they are. Everything else is still cleaned up.
-func TestLeftoverProfileIsReported(t *testing.T) {
+// lock puts a file in the profile that cannot be deleted before the test ends.
+func lock(t *testing.T, b *Browser) (file string) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root can delete the file")
 	}
-	b, _ := piped(t)
-	permit := b.grant(t.Context(), anywhere)
 	locked := filepath.Join(b.dir, "profile", "locked")
 	if err := os.Mkdir(locked, 0o700); err != nil {
 		t.Fatal(err)
@@ -297,6 +295,15 @@ func TestLeftoverProfileIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	return filepath.Join(locked, "file")
+}
+
+// Files that cannot be deleted are reported by every Cleanup, without saying where
+// they are. Everything else is still cleaned up.
+func TestLeftoverProfileIsReported(t *testing.T) {
+	b, _ := piped(t)
+	permit := b.grant(t.Context(), anywhere)
+	file := lock(t, b)
 	reports := make(chan error, 4)
 	for range cap(reports) {
 		go b.Close()
@@ -307,7 +314,7 @@ func TestLeftoverProfileIsReported(t *testing.T) {
 			t.Errorf("reported %v", err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(locked, "file")); err != nil {
+	if _, err := os.Stat(file); err != nil {
 		t.Errorf("nothing was left over: %v", err)
 	}
 	receive(t, b.exited)

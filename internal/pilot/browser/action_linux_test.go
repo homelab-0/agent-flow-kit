@@ -5,8 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// Only the number that ask throws means another document, whatever a description says.
+func TestOnlyATokenMismatchIsStale(t *testing.T) {
+	thrown := ""
+	b, _ := fake(t, func(*chromium, string) string { return `"result":{"exceptionDetails":{"exception":` + thrown + `}}` })
+	for _, thrown = range []string{
+		`{"type":"number","value":0,"description":"0"}`, `{"type":"number","value":0}`,
+		`{"type":"object","subtype":"error","description":"private"}`, `{"type":"object","subtype":"null","value":null}`,
+		`{"type":"string","value":"0","description":"0"}`, `{"type":"number","value":1,"description":"0"}`,
+		`{"type":"number","value":null,"description":"0"}`, `{"type":"number","description":"0"}`, `{"value":0}`,
+		`{}`, `null`, `"private"`,
+	} {
+		stale := strings.HasPrefix(thrown, `{"type":"number","value":0`)
+		err := b.ask(t.Context(), page{token: "T", world: 7}, new(state), "state")
+		if errors.Is(err, ErrStale) != stale || errors.Is(err, ErrUnverified) == stale || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v", thrown, err)
+		}
+	}
+}
 
 // visit loads one document and waits for it, as an action does.
 func visit(ctx context.Context, t *testing.T, b *Browser, p *chromium, old, id string) error {

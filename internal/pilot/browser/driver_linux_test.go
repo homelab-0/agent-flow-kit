@@ -19,13 +19,17 @@ import (
 	"time"
 )
 
-// fakeDesk has one visible window and records which rules were turned off.
-type fakeDesk struct{ restored chan string }
+// fakeDesk has one window, visible unless hidden, and records which rules were
+// turned off.
+type fakeDesk struct {
+	restored chan string
+	hidden   bool
+}
 
 func (fakeDesk) quiet(context.Context, string) error     { return nil }
 func (d fakeDesk) restore(_ context.Context, app string) { d.restored <- app }
-func (fakeDesk) find(context.Context, string) (window, bool, error) {
-	return window{visible: true}, true, nil
+func (d fakeDesk) find(context.Context, string) (window, bool, error) {
+	return window{visible: !d.hidden}, true, nil
 }
 
 // driver returns a browser over these pipe ends that is attached to the page
@@ -48,7 +52,7 @@ func driver(t *testing.T, r, w *os.File) *Browser {
 	life.out.Close()
 	life.in.Close()
 	exited := make(chan struct{})
-	b := &Browser{scope: scope{at(t, "http://127.0.0.1:1/")}, desk: fakeDesk{make(chan string, 8)}, app: "app", dir: dir, cmd: cmd,
+	b := &Browser{scope: scope{at(t, "http://127.0.0.1:1/")}, desk: fakeDesk{restored: make(chan string, 8)}, app: "app", dir: dir, cmd: cmd,
 		exited: exited, ready: make(chan struct{}), turn: make(chan struct{}, 1), target: "main", session: "S"}
 	go func() { _ = cmd.Wait(); close(exited) }()
 	b.conn = newConn(r, w, b.event)
@@ -87,6 +91,7 @@ type chromium struct {
 // Answers that a test can give in place of the usual one.
 const (
 	silent   = "none"
+	refusal  = `"error":{"message":"private"}`
 	accepted = `"result":{}`
 	mismatch = `"result":{"result":{},"exceptionDetails":{"exception":{"type":"number","value":0,"description":"0"}}}`
 )
@@ -123,6 +128,21 @@ func fake(t *testing.T, answer func(p *chromium, command string) string) (*Brows
 		}
 	}()
 	return b, p
+}
+
+// patient cancels an action that is still not done after 15 commands. One look at a
+// page takes at most 7.
+func patient(cancel func(), answer func(*chromium, string) string) func(*chromium, string) string {
+	n := 0
+	return func(p *chromium, command string) string {
+		if n++; n == 15 {
+			cancel()
+		}
+		if answer == nil {
+			return ""
+		}
+		return answer(p, command)
+	}
 }
 
 func (p *chromium) answer(f frame, command string) string {
