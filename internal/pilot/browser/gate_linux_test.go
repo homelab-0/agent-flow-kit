@@ -69,6 +69,21 @@ func TestDocumentGate(t *testing.T) {
 	}
 	b.replace(nil)
 	check("permit over", "S", "main", "GET", site, refuse)
+
+	// A pause permits no document either, wherever it leads. The rest of the page
+	// still loads.
+	b.pause = true
+	for _, url := range []string{"http://127.0.0.3:1/login", site, "http://127.0.0.1:1/sorry/", "http://127.0.0.4:1/", "http://10.0.0.1/"} {
+		for _, method := range []string{"GET", "POST", "PUT"} {
+			check("paused", "S", "main", method, url, refuse)
+		}
+	}
+	check("paused frame", "S", "child", "GET", site, allow)
+	check("paused frame form", "S", "child", "POST", site, refuse)
+	p.send(t, `{"method":"Fetch.requestPaused","sessionId":"S","params":{"requestId":"nameless","frameId":"main","resourceType":"Document","request":{"url":%q,"method":"POST"}}}`, site)
+	if got := decision(p.next(t)); got != "failRequest nameless" {
+		t.Errorf("paused without a loader: %s", got)
+	}
 }
 
 func TestDownloadIsARefusal(t *testing.T) {
@@ -144,9 +159,11 @@ func granted(t *testing.T) (b *Browser, p *peer, hold *turn.Hold, cancel func())
 // it must count for the permit that ended, and never for a later one.
 func eachEnd(t *testing.T, want string, test func(t *testing.T, b *Browser, p *peer, hold *turn.Hold, end func())) {
 	for name, end := range map[string]func(b *Browser, cancel func()){
-		"over":      func(b *Browser, _ func()) { b.replace(nil) },
-		"replaced":  func(b *Browser, _ func()) { b.grant(context.Background(), anywhere) },
-		"cancelled": func(_ *Browser, cancel func()) { cancel() },
+		"over":        func(b *Browser, _ func()) { b.replace(nil) },
+		"replaced":    func(b *Browser, _ func()) { b.grant(context.Background(), anywhere) },
+		"cancelled":   func(_ *Browser, cancel func()) { cancel() },
+		"next action": func(b *Browser, _ func()) { b.begin() },
+		"accepted":    func(b *Browser, _ func()) { b.replaceIf(nil, func(p *permit) bool { return p.loader == "loader 1" }) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, p, hold, cancel := granted(t)
