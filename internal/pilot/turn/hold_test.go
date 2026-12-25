@@ -210,6 +210,137 @@ func TestCheckAfterWaiting(t *testing.T) {
 	}
 }
 
+// errHook calls hook before each look at the error of a context. The first look comes
+// after the check has answered. Submit looks once more right before it marks the request.
+type errHook struct {
+	context.Context
+	hook func()
+}
+
+func (c errHook) Err() error { c.hook(); return c.Context.Err() }
+
+// A hold can begin and end before the check returns, or right after. Its answer may be
+// older than that hold, so it counts for nothing and the check is asked again. While the
+// hold stays as it is, the check is asked only once.
+func TestBriefHoldAsksAgain(t *testing.T) {
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name   string
+		holds  int   // the first answers, each with a brief hold
+		answer error // what the check says after them
+		ends   int   // the check that also ends the request
+		want   error
+		checks int
+	}{
+		{"no hold", 0, nil, 0, nil, 1},
+		{"then allowed", 1, nil, 0, nil, 2},
+		{"then refused", 1, refused, 0, refused, 2},
+		{"cancelled at once", 1, nil, 1, context.Canceled, 1},
+		{"cancelled when asked again", 1, nil, 2, context.Canceled, 2},
+		{"three times, then allowed", 3, nil, 0, nil, 4},
+		{"every time until cancelled", 100, nil, 5, context.Canceled, 5},
+	} {
+		for name, wait := range map[string]func(context.Context) error{"wait": Wait, "submit": Submit} {
+			for _, during := range []bool{true, false} {
+				when := "after the answer"
+				if during {
+					when = "during the check"
+				}
+				t.Run(tc.name+", "+name+", "+when, func(t *testing.T) {
+					var h *Hold
+					checks, due := 0, false
+					brief := func() {
+						if !due {
+							return
+						}
+						due = false
+						if !h.mu.TryLock() { // or this would hang
+							t.Error("the answer came with the hold locked")
+							return
+						}
+						h.mu.Unlock()
+						h.Set(true)
+						h.Set(false)
+					}
+					parent, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					ctx := WithCheck(parent, func() error {
+						if !h.Unsent() {
+							t.Error("left before the check")
+						}
+						h.Set(false) // changes nothing
+						checks++
+						due = checks <= tc.holds
+						if checks == tc.ends {
+							cancel()
+						}
+						if during {
+							brief()
+						}
+						if checks > tc.holds {
+							return tc.answer
+						}
+						return nil
+					})
+					ctx, h = New(ctx)
+					if err := wait(errHook{ctx, brief}); err != tc.want || checks != tc.checks {
+						t.Errorf("got %v after %d checks, want %v after %d", err, checks, tc.want, tc.checks)
+					}
+					if sent := !h.Unsent(); sent != (name == "submit" && tc.want == nil) {
+						t.Error("counts as sent:", sent)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Every check is asked again after a brief hold, the outer one first. A context without
+// the hold does not notice it.
+func TestBriefHoldWithNestedChecks(t *testing.T) {
+	refused := errors.New("refused")
+	for _, wait := range []func(context.Context) error{Wait, Submit} {
+		for _, free := range []bool{false, true} {
+			var h *Hold
+			var answer error
+			asked := ""
+			ctx := WithCheck(t.Context(), func() error { asked += "outer "; return answer })
+			ctx = WithCheck(ctx, func() error {
+				asked += "inner "
+				h.Set(true)
+				answer = refused // the outer check has already allowed it
+				h.Set(false)
+				return nil
+			})
+			ctx, h = New(ctx)
+			want, order := refused, "outer inner outer "
+			if free {
+				ctx, want, order = WithoutHold(ctx), nil, "outer inner "
+			}
+			if err := wait(ctx); err != want || asked != order || !h.Unsent() {
+				t.Errorf("without the hold %v: got %v, asked %q, unsent %v", free, err, asked, h.Unsent())
+			}
+		}
+	}
+}
+
+// A request cancelled between the answer and the moment it would leave stays unsent, and
+// nothing is asked again.
+func TestCancelledRightBeforeSubmitting(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	checks, looks := 0, 0
+	ctx, h := New(WithCheck(parent, func() error { checks++; return nil }))
+	err := Submit(errHook{ctx, func() {
+		if looks++; looks == 2 {
+			cancel()
+		}
+	}})
+	if err != context.Canceled || checks != 1 || !h.Unsent() {
+		t.Error(err, checks, h.Unsent())
+	}
+}
+
 // Check is for a request that is already past the hold. It answers at once, also
 // during speech, and for every context made from the one with the check.
 func TestCheckIgnoresTheHold(t *testing.T) {
