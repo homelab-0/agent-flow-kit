@@ -10,8 +10,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
 // Browser is one Chromium process with one page. The page loads a document only
@@ -64,6 +62,7 @@ type permit struct {
 	allow    func(*url.URL) bool
 	releases sync.WaitGroup // allowed documents whose release is not yet written or dropped
 	refused  bool           // see outcome
+	denied   error          // the first denial by the check of ctx that kept a release back
 	loader   string         // the last document allowed, whether or not its release was written
 }
 
@@ -244,11 +243,15 @@ func (b *Browser) permits(main bool, loader, method, raw string) bool {
 // hold on the action to end and for its place in the pipe, so the reader must not
 // run it.
 func (b *Browser) release(p *permit, session, id string) {
-	err := turn.Wait(p.ctx)
+	err := wait(p.ctx)
 	if err == nil {
 		var q *command
 		if q, err = b.conn.queue(session, "Fetch.continueRequest", map[string]any{"requestId": id}, nil); err == nil {
 			err = b.conn.send(p.ctx, q)
+			// send has no other error than these and a refusal.
+			if err != nil && err != p.ctx.Err() && !errors.Is(err, ErrClosed) {
+				err = denial{err}
+			}
 		}
 	}
 	if err != nil {
@@ -256,6 +259,9 @@ func (b *Browser) release(p *permit, session, id string) {
 		// outcome is final once replace has returned.
 		b.mu.Lock()
 		p.refused = true
+		if why, ok := err.(denial); ok && p.denied == nil {
+			p.denied = why
+		}
 		b.mu.Unlock()
 	}
 	p.releases.Done()

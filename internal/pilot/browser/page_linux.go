@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -170,19 +171,27 @@ func (b *Browser) state(ctx context.Context, p page) (state, error) {
 // lack of a refusal. Pages are often replaced while they load, so ErrStale only means
 // another look. Every other error is final.
 //
+// If permission ended before a document could be released, a failure is that denial,
+// whatever else went wrong since. Any other refusal of a document is ErrBlocked.
+//
 // It ends p as it accepts the document, so nothing can load after it. To go on to
 // another one, the action needs a new grant and has to call arrive for that too.
 func (b *Browser) arrive(ctx context.Context, old string, p *permit, check func(page, state) (bool, error)) (page, error) {
+	fail := func(err error) (page, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return page{}, cmp.Or(p.denied, err)
+	}
 	for {
 		doc, ok, err := b.arrived(ctx, old, p, check)
 		if ok && err == nil {
 			return doc, nil
 		}
 		if err != nil && !errors.Is(err, ErrStale) {
-			return page{}, err
+			return fail(err)
 		}
 		if err := sleep(ctx, poll); err != nil {
-			return page{}, err
+			return fail(err)
 		}
 	}
 }

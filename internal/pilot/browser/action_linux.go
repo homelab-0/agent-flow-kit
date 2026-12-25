@@ -208,14 +208,20 @@ func (b *Browser) visible(ctx context.Context) error {
 	return nil
 }
 
+// wait is turn.Wait, but a refusal by the check of ctx is a denial.
+func wait(ctx context.Context) error {
+	err := turn.Wait(ctx)
+	if err == nil || err == ctx.Err() {
+		return err
+	}
+	return denial{err}
+}
+
 // call sends a command to the page once no hold is set. If the check of ctx refuses it,
 // before or during the write, the error is a denial.
 func (b *Browser) call(ctx context.Context, method string, params, out any) error {
-	if err := turn.Wait(ctx); err != nil {
-		if err == ctx.Err() {
-			return err
-		}
-		return denial{err}
+	if err := wait(ctx); err != nil {
+		return err
 	}
 	b.mu.Lock()
 	session := b.session

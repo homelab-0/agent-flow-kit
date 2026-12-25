@@ -42,6 +42,10 @@ func mouse(kind string, x, y float64) map[string]any {
 // error the action must fail with that error, because do then stops the page, and
 // nothing may repeat the click. It may have reached the page.
 //
+// p must be the last document that the action was allowed to load, if it was allowed
+// any. If another one was let through before the press, even before the click began,
+// nothing is pressed and the click fails with ErrStale.
+//
 // Without an error, a click on the field has landed there. Whether the field has
 // focus is for the caller to read. A click on a result has landed, or the page went
 // away or stopped answering after a document was let through since the press. That
@@ -80,7 +84,7 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 					return nil, err
 				}
 			}
-			if err := turn.Wait(ctx); err != nil {
+			if err := wait(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -175,9 +179,22 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 		}
 		return swapped(err)
 	}
-	before := b.lastAllowed()
+	// Another document can be let through at any moment, and the old page may still
+	// answer until it is there. So this is asked again as the press gets its turn in the
+	// pipe. A release of a document that comes later is also written later. The check
+	// takes only mu, and nothing that holds mu waits for the pipe.
+	unreplaced := turn.WithCheck(input, func() error {
+		if b.replaced(p) {
+			return ErrStale
+		}
+		return nil
+	})
 	pressed = true
-	if err := b.call(input, "Input.dispatchMouseEvent", mouse("mousePressed", at.X, at.Y), nil); err != nil {
+	switch err := b.call(unreplaced, "Input.dispatchMouseEvent", mouse("mousePressed", at.X, at.Y), nil); {
+	case err == denial{ErrStale}: // it was not written, and nobody denied permission
+		pressed = false
+		return fmt.Errorf("%w: another document was let through before the click", ErrStale)
+	case err != nil:
 		return lost(err)
 	}
 	// The button must not stay down until a hold ends. A result is let go off target,
@@ -192,7 +209,8 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 	pressed = false
 	var landed struct{ Hit bool }
 	if err := b.ask(input, p, &landed, "disarm"); err != nil {
-		if w.Kind != "field" && (late(err) || ctx.Err() == nil && errors.Is(err, ErrStale)) && b.lastAllowed() != before {
+		// Before the press there was no other document.
+		if w.Kind != "field" && (late(err) || ctx.Err() == nil && errors.Is(err, ErrStale)) && b.replaced(p) {
 			return nil
 		}
 		return lost(err)
@@ -204,11 +222,12 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 	return nil
 }
 
-// lastAllowed is the last document that the running action was allowed to load.
-func (b *Browser) lastAllowed() string {
+// replaced reports whether the running action was allowed to load a document, and the
+// last one is not p. It need not be in the page yet.
+func (b *Browser) replaced(p page) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.latest
+	return b.latest != "" && b.latest != p.loader
 }
 
 // letGo releases the button away from any target, so that a press never becomes a

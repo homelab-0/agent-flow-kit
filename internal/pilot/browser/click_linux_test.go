@@ -507,7 +507,8 @@ func TestClickNeedsItsAnswers(t *testing.T) {
 }
 
 // A click on a result can take the page away before it says where it landed. Only a
-// document that was let through since the press explains that, and never for the field.
+// document that was let through since the press explains that, and never for the field. An
+// earlier one prevents the press.
 func TestClickReplacesThePage(t *testing.T) {
 	for _, c := range []struct {
 		name, on, answer string // on is the command that the page answers with a request
@@ -540,8 +541,13 @@ func TestClickReplacesThePage(t *testing.T) {
 			if (clicked == nil) != c.landed {
 				t.Errorf("the click: %v", clicked)
 			}
+			presses := 1
+			if c.name == "earlier document" {
+				presses = 0
+			}
 			// Nobody waited for the document, so the action fails in any case.
-			if got := s.log(); err == nil || s.presses != 1 || !slices.Contains(got, stop) {
+			if got := s.log(); err == nil || s.presses != presses || !slices.Contains(got, stop) ||
+				presses == 0 && !errors.Is(clicked, ErrStale) {
 				t.Errorf("the action: %v, %q", err, got)
 			}
 		})
