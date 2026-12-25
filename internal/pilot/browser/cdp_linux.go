@@ -7,9 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
 // conn speaks NUL-delimited DevTools JSON over inherited pipes. Nothing listens
@@ -147,10 +151,11 @@ func (c *conn) queue(session, method string, params any, reply chan message) (*c
 	return q, nil
 }
 
-// send waits for the command's turn and writes it. A command cancelled before its
-// first byte is never sent and leaves the conn usable. Cancelling a blocked write
-// partway closes the conn, because anything after a partial frame would be read as
-// part of it. A write that finishes anyway has delivered its command.
+// send waits for the command's turn and writes it as long as turn.Check allows it,
+// since the computer may sleep meanwhile. A command refused or cancelled before its
+// first byte is never sent and leaves the conn usable. Partway, either one closes the
+// conn, because anything after a partial frame would be read as part of it. A write
+// that finishes anyway has delivered its command.
 func (c *conn) send(ctx context.Context, q *command) error {
 	select {
 	case <-q.before:
@@ -181,10 +186,13 @@ func (c *conn) send(ctx context.Context, q *command) error {
 			<-expired // or it could cut short the next command
 		}
 	}()
-	if err := ctx.Err(); err != nil {
-		return err
+	n, refused, err := c.write(ctx, q.data)
+	if refused != nil {
+		if n > 0 {
+			c.shut()
+		}
+		return refused
 	}
-	n, err := c.w.Write(q.data)
 	if err == nil {
 		return nil
 	}
@@ -196,6 +204,39 @@ func (c *conn) send(ctx context.Context, q *command) error {
 		return cancelled
 	}
 	return ErrClosed
+}
+
+// write is like Write on the pipe, but asks turn.Check right before every attempt,
+// also after waiting for room, and stops with its error in refused. The check must
+// not close the pipe, which would wait for this write. What the pipe has taken
+// can't be called back, nor can an attempt whose check came just before a sleep.
+func (c *conn) write(ctx context.Context, data []byte) (n int, refused, err error) {
+	raw, err := c.w.SyscallConn()
+	for err == nil && n < len(data) {
+		var wrote int
+		var failed error
+		// A new call for each part, because only its start and its waits look at the
+		// deadline. A reader that keeps up would otherwise let a slow check outlast it.
+		err = raw.Write(func(fd uintptr) bool {
+			if refused = turn.Check(ctx); refused != nil {
+				return true
+			}
+			wrote, failed = syscall.Write(int(fd), data[n:])
+			return failed != syscall.EAGAIN // or wait for room and come back
+		})
+		switch {
+		case err != nil || refused != nil:
+			return n, refused, err
+		case failed == syscall.EINTR:
+		case failed != nil:
+			err = failed
+		case wrote == 0:
+			err = io.ErrUnexpectedEOF
+		default:
+			n += wrote
+		}
+	}
+	return n, nil, err
 }
 
 // post sends a command and ignores its reply. It is for answering events, so it
