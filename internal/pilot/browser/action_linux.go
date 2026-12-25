@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,13 +16,18 @@ const (
 	poll       = 40 * time.Millisecond
 )
 
-// do runs one action at a time. When it returns, no release under the action's
-// permit can still be written. After a failure the page has also been told to stop
-// loading, or the browser is closed. ErrClosed leaves the action's result unknown.
+// do runs one action at a time. When it returns, no permit is left and no release
+// can still be written. After a failure the page has also been told to stop loading,
+// or the browser is closed. ErrClosed leaves the action's result unknown.
 //
-// No action runs under a handoff. One that takes over ends it first, and any other
-// is refused with ErrHandoff. A new handoff is the only permit that do can leave
-// behind. ErrHandoff without a verified challenge gives no permission.
+// An action may load several documents, one after another. Each needs its own grant,
+// just before the input that causes it, and its own arrive. Success means that the
+// last document let through is also the last that arrive accepted, and that it is
+// still in the page. An action that loads none says nothing about the page.
+//
+// A verified challenge pauses Pilot. Then only an action that takes over can run,
+// and any other is refused with ErrHandoff. An action that ends with an ErrHandoff
+// of its own fails as with any other error, and pauses nothing.
 func (b *Browser) do(parent context.Context, takeOver bool, fn func(context.Context) error) error {
 	if parent.Err() != nil {
 		return parent.Err()
@@ -50,14 +56,13 @@ func (b *Browser) do(parent context.Context, takeOver bool, fn func(context.Cont
 	case !takeOver && b.paused():
 		err = ErrHandoff
 	default:
-		b.replace(nil)
+		b.begin()
 		err = b.settle(ctx, fn(ctx))
 	}
 
 	var left error
 	if b.ended() {
 		left = b.Cleanup()
-		b.replace(nil) // a handoff may have come after the one in Close
 		err = ErrClosed
 	}
 	switch {
@@ -86,16 +91,32 @@ func (b *Browser) ended() bool {
 	return true
 }
 
-// settle ends the action's permit and returns the action's final result. A
-// cancellation that comes before the permit has ended still makes it a failure.
+// begin gives the page to an action. Whatever an earlier one left no longer counts.
+func (b *Browser) begin() {
+	b.replace(nil)
+	b.mu.Lock()
+	b.pause, b.latest, b.accepted = false, "", ""
+	b.mu.Unlock()
+}
+
+// settle ends the action's permit, waits for its releases, and only then decides the
+// action's final result. A cancellation before that still makes it a failure.
 func (b *Browser) settle(ctx context.Context, err error) error {
+	b.replace(nil) // so nothing changes latest and accepted any more
 	var c *challenge
-	if errors.As(err, &c) {
-		if err = b.handOff(ctx, c.page); err == nil {
-			return c
+	switch {
+	case errors.As(err, &c):
+		if err = b.handOff(ctx, c.page); errors.As(err, &c) {
+			return err
+		}
+	case err == nil && b.latest != b.accepted:
+		err = ErrStale // even if the page does not show the other document yet
+	case err == nil && b.accepted != "":
+		var f document
+		if f, err = b.frame(ctx); err == nil && f.Loader != b.accepted {
+			err = ErrStale
 		}
 	}
-	b.replace(nil)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -123,43 +144,42 @@ func (b *Browser) stopLoading() {
 	}
 }
 
-// handOff gives the challenge on p to the person until an action takes over, if p is
-// still in place. After an error the caller must end the permit.
+// handOff pauses Pilot if p still shows a challenge, and returns that challenge. Any
+// other error pauses nothing. The action's permit must be over already.
 func (b *Browser) handOff(ctx context.Context, p page) error {
-	f, err := b.frame(ctx)
-	if err != nil {
-		return err
-	}
 	asked, err := url.Parse(p.url)
 	if err != nil || !b.scope.site(asked) {
 		return ErrBlocked
 	}
-	now, err := url.Parse(f.URL)
-	same := err == nil && f.Loader == p.loader && sameOrigin(now, asked)
-	if (!same || !b.entrust(ctx, p.loader, asked)) && ctx.Err() == nil {
+	if b.latest != "" && b.latest != p.loader {
 		return ErrStale
 	}
-	return ctx.Err()
+	var c *challenge
+	if _, err = b.state(ctx, p); !errors.As(err, &c) {
+		return cmp.Or(err, ErrStale) // without an error, the challenge is gone
+	}
+	f, err := b.frame(ctx)
+	if err != nil {
+		return err
+	}
+	now, err := url.Parse(f.URL)
+	if err != nil || f.Loader != p.loader || !sameOrigin(now, asked) {
+		return ErrStale
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := ctx.Err(); err != nil || b.ended() {
+		return cmp.Or(err, ErrClosed)
+	}
+	b.pause = true
+	return c
 }
 
-// entrust replaces the action's permit with the person's, unless ctx is over or the
-// action let another document through after the one that asked. The new permit
-// covers the site that asked and the search site, and is never held for speech.
-func (b *Browser) entrust(ctx context.Context, loader string, asked *url.URL) bool {
-	p := &permit{handoff: true, allow: func(u *url.URL) bool {
-		return sameOrigin(u, asked) || b.scope.gate(u) || sameOrigin(u, b.scope.search)
-	}}
-	p.ctx, p.end = context.WithCancel(context.Background())
-	return b.replaceIf(p, func(old *permit) bool {
-		return ctx.Err() == nil && (old == nil || old.loader == "" || old.loader == loader)
-	})
-}
-
-// paused reports whether the page is the person's.
+// paused reports whether a challenge has the page. That permits no document.
 func (b *Browser) paused() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.permit != nil && b.permit.handoff
+	return b.pause
 }
 
 func (b *Browser) visible(ctx context.Context) error {

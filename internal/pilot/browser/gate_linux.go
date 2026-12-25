@@ -45,18 +45,23 @@ type Browser struct {
 	session string
 	permit  *permit
 	older   string // the last document allowed under a permit that has ended
+	pause   bool   // a challenge has the page until an action takes over
+
+	// These are about the running action, and only change while it has a permit.
+	// latest is the last document allowed, and accepted the last one that arrive
+	// returned.
+	latest, accepted string
 
 	turn chan struct{} // holds one entry while an action runs
-	page page          // used only by that action
+	page page          // the document that has our script. It need not be accepted.
 }
 
-// permit lets one action, or the person after a handoff, load documents in the
-// main frame. Without one, nothing may navigate the page.
+// permit lets one action load documents in the main frame. Without one, nothing
+// may navigate the page.
 type permit struct {
 	ctx      context.Context // ends with the permit
 	end      context.CancelFunc
 	allow    func(*url.URL) bool
-	handoff  bool           // for the person, who may also send forms
 	releases sync.WaitGroup // allowed documents whose release is not yet written or dropped
 	refused  bool           // see outcome
 	loader   string         // the last document allowed, whether or not its release was written
@@ -78,6 +83,9 @@ func (b *Browser) Close() {
 		b.conn.shut()
 		kill := syscall.Kill(-b.cmd.Process.Pid, syscall.SIGKILL)
 		b.replace(nil) // however long the exit takes
+		b.mu.Lock()
+		b.pause = false // for good, because handOff looks for the end of conn
+		b.mu.Unlock()
 		exited := false
 		select {
 		case <-b.exited:
@@ -213,15 +221,14 @@ func (b *Browser) event(m message) {
 // permit whose context has ended stays in place until replaced, and still counts it.
 func (b *Browser) permits(main bool, loader, method, raw string) bool {
 	u, err := url.Parse(raw)
-	ok := err == nil && b.scope.site(u)
+	ok := err == nil && method == "GET" && b.scope.site(u)
 	if !main {
-		return ok && method == "GET"
+		return ok
 	}
 	p := b.permit
 	if p == nil {
 		return false
 	}
-	ok = ok && (method == "GET" || method == "POST" && p.handoff)
 	// Without a loader ID, outcome could not report the document. An older one is
 	// a redirect of a navigation that an earlier permit let through.
 	if p.ctx.Err() != nil || !ok || loader == "" || loader == b.older || !p.allow(u) {
@@ -229,7 +236,7 @@ func (b *Browser) permits(main bool, loader, method, raw string) bool {
 		return false
 	}
 	// A navigation request carries the loader ID of the document it becomes.
-	p.loader = loader
+	p.loader, b.latest = loader, loader
 	return true
 }
 

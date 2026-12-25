@@ -15,7 +15,10 @@ type Result struct{ Title, URL string }
 // Callers must not silently retry a browser action after any of these errors.
 var (
 	// ErrHandoff: sign-in, consent, a challenge or a covered control needs the
-	// person. The page stays usable by them until the next Search.
+	// person. It permits nothing, and does not prove that there is a challenge.
+	// Only one that was read from the page pauses Pilot. The person can look at
+	// that page, but its links and forms load no other document. Until an action
+	// takes over, every other one fails like this.
 	ErrHandoff = errors.New("the browser page needs you")
 	// ErrStale: the page or its results changed since they were read.
 	ErrStale = errors.New("the browser page changed")

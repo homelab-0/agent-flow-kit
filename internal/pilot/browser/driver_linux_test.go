@@ -87,8 +87,8 @@ type chromium struct {
 // Answers that a test can give in place of the usual one.
 const (
 	silent   = "none"
-	refusal  = `"error":{"message":"private"}`
 	accepted = `"result":{}`
+	mismatch = `"result":{"result":{},"exceptionDetails":{"exception":{"type":"number","value":0,"description":"0"}}}`
 )
 
 // fake returns a browser that shows the document "L". answer comes first, with p.mu
@@ -125,21 +125,6 @@ func fake(t *testing.T, answer func(p *chromium, command string) string) (*Brows
 	return b, p
 }
 
-// patient cancels an action that is still not done after 15 commands. One look at a
-// page takes at most 7.
-func patient(cancel func(), answer func(*chromium, string) string) func(*chromium, string) string {
-	n := 0
-	return func(p *chromium, command string) string {
-		if n++; n == 15 {
-			cancel()
-		}
-		if answer == nil {
-			return ""
-		}
-		return answer(p, command)
-	}
-}
-
 func (p *chromium) answer(f frame, command string) string {
 	encode := func(v any) string { data, _ := json.Marshal(v); return string(data) }
 	if id, ok := strings.CutPrefix(command, "continueRequest "); ok {
@@ -158,8 +143,9 @@ func (p *chromium) answer(f frame, command string) string {
 			p.token = strings.Trim(rest, `")`)
 			return `"result":{"result":{"value":true}}`
 		}
-		if p.token == "" || !strings.Contains(q.Expression, p.token) {
-			return `"result":{"result":{},"exceptionDetails":{"exception":{}}}`
+		// The token must be checked before anything of page.js runs.
+		if p.token == "" || !strings.HasPrefix(q.Expression, fmt.Sprintf("(() => { if (globalThis.afk?.token !== %q) throw 0; return afk.", p.token)) {
+			return mismatch
 		}
 		return `"result":{"result":{"value":` + encode(p.state) + `}}`
 	}
@@ -171,6 +157,19 @@ func (p *chromium) commands() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.got)
+}
+
+// change replaces what the page shows.
+func (p *chromium) change(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f()
+}
+
+// decided waits for the decision about a request.
+func (p *chromium) decided(t *testing.T, want string) {
+	t.Helper()
+	eventually(t, func() bool { return slices.Contains(p.commands(), want) })
 }
 
 func eventually(t *testing.T, ok func() bool) {

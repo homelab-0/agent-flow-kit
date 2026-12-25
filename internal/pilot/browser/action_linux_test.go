@@ -6,169 +6,159 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-
-	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
-// The action is over once do returns. Its document, still in line behind a stuck
-// write, never loads, and the page is told to stop.
-func TestCancelledActionDropsItsDocument(t *testing.T) {
-	for _, held := range []bool{false, true} {
-		t.Run(fmt.Sprint("held ", held), func(t *testing.T) {
-			b, p := piped(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ctx, hold := turn.New(ctx)
-			granted, done := make(chan *permit, 1), make(chan error, 1)
-			go func() {
-				done <- b.do(ctx, false, func(ctx context.Context) error {
-					granted <- b.grant(ctx, anywhere)
-					<-ctx.Done()
-					return nil // even an action that did not notice was cancelled
-				})
-			}()
-			permit := receive(t, granted)
-			stalled := stall(t, t.Context(), b.conn, p)
-			if held {
-				hold.Set(true)
-				p.document(t, "1")
-				eventually(t, func() bool { return running("browser.(*Browser).release(", "turn.Wait(") })
-			} else {
-				joined(t, b.conn, func() { p.document(t, "1") })
-			}
+// visit loads one document and waits for it, as an action does.
+func visit(ctx context.Context, t *testing.T, b *Browser, p *chromium, old, id string) error {
+	t.Helper()
+	permit := b.grant(ctx, anywhere)
+	p.document(t, id)
+	doc, err := b.arrive(ctx, old, permit, func(page, state) (bool, error) { return true, nil })
+	if err == nil && doc.loader != "loader "+id {
+		t.Errorf("accepted %+v", doc)
+	}
+	return err
+}
+
+// Once a document is accepted, the action can only succeed with that one or with a
+// later one that it accepted too. The next action starts without any.
+func TestAcceptedDocumentMustStay(t *testing.T) {
+	unawaited := func(id string) func(context.Context, *Browser, *chromium, func()) error {
+		return func(ctx context.Context, b *Browser, p *chromium, _ func()) error {
+			b.grant(ctx, anywhere)
+			p.document(t, id)
+			p.decided(t, "continueRequest "+id)
+			return nil
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		want  error
+		after func(ctx context.Context, b *Browser, p *chromium, cancel func()) error
+	}{
+		{"kept", nil, func(context.Context, *Browser, *chromium, func()) error { return nil }},
+		{"successor", nil, func(_ context.Context, _ *Browser, p *chromium, _ func()) error {
+			p.document(t, "2")
+			p.decided(t, "failRequest 2")
+			return nil
+		}},
+		{"replaced without a request", ErrStale, func(_ context.Context, _ *Browser, p *chromium, _ func()) error {
+			p.change(func() { p.doc.Loader = "history" })
+			return nil
+		}},
+		{"replaced and cancelled", context.Canceled, func(_ context.Context, _ *Browser, p *chromium, cancel func()) error {
+			p.change(func() { p.doc.Loader = "history" })
 			cancel()
-			eventually(t, func() bool { return running("browser.(*Browser).stopLoading(", "browser.(*conn).send(") })
-			refused, _ := b.outcome(permit)
-			b.mu.Lock()
-			if !refused || b.permit != nil {
-				t.Error("the permit was still there when the page was told to stop")
-			}
-			b.mu.Unlock()
-			p.resume(t, stalled)
-			var got []string
-			for range 2 { // the refusal has its own goroutine
-				f := p.next(t)
-				got = append(got, decision(f))
-				if f.Method == "Page.stopLoading" {
-					p.send(t, `{"id":%d}`, f.ID)
+			return nil
+		}},
+		{"second accepted", nil, func(ctx context.Context, b *Browser, p *chromium, _ func()) error {
+			return visit(ctx, t, b, p, "loader 1", "2")
+		}},
+		{"second never asked for", nil, func(ctx context.Context, b *Browser, _ *chromium, _ func()) error {
+			b.grant(ctx, anywhere)
+			return nil
+		}},
+		{"second not awaited", ErrStale, unawaited("2")},
+		{"second not shown yet", ErrStale, unawaited("slow")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, p := fake(t, func(_ *chromium, command string) string {
+				if command == "continueRequest slow" {
+					return accepted
 				}
+				return ""
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			defer cancel()
+			err := b.do(ctx, true, func(ctx context.Context) error {
+				if err := visit(ctx, t, b, p, "L", "1"); err != nil || b.permit != nil {
+					t.Errorf("first document: %v, permit %v", err, b.permit)
+				}
+				return c.after(ctx, b, p, cancel)
+			})
+			if !errors.Is(err, c.want) || b.paused() || b.permit != nil {
+				t.Errorf("%v, paused %v, permit %v", err, b.paused(), b.permit)
 			}
-			slices.Sort(got)
-			if want := []string{"Page.stopLoading", "failRequest 1"}; !slices.Equal(got, want) {
-				t.Errorf("held %v: sent %q", held, got)
+			if got := slices.Contains(p.commands(), "Page.stopLoading"); got != (err != nil) {
+				t.Errorf("stopped loading: %v", got)
 			}
-			if err := receive(t, done); err != context.Canceled {
-				t.Error(err)
-			}
-			if got := p.marked(t, b.conn); len(got) != 0 {
-				t.Errorf("then sent %q", got)
+			p.change(func() { p.doc.Loader = "elsewhere" })
+			if err := b.do(t.Context(), false, func(context.Context) error { return nil }); err != nil {
+				t.Errorf("an action without a document: %v", err)
 			}
 		})
 	}
 }
 
-// Chromium refuses commands during a page swap. That is no reason to close it.
-func TestStopLoadingIsRepeatedAcrossAPageSwap(t *testing.T) {
-	n := 0
-	b, p := fake(t, func(_ *chromium, command string) string {
-		if n++; n < 3 && command == "Page.stopLoading" {
-			return refusal
-		}
-		return ""
-	})
-	failure := errors.New("failed")
-	if err := b.do(t.Context(), false, func(ctx context.Context) error { b.grant(ctx, anywhere); return failure }); err != failure {
-		t.Error(err)
-	}
-	if got := p.commands(); len(got) != 3 || b.permit != nil || b.ended() {
-		t.Errorf("sent %q, permit %v, ended %v", got, b.permit, b.ended())
-	}
-}
-
-// The person's form is still in line when another action looks at the page. That
-// action does not run, and the form still leaves.
-func TestHandoffOutlastsAnotherQuestion(t *testing.T) {
-	b, p := piped(t)
-	if !b.entrust(t.Context(), "L", at(t, site)) {
-		t.Fatal("no handoff")
-	}
-	stalled := stall(t, t.Context(), b.conn, p)
-	joined(t, b.conn, func() { p.request(t, "1", "S", "main", "POST", site) })
-	err := b.do(t.Context(), false, func(context.Context) error { t.Error("the action ran"); return nil })
-	if err != ErrHandoff || !b.paused() {
-		t.Error(err)
-	}
-	p.resume(t, stalled)
-	if got := p.marked(t, b.conn); !slices.Equal(got, []string{"continueRequest 1"}) {
-		t.Errorf("sent %q", got)
-	}
-}
-
-// An action succeeds only with its own document, once that is in the page and can be
-// read. A challenge on it gives the page to the person. Any other failure stops it.
-func TestActionNeedsItsDocument(t *testing.T) {
-	waits := context.Canceled // never accepted, and never a final failure
-	becomes := func(loader string) func(*chromium, string) string {
-		return func(p *chromium, command string) string {
-			if command != "continueRequest 1" {
-				return ""
-			}
-			p.doc.Loader = loader
-			return accepted
-		}
-	}
+// Pilot pauses only once the action's releases are over, and only if the challenge
+// is still there then. The page never gets a document out of it.
+func TestPauseComesAfterTheReleases(t *testing.T) {
+	const asks = "http://127.0.0.3:1/login"
 	for _, c := range []struct {
-		name, method string
-		want         error
-		change       func(p *chromium)
-		answer       func(p *chromium, command string) string
+		name   string
+		want   error
+		during func(b *Browser, p *chromium, cancel func())
 	}{
-		{"loaded", "GET", nil, func(*chromium) {}, nil},
-		{"refused", "POST", ErrBlocked, func(*chromium) {}, nil},
-		{"released only", "GET", waits, func(*chromium) {}, becomes("L")},
-		{"another document", "GET", waits, func(*chromium) {}, becomes("history")},
-		{"no loader", "GET", ErrUnverified, func(*chromium) {}, becomes("")},
-		{"another main frame", "GET", ErrUnverified, func(p *chromium) { p.doc.ID = "child" }, nil},
-		{"unreachable", "GET", ErrUnverified, func(p *chromium) { p.doc.Unreachable = site }, nil},
-		{"not found", "GET", ErrUnverified, func(p *chromium) { p.state.Status = 404 }, nil},
-		{"challenge", "GET", ErrHandoff, func(p *chromium) { p.state.Gate = "a sign-in" }, nil},
-		{"challenge replaced", "GET", ErrStale, func(p *chromium) { p.state.Gate = "a sign-in" }, func(p *chromium, command string) string {
-			if command == "Runtime.evaluate" && p.token != "" { // the challenge is being read
-				p.doc.Loader = "later"
-			}
-			return ""
-		}},
+		{"kept", ErrHandoff, func(*Browser, *chromium, func()) {}},
+		{"cancelled", context.Canceled, func(_ *Browser, _ *chromium, cancel func()) { cancel() }},
+		{"closed", ErrClosed, func(b *Browser, _ *chromium, _ func()) { b.conn.shut() }},
+		{"page replaced", ErrStale, func(_ *Browser, p *chromium, _ func()) { p.change(func() { p.doc.Loader = "later" }) }},
+		{"challenge gone", ErrStale, func(_ *Browser, p *chromium, _ func()) { p.change(func() { p.state.Gate = "" }) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			b, p := fake(t, nil)
+			p.change(func() { p.doc.URL, p.state.URL, p.state.Gate = asks, asks, "a sign-in" })
+			refused := func(when string) {
+				t.Helper()
+				for i, url := range []string{asks, asks, site, site} {
+					id := fmt.Sprint(when, i)
+					p.request(t, id, "S", "main", []string{"GET", "POST"}[i%2], url)
+					p.decided(t, "failRequest "+id)
+				}
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), limit)
 			defer cancel()
-			if c.want == waits {
-				c.answer = patient(cancel, c.answer)
+			granted, done := make(chan *permit, 1), make(chan error, 1)
+			go func() {
+				done <- b.do(ctx, true, func(ctx context.Context) error {
+					doc, _ := b.current(ctx)
+					_, err := b.state(ctx, doc)
+					permit := b.grant(ctx, anywhere)
+					permit.releases.Add(1) // one that takes its time
+					granted <- permit
+					return err
+				})
+			}()
+			permit := receive(t, granted)
+			receive(t, permit.ctx.Done())
+			refused("before")
+			if b.paused() {
+				t.Error("paused too early")
 			}
-			b, p := fake(t, c.answer)
-			c.change(p) // before the first command
-			err := b.do(ctx, true, func(ctx context.Context) error {
-				permit := b.grant(ctx, anywhere)
-				p.request(t, "1", "S", "main", c.method, site)
-				doc, err := b.arrive(ctx, "L", permit, func(page, state) (bool, error) { return true, nil })
-				if err == nil && doc.loader != "loader 1" {
-					t.Errorf("accepted %+v", doc)
-				}
-				return err
-			})
+			c.during(b, p, cancel)
+			permit.releases.Done()
+			err := receive(t, done)
 			handed := c.want == ErrHandoff
-			if !errors.Is(err, c.want) || b.paused() != handed || (b.permit != nil) != handed {
-				t.Errorf("%v, paused %v, permit %v", err, b.paused(), b.permit)
+			if !errors.Is(err, c.want) || b.paused() != handed || b.permit != nil {
+				t.Fatalf("%v, paused %v, permit %v", err, b.paused(), b.permit)
 			}
-			if got := slices.Contains(p.commands(), "Page.stopLoading"); got != (err != nil && !handed) {
-				t.Errorf("stopped loading: %v", got)
+			if !handed {
+				return
 			}
-			want := "failRequest form"
-			if handed {
-				want = "continueRequest form"
+			refused("after")
+			sent := p.commands()
+			if err := b.do(ctx, false, func(context.Context) error { t.Error("ran during the pause"); return nil }); err != ErrHandoff || !b.paused() {
+				t.Errorf("another action: %v, paused %v", err, b.paused())
 			}
-			p.request(t, "form", "S", "main", "POST", site)
-			eventually(t, func() bool { return slices.Contains(p.commands(), want) })
+			if got := p.commands(); !slices.Equal(got, sent) || slices.Contains(got, "Page.stopLoading") {
+				t.Errorf("sent %q", got)
+			}
+			if err := b.do(ctx, true, func(ctx context.Context) error {
+				p.change(func() { p.doc.URL, p.state.URL, p.state.Gate = site, site, "" })
+				return visit(ctx, t, b, p, "L", "1")
+			}); err != nil || b.paused() {
+				t.Errorf("taking over: %v, paused %v", err, b.paused())
+			}
 		})
 	}
 }

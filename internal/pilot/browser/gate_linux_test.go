@@ -69,25 +69,6 @@ func TestDocumentGate(t *testing.T) {
 	}
 	b.replace(nil)
 	check("permit over", "S", "main", "GET", site, refuse)
-
-	// The person may also send forms, but only to the site that asked and the
-	// search site.
-	if !b.entrust(t.Context(), "", at(t, "http://127.0.0.3:1/login")) {
-		t.Fatal("no handoff")
-	}
-	check("handoff", "S", "main", "GET", "http://127.0.0.3:1/next", allow)
-	check("handoff form", "S", "main", "POST", "http://127.0.0.3:1/login", allow)
-	check("handoff to the search site", "S", "main", "POST", site, allow)
-	check("handoff to another site", "S", "main", "GET", "http://127.0.0.4:1/", refuse)
-	check("handoff to a private site", "S", "main", "POST", "http://10.0.0.1/", refuse)
-	check("handoff by another method", "S", "main", "PUT", site, refuse)
-	check("handoff frame form", "S", "child", "POST", site, refuse)
-	p.send(t, `{"method":"Fetch.requestPaused","sessionId":"S","params":{"requestId":"nameless","frameId":"main","resourceType":"Document","request":{"url":%q,"method":"POST"}}}`, site)
-	if got := decision(p.next(t)); got != "failRequest nameless" {
-		t.Errorf("handoff without a loader: %s", got)
-	}
-	b.replace(nil)
-	check("handoff over", "S", "main", "GET", site, refuse)
 }
 
 func TestDownloadIsARefusal(t *testing.T) {

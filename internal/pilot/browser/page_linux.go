@@ -34,7 +34,7 @@ type state struct {
 }
 
 // challenge is the ErrHandoff for a page that was seen to ask for the person. No
-// other error leads to a handoff.
+// other error pauses Pilot.
 type challenge struct {
 	page  page
 	shows string
@@ -113,16 +113,19 @@ func (b *Browser) run(ctx context.Context, p page, expression string, out any) e
 	var reply struct {
 		Result    struct{ Value json.RawMessage }
 		Exception *struct {
-			Exception struct{ Description string }
+			Exception struct {
+				Type  string
+				Value json.RawMessage
+			}
 		} `json:"exceptionDetails"`
 	}
 	if err := b.call(ctx, "Runtime.evaluate", map[string]any{"contextId": p.world, "expression": expression, "returnByValue": true}, &reply); err != nil {
 		return swapped(err)
 	}
-	if reply.Exception != nil && reply.Exception.Exception.Description == "" {
+	if e := reply.Exception; e != nil && e.Exception.Type == "number" && string(e.Exception.Value) == "0" {
 		return ErrStale // thrown by ask
 	}
-	// Otherwise an exception means that our own script failed on this page.
+	// Any other exception means that our own script failed on this page.
 	if reply.Exception != nil || json.Unmarshal(reply.Result.Value, out) != nil {
 		return fmt.Errorf("%w: the page could not be read", ErrUnverified)
 	}
@@ -161,6 +164,9 @@ func (b *Browser) state(ctx context.Context, p page) (state, error) {
 // accepts it. That p allowed one does not mean that it loaded, and neither does the
 // lack of a refusal. Pages are often replaced while they load, so ErrStale only means
 // another look. Every other error is final.
+//
+// It ends p as it accepts the document, so nothing can load after it. To go on to
+// another one, the action needs a new grant and has to call arrive for that too.
 func (b *Browser) arrive(ctx context.Context, old string, p *permit, check func(page, state) (bool, error)) (page, error) {
 	for {
 		doc, ok, err := b.arrived(ctx, old, p, check)
@@ -210,9 +216,17 @@ func (b *Browser) arrived(ctx context.Context, old string, p *permit, check func
 		return page{}, false, err
 	}
 	// Nothing may have replaced it since, or have been let through to do so.
-	if f, err = b.frame(ctx); err != nil {
+	if f, err = b.frame(ctx); err != nil || f.Loader != doc.loader {
 		return page{}, false, err
 	}
-	_, loader = b.outcome(p)
-	return doc, f.Loader == doc.loader && loader == doc.loader, nil
+	ok := b.replaceIf(nil, func(now *permit) bool {
+		if now != p {
+			err = fmt.Errorf("%w: the permit is already over", ErrUnverified)
+		} else if p.loader == doc.loader {
+			b.accepted = p.loader
+			return true
+		}
+		return false
+	})
+	return doc, ok, err
 }
