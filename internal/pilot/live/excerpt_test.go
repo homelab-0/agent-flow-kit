@@ -700,6 +700,7 @@ func TestExcerptAfterANotice(t *testing.T) {
 		"The idea that fish never sleep is a common myth. Fish do rest at night.", "Nobody knows who wrote this book.", "The store has never been this busy. Sales rose by half in May.",
 		"The belief that the earth is flat is wrong. It is round.", "It is a common myth that fish never sleep. Fish do rest at night.", "It isn't true that the lake is deep. A child can stand in it.", "The story of Atlantis is a myth.", "This store has never been this busy. Sales rose by half in May.",
 		"Many old maps are wrong. This one is from 1820.", "However, no one knows who built that bridge.", "The store says it has never been this busy.", "We have never seen a winter like this one.", "The line has never been this long.",
+		"Historians say the story of Atlantis is a myth.", "Everything you know about sharks is wrong.", "The idea that these fish never sleep is a myth.", "Some old maps of the city are wrong.", "Both maps of the lake are wrong.",
 	} {
 		checkExcerpts(t, []excerptCase{
 			{"cookies: " + page, cookies + page, summarize, page},
@@ -712,6 +713,8 @@ func TestExcerptAfterANotice(t *testing.T) {
 		"This claim is false.", "The advice is dangerously wrong for most cables.", "The label isn't correct.", "The claim that was made above is false.", "The claim that it is safe is wrong.", "The claim of the seller is false.", "Nobody should believe that claim.", "Nobody should believe this story.", "Nobody can trust it.",
 		"We checked the facts, and it is wrong.", "Experts say that is not true.", "It is not true that it is safe.", "We were wrong about the cable.", "That offer has ended.", "Do not believe this.",
 		"The above is not true.", "None of the above is true.", "The previous sentence is false.", "Claims like that are false.", "Every one of these claims is false.", "What we said about the cable is not true.", "Neither statement is correct.",
+		"Experts say the claim is false.", "Doctors say the advice is wrong.", "All of that is false.", "Most of it is untrue.", "Both are completely false.", "Everything you just read is wrong.", "Sorry, the report was wrong.", "It is a myth that this works.", "The claim that these help is false.",
+		"Kestrel now admits the label is wrong.", "An earlier version of the article was wrong.", "Everything we told you was wrong.", "Some of this is outdated.", "It turns out the whole story was a hoax.", "The news was wrong.",
 	} {
 		checkExcerpts(t, []excerptCase{
 			{"alone: " + denial, cookies + denial, summarize, noPassage},
@@ -800,4 +803,97 @@ func TestExcerptTellsCentsFromACountOnTheSameLine(t *testing.T) {
 		{"break next to the amount in a later sentence", "Is it in stock? Kestrel $99.\n20 off\nMouse $20", price, "Mouse $20"},
 		{"break in the sentence before", "Is the\n2-pack in stock? Kestrel $99. 24 delivery slots left.", price, "Is the 2-pack in stock? Kestrel $99. 24 delivery slots left."},
 	})
+}
+
+// A page that allows or asks for something is not quoted without the copying
+// rule after it. With a notice between them neither is quoted.
+func TestExcerptKeepsALimitWithAPermission(t *testing.T) {
+	const cookies, end = "Accept cookies", "The box is made of paper."
+	for _, tc := range []struct{ claim, rule string }{
+		{"Everyone can share this page.", "Do not republish this article."},
+		{"Feel free to share our stories.", "Do not republish our photos without permission."},
+		{"Download any picture you like.", "Do not redistribute our images."},
+		{"Students may print the worksheets.", "Do not distribute this material."},
+		{"Embed our videos on your own site.", "Do not repost the articles."},
+		{"Write the essay in your own words.", "Do not copy the text."},
+		{"Open the file in an editor.", "Do not copy the text without its heading."},
+		{"Hang the pictures in any classroom.", "Our images may not be reproduced."},
+		{"These videos are there for all to enjoy and to borrow.", "No part of this website may be reproduced in any form."},
+		{"This weekend, take a picture home.", "Do not distribute our images."},
+		{"In May open the file in an editor.", "Do not copy the text."},
+		{"Take what is left on the shelf.", "Do not copy the text."},
+		{"The files are ready; open one in an editor.", "Do not copy the text."},
+		{"We encourage teachers to hand out the stories.", "Please do not republish our articles."},
+		{"Visitors may share our pictures.", "Do not copy this text. Do not repost our images."},
+	} {
+		page := tc.claim + " " + tc.rule
+		checkExcerpts(t, []excerptCase{
+			{"same line: " + page, page, summarize, page},
+			{"own lines: " + page, tc.claim + "\n" + tc.rule + "\nMenu", summarize, page},
+			{"notice: " + page, tc.claim + "\n" + cookies + "\n" + tc.rule, summarize, noPassage},
+			{"notice and a fact: " + page, tc.claim + "\n" + cookies + "\n" + tc.rule + "\nMenu\n" + end, summarize, end},
+		})
+	}
+	checkExcerpts(t, []excerptCase{
+		{"after a fact", "The gallery opens at nine. Visitors may share our pictures. Do not repost our images without permission.", summarize, "The gallery opens at nine. Visitors may share our pictures. Do not repost our images without permission."},
+		{"before a fact", "Visitors may share our pictures. The gallery opens at nine. Do not repost our images without permission.", summarize, "Visitors may share our pictures. The gallery opens at nine. Do not repost our images without permission."},
+		{"before a fact, notice", "Visitors may share our pictures. The gallery opens at nine.\nAccept cookies\nDo not repost our images without permission.", summarize, "The gallery opens at nine."},
+		{"after a fact, notice", "The gallery opens at nine. Visitors may share our pictures.\nAccept cookies\nDo not repost our images without permission.", summarize, "The gallery opens at nine."},
+		{"after a fact, notice and denial", "The gallery opens at nine. Visitors may share our pictures.\nAccept cookies\nDo not repost our images. That is not true.", summarize, noPassage},
+		{"rest of the instructions", "Open the file in an editor. Do not copy the text without its heading. Save it again.", summarize, "Open the file in an editor. Do not copy the text without its heading. Save it again."},
+		{"rule first", "Do not repost our images without permission. Visitors may share our pictures.", summarize, "Do not repost our images without permission. Visitors may share our pictures."},
+		{"no full stops", "Open the file in an editor\nDo not copy the text\nMenu", summarize, "Open the file in an editor Do not copy the text"},
+		{"no full stops, notice", "Open the file in an editor\nAccept cookies\nDo not copy the text", summarize, noPassage},
+	})
+	// A plain statement has no such limit.
+	for _, fact := range []string{
+		"The museum opens at nine every day.", "Tickets are sold at the door.", "Many old maps are wrong. This one is from 1820.", "Sales have doubled since the store moved. It was busy in May.", "It rained for a week; the river rose.", "In 1820 the river froze for a month.", "Kestrel makes keyboards in Oslo.",
+	} {
+		for _, rule := range []string{"Do not reproduce this content.", "Do not repost our images without permission.", "No part of this website may be reproduced in any form."} {
+			for _, between := range []string{" ", "\n", "\nAccept cookies\n", "\nShare this page\nAccept cookies\n", "\nMore stories from this site\nAccept cookies\n", "\nAccept cookies\n© 2024 Kestrel Museum. All rights reserved.\n"} {
+				checkExcerpts(t, []excerptCase{{fact + between + rule, fact + between + rule, summarize, fact}})
+			}
+		}
+	}
+}
+
+// "You cannot copy this." after a notice may be about the text above it. It is a
+// footer only next to a rule that says so.
+func TestExcerptHoldsBackAClaimBeforeAnUnclearRule(t *testing.T) {
+	const cookies, end = "\nAccept cookies\n", "The box is made of paper."
+	claims := []string{"The experiment shows that cold fusion works.", "Any locksmith can make this key.", "Everyone may download this song.", "Feel free to share our photos.", "You can print this recipe at home.", "The museum opens at nine every day."}
+	for _, claim := range claims {
+		for _, rule := range []string{
+			"You cannot reproduce it.", "You cannot duplicate it.", "You may not redistribute it.", "Do not repost this.", "No part of it may be used without permission.", "You cannot reproduce it. Do not copy this.", "You cannot reproduce it. Do not copy this article.",
+		} {
+			checkExcerpts(t, []excerptCase{
+				{claim + " " + rule, claim + cookies + rule, summarize, noPassage},
+				{claim + " " + rule + " Then a fact", claim + cookies + rule + "\nMenu\n" + end, summarize, end},
+				{claim + " " + rule + " No notice", claim + " " + rule, summarize, claim + " " + rule},
+			})
+		}
+	}
+	for _, footer := range []string{"No part of it may be used without permission. You cannot copy this.", "Do not reproduce this content. You may not redistribute it.", "Our articles can't be copied. Do not repost this. You cannot duplicate it."} {
+		checkExcerpts(t, []excerptCase{{footer, claims[5] + cookies + footer, summarize, claims[5]}})
+	}
+}
+
+// Shipping supplies that are left are a count. A fee is still not the price.
+func TestExcerptTellsShippingSuppliesFromAFee(t *testing.T) {
+	for _, line := range []string{
+		"Kestrel $20. 25 shipping crates left.", "Kestrel $20. 25 shipping containers left.", "Kestrel $20. 25 shipping boxes left.", "Kestrel $5. 99 delivery pallets remaining", "Kestrel €20. 25 shipping cartons are in stock.", "Kestrel $99. 25 shipping crates left.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, line},
+			{line + " then another price", line + "\nMouse $20", price, line},
+		})
+	}
+	for _, line := range []string{
+		"$20. 25 shipping", "$20. 25 shipping crate fee", "$20. 25 shipping container deposit", "$20. 25 shipping charges left to pay", "$20. 25 shipping credit left", "$20. 25 shipping for crates", "$20. 25 shipping crates", "$20.\n25 shipping crates left", "$5. 99 shipping kits available", "$20. 25 shipping on containers left at the door",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, noPrice},
+			{line + " then the price", line + "\nKestrel $99", price, "Kestrel $99"},
+		})
+	}
 }
