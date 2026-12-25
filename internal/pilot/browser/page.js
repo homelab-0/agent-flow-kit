@@ -85,7 +85,8 @@
       const url = destination(a).split('#')[0]
       return !marked.has(a) && !seen.has(url) && seen.add(url)
     }).slice(0, 20)
-    return all.map(a => ({a, title: squash(a.querySelector('h3').innerText).slice(0, 300), url: destination(a)}))
+    // Half of a character at the cut would not come back from Go as the same text.
+    return all.map(a => ({a, title: squash(a.querySelector('h3').innerText).slice(0, 300).replace(/[\ud800-\udbff]$/, ''), url: destination(a)}))
   }
 
   // The element that Go means, if it is still the same one.
@@ -109,15 +110,26 @@
     return {found: true, x, y, clear: !!top && el.contains(top)}
   }
 
+  // Where a link leads and how. For the field this is always the same.
+  const way = el => JSON.stringify([el.href, el.target, el.hasAttribute('download'), el.hasAttribute('ping')])
+
   // While armed, trusted input that does not land on the target is dropped. On a
-  // link, page handlers do not see the click, so they cannot open a window or swap
-  // the address. The browser still follows the link itself. Only a handler that the
-  // page put on the window before this script ran comes first.
+  // link, page handlers do not see the click, so they cannot open a window. The
+  // browser still follows the link itself. Only a handler that the page put on the
+  // window before this script ran comes first. A timer or a focus handler can still
+  // change the link. Then all input is dropped until the page is disarmed or armed
+  // again, and the click is no hit.
   let guard = null
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick'])
     addEventListener(type, e => {
       if (!guard || !e.isTrusted) return
-      const on = e.composedPath().includes(guard.el)
+      if (way(guard.el) !== guard.way) guard.changed = true
+      // A heading or span inside the link is fine. A nested control could
+      // handle the click itself, even though the link is still on the path.
+      const path = e.composedPath(), at = path.indexOf(guard.el)
+      const control = 'a[href], area[href], button, input, select, textarea, label, summary, [contenteditable], audio[controls], video[controls]'
+      if (at > 0 && path.slice(0, at).some(el => el.matches?.(control))) guard.changed = true
+      const on = !guard.changed && at >= 0
       if (!on) e.preventDefault()
       if (!on || guard.el.localName === 'a') e.stopImmediatePropagation()
       if (on && type === 'click') guard.hit = true
@@ -129,7 +141,7 @@
     const el = target(want)
     // There is no second tab to open into, not even one that <base> asks for.
     if (el.localName === 'a') { el.target = '_self'; el.removeAttribute('ping'); el.removeAttribute('download') }
-    guard = {el, hit: false}
+    guard = {el, way: way(el), changed: false, hit: false}
     return p
   }
   const disarm = () => { const hit = !!guard?.hit; guard = null; return {hit} }
