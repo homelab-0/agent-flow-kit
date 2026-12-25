@@ -263,18 +263,22 @@ func TestListenCallerEndsWhileStopping(t *testing.T) {
 	speech := slices.Concat(hiss(listenPause), one, hiss(200*time.Millisecond))
 	// Nothing is unresolved after this, but its transcription was only withdrawn.
 	tooLong := slices.Concat(hiss(listenPause), talk, one, one)
-	lost := errors.New("lost input")
+	lost, broken := errors.New("lost input"), errors.New("broken helper")
 	for _, tc := range []struct {
 		name   string
 		pcm    []byte
 		end    error // of the input
 		warmed bool  // the slow one is a preloaded helper, not a transcription
 		want   error // if the caller stays
+		answer fake  // of the preloaded helper, if it gets a whole utterance
+		final  bool  // that is reported
 	}{
-		{"transcribing, input fails", speech, lost, false, lost},
-		{"transcribing, input ends", tooLong, io.EOF, false, nil},
-		{"preloaded, input fails", hiss(listenPause), lost, true, lost},
-		{"preloaded, input ends", hiss(listenPause), io.EOF, true, nil},
+		{"transcribing, input fails", speech, lost, false, lost, nil, false},
+		{"transcribing, input ends", tooLong, io.EOF, false, nil, nil, false},
+		{"preloaded, input fails", hiss(listenPause), lost, true, lost, nil, false},
+		{"preloaded, input ends", hiss(listenPause), io.EOF, true, nil, nil, false},
+		{"preloaded, after a final", speech, io.EOF, true, nil, func(context.Context, Audio) (string, error) { return "one", nil }, true},
+		{"preloaded, transcription fails", speech, io.EOF, true, broken, func(context.Context, Audio) (string, error) { return "", broken }, false},
 	} {
 		for _, ends := range []bool{false, true} {
 			t.Run(fmt.Sprint(tc.name, ", caller ends ", ends), func(t *testing.T) {
@@ -295,11 +299,16 @@ func TestListenCallerEndsWhileStopping(t *testing.T) {
 						exit()
 						return "late", nil
 					})
+					if tc.answer != nil {
+						tr = tc.answer
+					}
 					if tc.warmed {
 						tr = warmStub{tr, tr, exit}
 					}
+					final := false
 					err := ListenPCM(ctx, &lastRead{pcm: tc.pcm, err: tc.end}, tr, func(e Event) {
-						if ctx.Err() != nil || e.Partial != "" || e.Final != "" {
+						final = final || e.Final != ""
+						if ctx.Err() != nil || !tc.final && (e.Partial != "" || e.Final != "") {
 							t.Errorf("unexpected %+v", e)
 						}
 					})
@@ -307,8 +316,8 @@ func TestListenCallerEndsWhileStopping(t *testing.T) {
 					if ends {
 						want = context.Canceled
 					}
-					if err != want || exits != 1 {
-						t.Errorf("got %v, want %v, after %d exits", err, want, exits)
+					if err != want || exits != 1 || final != tc.final {
+						t.Errorf("got %v, want %v, after %d exits, final %v", err, want, exits, final)
 					}
 				})
 			})

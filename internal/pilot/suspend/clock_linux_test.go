@@ -62,6 +62,9 @@ func TestRead(t *testing.T) {
 			}
 			return nil
 		}, night, nil, 3},
+		{"takes as long as it may", takes(10 * time.Millisecond), night, nil, 3},
+		{"takes too long", takes(10*time.Millisecond + 1), night, nil, 6},
+		{"ends before it began", takes(-1), night, nil, 6},
 		{"first clock fails", failAt(1), 0, unix.EINVAL, 1},
 		{"second clock fails", failAt(2), 0, unix.EINVAL, 2},
 		{"third clock fails", failAt(3), 0, unix.EINVAL, 3},
@@ -72,6 +75,16 @@ func TestRead(t *testing.T) {
 				t.Errorf("got %v, %v after %d reads", got, err, c.reads)
 			}
 		})
+	}
+}
+
+// takes makes the first attempt last this long.
+func takes(d time.Duration) func(*clocks) error {
+	return func(c *clocks) error {
+		if c.reads == 3 {
+			c.awake += d
+		}
+		return nil
 	}
 }
 
