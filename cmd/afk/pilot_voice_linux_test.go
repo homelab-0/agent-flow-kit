@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,9 +17,15 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
 
-func voiceFixture(t *testing.T) (dir, model, wav string) {
+func voiceFixture(t testing.TB) (dir, model, wav string) {
+	t.Helper()
+	return voiceFixtureWithDenials(t, t.TempDir())
+}
+
+func voiceFixtureWithDenials(t testing.TB, denied string) (dir, model, wav string) {
 	t.Helper()
 	dir = t.TempDir()
 	model, wav = filepath.Join(dir, "model.bin"), filepath.Join(dir, "in.wav")
@@ -37,8 +45,129 @@ func voiceFixture(t *testing.T) (dir, model, wav string) {
 	// Stand-ins only. The recorder reads no device.
 	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n", 0o755)
 	write(dir+"/whisper-cli", "#!/bin/sh\n[ -f \"$2\" ] && [ \"$(cat \"$2\")\" = model ] || exit 43\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	// The system's own sound programs stay out of reach.
+	if err := voicetest.Deny(denied); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if calls := voicetest.Denied(denied); len(calls) > 0 {
+			t.Error("ran without a stand-in", calls)
+		}
+	})
+	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
+	// Nothing may run before every name is known to lead here.
+	if err := voicetest.Check(denied, dir+"/pw-record", dir+"/whisper-cli"); err != nil {
+		t.Fatal(err)
+	}
 	return dir, model, wav
+}
+
+func TestPilotVoiceKeepsCallerBlockers(t *testing.T) {
+	outer := t.TempDir()
+	for _, name := range []string{"afk-test-blocker", "pw-record", "pw-cli"} {
+		if err := os.WriteFile(filepath.Join(outer, name), []byte("#!/bin/sh\nexit 97\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", outer+":"+os.Getenv("PATH"))
+	denied := t.TempDir()
+	dir, _, _ := voiceFixtureWithDenials(t, denied)
+	// Resolve names only. The fixture and its own denials still take priority.
+	if path, err := exec.LookPath("afk-test-blocker"); err != nil || filepath.Dir(path) != outer {
+		t.Fatal("lost the caller's blocker", path, err)
+	}
+	if path, err := exec.LookPath("pw-record"); err != nil || filepath.Dir(path) != dir {
+		t.Fatal("lost the recorder stand-in", path, err)
+	}
+	if path, err := exec.LookPath("pw-cli"); err != nil || filepath.Dir(path) != denied {
+		t.Fatal("lost the fixture's blocker", path, err)
+	}
+}
+
+// refusal is a test that expects the fixture to stop it. It can also take the
+// execute bits off a program just before the fixture sets PATH, which is how
+// a noexec mount looks to a search.
+type refusal struct {
+	testing.TB
+	unusable string // a name pattern
+	reason   string
+}
+
+func (r *refusal) Fatal(args ...any) {
+	r.reason = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func (r *refusal) Setenv(key, value string) {
+	r.Helper()
+	for i, dir := range filepath.SplitList(value) {
+		if key != "PATH" || i == 2 {
+			break // only the two folders of the fixture
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue // half of a folder name with a colon
+		}
+		for _, e := range entries {
+			if ok, _ := filepath.Match(r.unusable, e.Name()); ok {
+				if err := os.Chmod(filepath.Join(dir, e.Name()), 0o600); err != nil {
+					r.TB.Error(err)
+				}
+			}
+		}
+	}
+	r.TB.Setenv(key, value)
+}
+
+// Names are only looked up here. The folder that plays the computer's own
+// programs holds ones that refuse.
+func TestPilotVoiceFixtureRefuses(t *testing.T) {
+	host := t.TempDir()
+	if err := voicetest.Deny(host); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(host+"/whisper-cli", []byte("#!/bin/sh\nexit 97\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", host+":"+os.Getenv("PATH"))
+	base := t.TempDir()
+	for _, tc := range []struct{ name, folder, unusable, fallsTo string }{
+		{name: "usable", folder: "it's a [folder]"},
+		{name: "colon", folder: "a:b", fallsTo: "whisper-cli"},
+		{name: "noexec", folder: "plain", unusable: "*", fallsTo: "whisper-cli"},
+		{name: "transcriber", folder: "plain", unusable: "whisper-cli", fallsTo: "whisper-cli"},
+		{name: "reader", folder: "plain", unusable: "espeak-ng", fallsTo: "espeak-ng"},
+		{name: "graph", folder: "plain", unusable: "pw-dump", fallsTo: "pw-dump"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			folder := filepath.Join(base, tc.folder)
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOTMPDIR", folder)
+			trial, returned := &refusal{TB: t, unusable: tc.unusable}, false
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				voiceFixture(trial)
+				returned = true
+			}()
+			<-done
+			if returned != (tc.fallsTo == "") || returned != (trial.reason == "") {
+				t.Fatalf("fixture returned: %v, reason %q", returned, trial.reason)
+			}
+			if tc.fallsTo == "" {
+				return
+			}
+			// Without the refusal the test would have reached this one.
+			if path, err := exec.LookPath(tc.fallsTo); err != nil || path != host+"/"+tc.fallsTo {
+				t.Error("not a fall through", path, err)
+			}
+			if !strings.Contains(trial.reason, "not the stand-in") {
+				t.Error("stopped for another reason:", trial.reason)
+			}
+		})
+	}
 }
 
 func TestPilotVoiceFile(t *testing.T) {
