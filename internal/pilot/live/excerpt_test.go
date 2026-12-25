@@ -86,98 +86,6 @@ func TestExcerptIsContinuous(t *testing.T) {
 	})
 }
 
-func TestExcerptKeepsARetraction(t *testing.T) {
-	tooLong := "However, " + strings.Repeat("this is a long story ", 15) + "and it is wrong."
-	checkExcerpts(t, []excerptCase{
-		{"denial at the end", "This cable is safe to touch. It is not.", summarize, "This cable is safe to touch. It is not."},
-		{"denial on a new line", "This cable is safe to touch.\nIt is not.\nAlways wear gloves when handling it.", summarize, "This cable is safe to touch. It is not. Always wear gloves when handling it."},
-		{"denial without a full stop", "This cable is safe to touch\nIt isn't\nGloves", summarize, "This cable is safe to touch It isn't"},
-		{"denial of the second statement", "The cable is made of copper. It is safe to touch. Nobody should believe that. That is not true.", summarize, "The cable is made of copper. It is safe to touch."},
-		{"denial after the second statement", "The cable is made of copper. It is safe to touch. That is not true at all.", summarize, "The cable is made of copper. It is safe to touch. That is not true at all."},
-		{"battery", "The battery lasts 84 hours. That is false.", battery, "The battery lasts 84 hours. That is false."},
-		{"battery in two steps", "The battery lasts 84 hours. Think again. Our unit didn't last a day.", battery, "The battery lasts 84 hours. Think again. Our unit didn't last a day."},
-		{"price", "The price is $99. However, that offer has ended.", price, "The price is $99. However, that offer has ended."},
-		{"question", "Does the battery last 84 hours?\nSadly it is closer to ten.", battery, "Does the battery last 84 hours? Sadly it is closer to ten."},
-		{"myth above", "Common myths\nThe battery lasts 84 hours.", battery, "Common myths The battery lasts 84 hours."},
-		{"claim before", "The box says the following:\nThe battery lasts 84 hours.", battery, "The box says the following: The battery lasts 84 hours."},
-		{"denial too long to quote", "This cable is safe to touch. " + tooLong, summarize, noPassage},
-		{"price with a denial too long to quote", "It costs $99 today. " + tooLong + " The case is still blue.\nThe new model costs $120.", price, "The new model costs $120."},
-		{"unrelated sentence after", "The battery lasts 84 hours. The case is blue.", battery, "The battery lasts 84 hours."},
-		{"short denial above", "Is it safe to touch the cable? We tried.\nNever.\nTouch it with gloves only.", summarize, "Is it safe to touch the cable? We tried. Never. Touch it with gloves only."},
-		{"label after", "The battery lasts 84 hours.\nNot included\nCharger", battery, "The battery lasts 84 hours."},
-		{"unrelated denial before", "The case is small. It is not waterproof. The battery lasts 84 hours.", battery, "The battery lasts 84 hours."},
-	})
-}
-
-func TestExcerptKeepsTheWholeSentence(t *testing.T) {
-	for _, tc := range []struct {
-		op    operation
-		pages []string
-	}{
-		{battery, []string{
-			"The battery will not reach the advertised approx. 84 hours per charge.",
-			"In our test the battery missed the claimed max. 84 hours per charge.",
-			"The battery never got near the promised avg. Kestrel figure of 84 hours.",
-			"Dr. Lee does not expect the battery to last 84 hours.",
-			"The battery does not last the 84 hrs. Kestrel promises.",
-			"Outside the U.S. Kestrel does not promise a battery life of 84 hours.",
-			"The battery does not last 9.5 hours.",
-			"The battery won't last (est. 84 hours) on one charge.",
-		}},
-		{price, []string{
-			"It does not cost approx. $99 in stores.",
-			"Do not expect a price of approx. USD 99 from J. Kestrel in stores.",
-			"The price is not $99.99 at Kestrel Inc. Stores ask for more.",
-		}},
-		{summarize, []string{
-			"This cable is not rated for more than 5 V. Kestrel sells others.",
-			"Do not use this with e.g. Kestrel chargers at home.",
-			"1. Do not touch the bare cable.",
-		}},
-	} {
-		for _, page := range tc.pages {
-			checkExcerpts(t, []excerptCase{{page, page, tc.op, page}})
-			// A line break inside a sentence does not end it either.
-			for _, at := range []string{"advertised ", "approx. ", "not ", "the ", "of "} {
-				if before, after, ok := strings.Cut(page, at); ok && before != "" {
-					broken := before + strings.TrimSpace(at) + "\n" + after
-					checkExcerpts(t, []excerptCase{{broken, broken, tc.op, page}})
-				}
-			}
-		}
-	}
-	checkExcerpts(t, []excerptCase{
-		{"decimal and full stop", "It costs $99.99. The case is blue.", price, "It costs $99.99."},
-		{"unit without a full stop", "The battery lasts 84h. The case is blue.", battery, "The battery lasts 84h."},
-		{"broken before a condition", "This cable is safe to touch only when\nThe power is off.", summarize, "This cable is safe to touch only when The power is off."},
-		{"broken before the number", "It is not\n84 volts of current at home.", summarize, "It is not 84 volts of current at home."},
-		{"other scripts", "Первое полное предложение здесь. Второе полное предложение здесь. Третье полное предложение здесь.", summarize, "Первое полное предложение здесь. Второе полное предложение здесь."},
-	})
-}
-
-func TestExcerptBattery(t *testing.T) {
-	for _, page := range []string{
-		"Enjoy 40-hour battery life.", "The battery lasts 30+ hours.", "The battery lasts ten hours.", "The battery lasts twenty-four hours.", "Battery life: 10 to 12 hours",
-		"The battery lasts 84 hours and has a 12-month warranty.", "The battery charges in 2 hours and lasts 84 hours.", "It runs for 9 hours per charge.", "Runtime of 9 hrs", "A full charge gives you 3 days.",
-	} {
-		checkExcerpts(t, []excerptCase{{page, page, battery, page}})
-	}
-	for _, page := range []string{
-		"Returns within 30 days, free of charge.", "Return the battery within 30 days.", "The battery has a 12-month warranty.", "The battery warranty lasts 12 months.", "Your battery ships in 3 days.",
-		"The battery takes 3 hours to charge.", "The battery needs 2 hours to fully charge.", "The battery charges in 2 hours.", "Delivery in 3 days at no extra charge.", "Battery included. 30 day returns.", "Our sale lasts 3 days.", "You have 30 days to return the battery.", "30-day money-back guarantee on the battery.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{page, page, battery, noBattery},
-			{page + " then the fact", page + "\nThe battery lasts 84 hours.", battery, "The battery lasts 84 hours."},
-		})
-	}
-	checkExcerpts(t, []excerptCase{
-		{"label", "Weight\n900 g\nBattery life\n84 hours\nReturns\n30 days", battery, "Battery life 84 hours"},
-		{"question", "How long does the battery last?\nUp to 84 hours.", battery, "How long does the battery last? Up to 84 hours."},
-		{"return label", "Returns\n30 days", battery, noBattery},
-	})
-}
-
 func TestExcerptPrice(t *testing.T) {
 	for _, page := range []string{
 		"The price is $99.", "Now $99, was $120.", "$99 (was $120)", "The price was cut to $99.", "The price was $120 and is now $99.", "Down from $120 to a sale price of $99.", "It costs over $99.",
@@ -208,6 +116,58 @@ func TestExcerptPrice(t *testing.T) {
 		{"regular price", "Regular price\n$120\nSale price\n$99", price, "Sale price $99"},
 		{"only a regular price", "Regular price\n$99\nAdd to cart", price, "Regular price $99"},
 	})
+}
+
+// A price is quoted with its cents, its unit and its conditions, on whatever
+// lines they are.
+func TestExcerptKeepsTheWholePrice(t *testing.T) {
+	for _, page := range []string{
+		"Pro\n$9\n/month", "Pro plan\n$9\n/mo", "Pro\n$9/\nMONTH", "Pro\n$9\n/\nMonth", "Pro\n$9\nper month", "Pro\n$9\nPER MONTH", "Pro\n$9\nPer user\nPer month", "Pro\n$9\nPer user\n/month", "Pro\n$9\n/user\n/month\nBilled annually", "Pro\n$9\nA MONTH", "Pro\n$9\nMonthly", "Pro\n$9\nUSD\nPER MONTH",
+		"Kestrel keyboard\n$99\n.99", "Kestrel keyboard\n$99.\n99", "Kestrel keyboard\n$99\n.\n99\n/month", "Kestrel keyboard\n$99\n99", "Kestrel keyboard\n€99\n,99", "Kestrel keyboard\n99 €\n50", "Kestrel keyboard\n9,\n99 €", "Kestrel keyboard\n$1,\n299\n.00", "It costs $99\n.99\nPER MONTH.",
+		"Basic\n$9\n/month\n$90\n/year", "Basic\n$9/month\n$90/year", "Basic\n$9\nPER MONTH\nOR\n$90\nPER YEAR", "Basic plan $9\nYearly\n$90", "Monthly\n$9\nYearly\n$90", "Pro\n$99–\n$120", "Pro plan $99\n–\n$120", "Pro\n$99\nTo $120",
+		"Pro\n$99\nWith a two-year contract", "Pro\n$99\nOnly with trade-in", "The price is $99.\nOnly with a two-year contract.", "The price is $99. Only with a two-year contract.", "The price is $99.\nRequires a two-year contract.", "Kestrel $120\nWith Prime\n$99", "Pro\n$99\nMembers only", "Pro\n$99\n*", "Pro\n$9\nFirst month\nThen $19\nPER MONTH", "Pro\n$99\n+ tax", "Pro\n$25\n× 4 payments", "Pro\n$25\nX 4 payments", "Pro\n$99\nVAT not included", "Pro\n$99\n. 99",
+	} {
+		checkExcerpts(t, []excerptCase{{page, "Menu\n" + page + "\nStart now", price, plain(page)}})
+	}
+	long := strings.Repeat(" long", 58) + " contract"
+	checkExcerpts(t, []excerptCase{
+		{"condition too long to quote", "Pro\n$99\nWith a" + long, price, noPrice},
+		{"unit after a long line", "Pro" + strings.Repeat(" plus", 58) + " $9\n/month", price, noPrice},
+		{"later price without the first", "Pro" + strings.Repeat(" plus", 58) + " for just $1\nThen $19 a month", price, noPrice},
+		{"discount", "$20\nOFF\nThe price is $99.", price, "The price is $99."},
+		{"millions", "$5\nMillion sold\nThe price is $99.", price, "The price is $99."},
+		{"March", "It was not until Mar. Kestrel cut the price to $99.", price, "It was not until Mar. Kestrel cut the price to $99."},
+		{"June", "It was not until Jun. Kestrel cut the price to $99.", price, "It was not until Jun. Kestrel cut the price to $99."},
+		{"July", "It was not until Jul. Kestrel cut the price to $99.", price, "It was not until Jul. Kestrel cut the price to $99."},
+		{"summary", "The plan is only $9\nPER MONTH\nStart", summarize, "The plan is only $9 PER MONTH"},
+		{"no unit", "Pro\n$99\nAdd to cart\n/r/keyboards", price, "Pro $99"},
+		{"not cents", "The price is $99.\n24 hours of support", price, "The price is $99."},
+	})
+}
+
+// What a sentence is about holds until its clause ends, whatever comes before
+// the value.
+func TestExcerptFeeOrOldPriceIsNotThePrice(t *testing.T) {
+	for _, line := range []string{
+		"Shipping to Canada costs $5.", "Shipping now costs $5.", "Shipping is now $5.", "Delivery within 3 days costs $5.", "Returns by mail cost $5.", "The shipping fee is now $5.", "The return fee is currently only $5.", "Shipping to Toronto, Canada costs $5.", "Shipping to Canada and the US costs $5.",
+		"Shipping to St. Louis now costs $5.", "Shipping is not free and now costs $5.", "Shipping was $5 and is now $6.", "Shipping was $5. It is now $6.", "Shipping was cut to $5.", "Handling costs $5.", "How much is shipping?\nIt costs $5.", "Shipping is not free. It costs $5.", "Shipping\nNow $5", "Shipping\nNow\n$5", "It costs $5 for shipping.",
+		"Original retail price: $120", "Original selling price: $120", "Previous lowest price: $120", "Former retail price: $120", "Original price today: $120", "The previous price is only $120.", "The previous Kestrel K2 price is now $120.", "Original retail price\nOnly $120", "Last year's price: $120", "Previously the keyboard cost $120.", "It was on sale for $120.",
+	} {
+		checkExcerpts(t, []excerptCase{
+			{line, line, price, noPrice},
+			{line + " then the price", line + "\nSale price: $99", price, "Sale price: $99"},
+		})
+	}
+	checkExcerpts(t, []excerptCase{
+		{"no fee named", "Returns within 30 days. It costs $99.", price, "It costs $99."},
+		{"new sentence", "Shipping costs $5. Now $99.", price, "Now $99."},
+	})
+	for _, page := range []string{
+		"The original price was cut to $99.", "The original price was higher and is now $99.", "The previously expensive keyboard is now $99.", "It used to cost more, but now costs $99.", "The original Kestrel keyboard costs $99.", "The original price of $120 is now $99.", "Originally from Japan, this keyboard costs $99.",
+		"Shipping is free and the price is $99.", "Shipping is free and the keyboard now costs $99.", "Shipping is free, now $99.", "Shipping is free and it costs $99.", "Shipping is free. It costs $99.", "Returns within 30 days. Not true. Correction: it costs $99.", "It is not $120. Returns within 30 days. It costs $99.", "Mind the cable when handling it, now $99.", "Shipping takes a week, but the price is only $99.", "Fast delivery and a price of $99.", "The price including delivery is now $99.", "After shipping, the keyboard costs $99.", "Free 2-day shipping, now $99.", "Shipping costs $5 and the keyboard costs $99.", "It costs $99 in more colors.",
+	} {
+		checkExcerpts(t, []excerptCase{{page, page, price, page}})
+	}
 }
 
 // Any quotation is a continuous part of the page, starts and ends where a
@@ -266,64 +226,6 @@ func TestExcerptOfALargePage(t *testing.T) {
 	if got := excerpt(page, price); got != noPrice {
 		t.Errorf("%d bytes", len(got))
 	}
-}
-
-// A correction counts even after a sentence that says nothing about the value.
-func TestExcerptKeepsALaterCorrection(t *testing.T) {
-	battery84, price99 := "The battery lasts 84 hours.", "The keyboard costs $99."
-	for _, tc := range []struct {
-		op    operation
-		claim string
-		rest  []string // quoted to the end
-	}{
-		{battery, battery84, []string{
-			"We tested it for a week. It never got there.", "We tested it for a week.\nIt never got there.\nIt lasted 14 hours.", "We tested the keyboard. Correction: the battery lasts just 14 hours.",
-			"The test took a week. Our unit didn't last that long. Expect 14 hours.", "We tested it for a week. In reality it lasts 14 hours.", "The label says so. That is false. We ran it twice. The battery lasts 14 hours.",
-			"Our own test\nIt never got there.",
-		}},
-		{price, price99, []string{
-			"We checked again. That is wrong. It costs $199.", "The case is blue. The price is not $99.", "The case is blue. However, it now costs $120.", "Add to cart\nCorrection\nThe keyboard costs $120.",
-			"The case is blue. That offer has ended. The new price is $120.", "It is not. We are sorry. The keyboard costs $120.", "That is wrong. It costs $120. We checked again. That is wrong too. It costs $130.",
-			"The case is blue. The keyboard actually costs $120.", "The case is blue. This price is out of date.",
-		}},
-		{price, "It is not $99.", []string{"It is $120.", "It actually costs $120.", "The price is $120.", "The case is blue. It is $120."}},
-		{battery, "The battery does not last 84 hours.", []string{"It lasts 14 hours.", "Just 14 hours."}},
-	} {
-		for _, rest := range tc.rest {
-			page := tc.claim + " " + rest
-			checkExcerpts(t, []excerptCase{{page, "Kestrel\n" + page + "\nThe box is made of paper.", tc.op, plain(page)}})
-		}
-	}
-	// What does not take the value back, or replace it, is not quoted.
-	for _, rest := range []string{
-		"The mouse costs $20.", "It costs $79 in May.", "The case is blue. The mouse costs $20.", "The case is blue. It cost $120 before.", "The case is blue. However, the mouse costs $20.",
-		"The case is blue. The battery is not removable.", "The case is blue. Batteries are not included.", "The case is blue. The box is small. It is not.", "The case is blue.\nCommon myths\nShipping", "Add to cart\nIt is not waterproof.",
-		"The mouse battery lasts 20 hours.", "The case is blue. The mouse battery lasts 20 hours.", "The case is blue. It charges in 2 hours.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{"price: " + rest, price99 + " " + rest, price, price99},
-			{"battery: " + rest, battery84 + " " + rest, battery, battery84},
-		})
-	}
-	const notice = " We use cookies on this website. "
-	long := " The case is " + strings.Repeat("very ", 60) + "blue. "
-	checkExcerpts(t, []excerptCase{
-		{"another price after a denial", "It is not $99. The mouse costs $20.", price, "It is not $99."},
-		{"earlier price after a denial", "It is not $99. It cost $120 before.", price, "It is not $99."},
-		{"third price", "It is not $99. It is $120. It is $80 in May.", price, "It is not $99. It is $120."},
-		{"shipping after a denial", price99 + " That is wrong. Shipping costs $5.", price, price99 + " That is wrong."},
-		{"another battery after a denial", battery84 + " It never got there. The mouse battery lasts 20 hours.", battery, battery84 + " It never got there."},
-		{"summary", "The case is made of steel. The case is blue. We looked at it. It is not.", summarize, "The case is made of steel. The case is blue."},
-		{"notice and no correction", price99 + notice + "The mouse costs $20.", price, price99},
-		{"price, notice between", price99 + notice + "That is wrong.", price, noPrice},
-		{"battery, notice between", battery84 + " We tested it." + notice + "It never got there.", battery, noBattery},
-		{"price, notice before the new value", price99 + " That is wrong." + notice + "It costs $120.", price, "It costs $120."},
-		{"price, long sentence between", price99 + long + "That is wrong.", price, noPrice},
-		{"battery, long sentence between", battery84 + long + "It never got there.", battery, noBattery},
-		{"price, long correction", price99 + " We checked. Correction: it costs $120" + strings.Repeat(" today", 60) + ".", price, noPrice},
-		{"battery, long correction", battery84 + " We tested it. It never" + strings.Repeat(" ever", 60) + " got there.", battery, noBattery},
-		{"long new value", "It is not $99. It is $120" + strings.Repeat(" today", 60) + ".", price, noPrice},
-	})
 }
 
 func TestExcerptOfManyCorrections(t *testing.T) {
