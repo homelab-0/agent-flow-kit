@@ -27,29 +27,58 @@ var (
 	language   = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
 )
 
-// Recorder captures the default PipeWire source with pw-record.
+// Recorder captures one microphone with pw-record. It asks pw-dump which one.
 type Recorder struct {
 	Path   string
 	binary *os.File
+	lister lister
 	limit  time.Duration
 }
 
-// FindRecorder pins pw-record without opening the microphone. Call Close
-// after the session, including when consent is declined.
+// FindRecorder pins pw-record and pw-dump without opening the microphone.
+// Call Close after the session, including when consent is declined.
 func FindRecorder() (Recorder, error) {
 	path, binary, err := pinCommand("pw-record")
 	if err != nil {
 		return Recorder{}, errors.New("pw-record not found. Voice needs PipeWire's recorder")
 	}
-	return Recorder{Path: path, binary: binary, limit: MaxDuration}, nil
+	l, err := findLister()
+	if err != nil {
+		binary.Close()
+		return Recorder{}, err
+	}
+	return Recorder{Path: path, binary: binary, lister: l, limit: MaxDuration}, nil
 }
 
-func (r Recorder) Close() { r.binary.Close() }
+func (r Recorder) Close() {
+	r.binary.Close()
+	r.lister.Close()
+}
 
-// Record opens the microphone until finish closes, the limit passes or ctx
-// ends. Cancellation discards the audio. The recorder has exited by the time
-// Record returns. The audio stays in memory. Started runs once, when the
-// first samples arrive.
+// ListerPath is the pinned pw-dump, to show beside Path before consent.
+func (r Recorder) ListerPath() string { return r.lister.path }
+
+// command prepares pw-record for this microphone and no other. It sets all
+// four properties, because without them the session manager may move the
+// stream to another source or a speaker, when it starts or later.
+// PIPEWIRE_NODE would name a target too, so it stays behind.
+func (r Recorder) command(in Input) *exec.Cmd {
+	cmd := exec.Command("/proc/self/fd/3", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--target", in.ID,
+		"--properties", "{ node.dont-fallback = true, node.dont-reconnect = true, node.dont-move = true, stream.capture.sink = false }", "-")
+	cmd.Args[0] = r.Path // pw-cat selects recording mode from argv[0].
+	cmd.ExtraFiles = []*os.File{r.binary}
+	cmd.Env = environment(pipewireEnv...)
+	cmd.Dir = "/"
+	return cmd
+}
+
+// Record opens the default microphone until finish closes, the limit passes
+// or ctx ends. It stays with the microphone that is the default at the start
+// and fails if there is no certain one. Cancellation, or a recorder that exits
+// by itself, discards the audio. A microphone lost while the recorder keeps
+// running can go unnoticed: Record then returns what came before. The recorder
+// has exited by the time Record returns. The audio stays in memory. Started
+// runs once, when the first samples arrive.
 func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started func()) (Audio, error) {
 	return r.RecordWithEarly(ctx, finish, started, nil)
 }
@@ -58,12 +87,18 @@ func (r Recorder) Record(ctx context.Context, finish <-chan struct{}, started fu
 // can also start transcribing before finish closes. On success pass the
 // returned Audio to Early.Finish. On failure no recognition is left running.
 func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, started func(), early *Early) (audio Audio, err error) {
+	defer func() {
+		if err != nil {
+			early.Cancel()
+		}
+	}()
 	rec, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	starting := time.AfterFunc(startLimit, func() { cancel(errNoAudio) })
 	defer starting.Stop()
 	// PipeWire may open the device before it delivers the first samples.
-	// Include startup and any final flush in the advertised wall-clock cap.
+	// Include the lookup, startup and any final flush in the advertised
+	// wall-clock cap.
 	limit := time.AfterFunc(r.limit, func() { cancel(errLimit) })
 	defer limit.Stop()
 	pcm := &capture{max: int(r.limit * bytesPerSec / time.Second)}
@@ -73,24 +108,27 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 	}
 	pcm.full = func() { cancel(errLimit) }
 
-	cmd := exec.Command("/proc/self/fd/3", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-")
-	cmd.Args[0] = r.Path // pw-cat selects recording mode from argv[0].
-	cmd.ExtraFiles = []*os.File{r.binary}
-	cmd.Env = environment("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE")
+	in, err := r.lister.defaultInput(rec)
+	switch {
+	case ctx.Err() != nil:
+		return Audio{}, ctx.Err()
+	case err != nil && rec.Err() != nil: // one of the timers above, not the caller
+		return Audio{}, errNoList
+	case err != nil:
+		return Audio{}, err
+	}
+	cmd := r.command(in)
 	cmd.Stdout = pcm
 	if early != nil && early.t != nil {
 		probe := &pauseDetector{capture: pcm, early: early, finish: finish}
 		cmd.Stdout = probe
 		defer func() {
-			if err != nil {
-				early.Cancel()
-			} else if probe.job != nil && (pcm.over || pcm.buf.Len()%2 != 0) {
+			if err == nil && probe.job != nil && (pcm.over || pcm.buf.Len()%2 != 0) {
 				// Record drops incomplete samples. Don't infer silence from one.
 				probe.job.stop()
 			}
 		}()
 	}
-	cmd.Dir = "/"
 	finished, err := procgroup.Run(rec, cmd, finish, 0)
 	switch {
 	case ctx.Err() != nil:
@@ -98,7 +136,7 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 	case context.Cause(rec) == errNoAudio || context.Cause(rec) == errLimit && pcm.buf.Len() == 0:
 		return Audio{}, errNoAudio
 	case !finished && context.Cause(rec) != errLimit:
-		return Audio{}, fmt.Errorf("pw-record stopped early (%s). Voice needs a microphone and a PipeWire version with pw-record --raw", outcome(err))
+		return Audio{}, fmt.Errorf("pw-record stopped early (%s). Check that the default microphone is still connected and that pw-record supports --raw", outcome(err))
 	}
 	return Audio{pcm: pcm.buf.Bytes()[:pcm.buf.Len()&^1]}, nil
 }

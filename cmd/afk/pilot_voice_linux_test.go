@@ -45,6 +45,11 @@ func voiceFixtureWithDenials(t testing.TB, denied string) (dir, model, wav strin
 	// Stand-ins only. The recorder reads no device.
 	write(dir+"/pw-record", "#!/bin/sh\necho $$ > "+dir+"/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexec sleep 60\n", 0o755)
 	write(dir+"/whisper-cli", "#!/bin/sh\n[ -f \"$2\" ] && [ \"$(cat \"$2\")\" = model ] || exit 43\ntouch "+dir+"/transcribed\nprintf ' Delete it.\\033[2J\\n yes\\n'\n", 0o755)
+	write(dir+"/pw-dump", `#!/bin/sh
+touch `+dir+`/listed
+echo '[{"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"headset","media.class":"Audio/Source"}}},
+ {"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},"metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"headset"}}]}]'
+`, 0o755)
 	// The system's own sound programs stay out of reach.
 	if err := voicetest.Deny(denied); err != nil {
 		t.Fatal(err)
@@ -56,7 +61,7 @@ func voiceFixtureWithDenials(t testing.TB, denied string) (dir, model, wav strin
 	})
 	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
 	// Nothing may run before every name is known to lead here.
-	if err := voicetest.Check(denied, dir+"/pw-record", dir+"/whisper-cli"); err != nil {
+	if err := voicetest.Check(denied, dir+"/pw-record", dir+"/pw-dump", dir+"/whisper-cli"); err != nil {
 		t.Fatal(err)
 	}
 	return dir, model, wav
@@ -179,6 +184,9 @@ func TestPilotVoiceFile(t *testing.T) {
 	if _, err := os.Stat(dir + "/recorder"); err == nil {
 		t.Error("file input opened the recorder")
 	}
+	if _, err := os.Stat(dir + "/listed"); err == nil {
+		t.Error("file input looked for microphones")
+	}
 	closed, err := os.CreateTemp(t.TempDir(), "closed")
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +262,7 @@ func TestPilotVoiceSession(t *testing.T) {
 	for _, tc := range []struct {
 		name, consent, finish, want string
 		recorded, transcribed       bool
+		fails                       bool
 	}{
 		{name: "finish", consent: "code", finish: "\n", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
 		{name: "swap", consent: "code", finish: "\n", want: "  Delete it.[2J yes\r\n", recorded: true, transcribed: true},
@@ -269,12 +278,14 @@ func TestPilotVoiceSession(t *testing.T) {
 		{name: "interrupt", consent: "code", finish: "\x03", want: "The recording was discarded.", recorded: true},
 		{name: "suspend", consent: "code", finish: "\x1a", want: "The recording was discarded.", recorded: true},
 		{name: "other input", consent: "code", finish: "stop\n", want: "The recording was discarded.", recorded: true},
+		{name: "speaker default", consent: "code", want: "no default microphone", fails: true},
+		{name: "unplugged", consent: "code", want: "stopped early", recorded: true, fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, model, _ := voiceFixture(t)
 			if tc.name == "swap" {
 				original := t.TempDir()
-				for _, name := range []string{"pw-record", "whisper-cli", "model.bin"} {
+				for _, name := range []string{"pw-record", "pw-dump", "whisper-cli", "model.bin"} {
 					if err := os.Rename(dir+"/"+name, original+"/"+name); err != nil {
 						t.Fatal(err)
 					}
@@ -296,6 +307,21 @@ func TestPilotVoiceSession(t *testing.T) {
 				// More than 30 seconds of samples at once. Nobody presses Enter.
 				body := "#!/bin/sh\necho $$ > " + dir + "/recorder\nexec tr '\\0' a </dev/zero\n"
 				if err := os.WriteFile(dir+"/pw-record", []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "unplugged" {
+				body := "#!/bin/sh\necho $$ > " + dir + "/recorder\nhead -c 32000 /dev/zero | tr '\\0' a\nexit 1\n"
+				if err := os.WriteFile(dir+"/pw-record", []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "speaker default" {
+				dump, err := os.ReadFile(dir + "/pw-dump")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dir+"/pw-dump", bytes.Replace(dump, []byte("Audio/Source"), []byte("Audio/Sink"), 1), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -369,9 +395,13 @@ func TestPilotVoiceSession(t *testing.T) {
 			if _, err := os.Stat(dir + "/recorder"); err == nil || strings.Contains(text, "MICROPHONE ON") {
 				t.Fatal("microphone opened before consent")
 			}
+			if _, err := os.Stat(dir + "/listed"); err == nil {
+				t.Fatal("looked for microphones before consent")
+			}
 			if tc.consent == "code" {
 				if tc.name == "swap" {
 					replace("pw-record")
+					replace("pw-dump")
 				}
 				_, code, _ := strings.Cut(text, "Type ")
 				send(code[:4] + "\n")
@@ -396,7 +426,7 @@ func TestPilotVoiceSession(t *testing.T) {
 				send(tc.consent)
 			}
 			until(tc.want)
-			if err := cmd.Wait(); err != nil {
+			if err := cmd.Wait(); (err != nil) != tc.fails {
 				t.Error(err, text)
 			}
 			if strings.Contains(text, "\x1b[2J") {
@@ -417,7 +447,7 @@ func TestPilotVoiceSession(t *testing.T) {
 			// Only the fixture's own files may remain.
 			left, _ := os.ReadDir(dir)
 			for _, f := range left {
-				if !strings.Contains(" model.bin in.wav pw-record whisper-cli recorder transcribed ", " "+f.Name()+" ") {
+				if !strings.Contains(" model.bin in.wav pw-record pw-dump whisper-cli listed recorder transcribed ", " "+f.Name()+" ") {
 					t.Error("left behind", f.Name())
 				}
 			}

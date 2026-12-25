@@ -169,7 +169,7 @@ func (s *talkSession) listen(ctx context.Context) (string, error) {
 	defer whisper.Close()
 	prompt, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	if !s.tty.confirm(prompt, fmt.Sprintf("%sOne CPU recording · up to 30 seconds · check the transcript before sending\nRecorder %q\nTranscriber %q\nModel %q\nRecognition may start during a pause. Audio stays with these local helpers.", scores.String(), recorder.Path, whisper.Path, whisper.Model), "record", "") {
+	if !s.tty.confirm(prompt, fmt.Sprintf("%sOne CPU recording · up to 30 seconds · check the transcript before sending\nMic finder %q\nRecorder %q\nTranscriber %q\nModel %q\nRecognition may start during a pause. Audio stays with these local helpers.", scores.String(), recorder.ListerPath(), recorder.Path, whisper.Path, whisper.Model), "record", "") {
 		return "", errors.New("microphone stayed off")
 	}
 	early := voice.NewEarly(ctx, whisper)
