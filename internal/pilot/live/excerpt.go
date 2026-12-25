@@ -45,9 +45,10 @@ const (
 	clueReplaces
 	cluePrice // has a value, of whatever kind
 	clueBattery
-	clueLabel // names a fee, an old price or the current one, without a value
-	clueOther // names a fee or an old price
-	clueFee   // is no more than the name of a fee or an old price
+	clueLabel     // names a fee, an old price or the current one, without a value
+	clueOther     // names a fee or an old price
+	clueFee       // is no more than the name of a fee or an old price
+	clueTakesBack // says that something else is not so
 )
 
 type pageText []pageSentence
@@ -201,6 +202,14 @@ func (s pageSubject) holds(lead string) bool {
 	return (len(last) == 2 || last[2] < 0) && !s.ends.MatchString(lead[last[1]:])
 }
 
+// Parts of the pattern for a sentence that takes back another one.
+const (
+	pageNot   = `(?:\b(?:not|never|cannot|none|neither|nor|hardly|no longer|nobody|no one|nothing)\b|n['’]t\b)`
+	pageLead  = `^\W*(?:(?:but|no|and|yet|well|so|actually|sadly|however|unfortunately|in (?:fact|reality|practice))\W+)*`
+	pageEnds  = `(?: (?:at all|either|really|now|yet|so|any ?more))?\W*$`
+	pageWrong = `(?:false|untrue|incorrect|wrong|misleading|mistaken|debunked|outdated|not (?:true|so))`
+)
+
 var (
 	// Words that take something back or limit it.
 	pageDenial = regexp.MustCompile(`(?i)\b(?:not|never|cannot|none|neither|nor|hardly|no longer)\b|n['’]t\b`)
@@ -215,6 +224,25 @@ var (
 	// Words for what was said before, and for falling short of it.
 	pageBack  = regexp.MustCompile(`(?i)\bit\b|^this (?:is|was|did|does|has|never)|\bthis\W*$`)
 	pageShort = regexp.MustCompile(`(?i)\b(?:that|there|so|last(?:s|ed)?|reach(?:es|ed)?|close|near)\b`)
+	// A sentence that only says that another is not so, whatever that is about.
+	pageTakesBack = regexp.MustCompile(`(?i)` +
+		// "Not true.", "That is wrong."
+		`^\W*(?:[\w'’-]+,? ){0,3}` + pageWrong + pageEnds +
+		// "The advice is dangerously wrong for most cables."
+		`|\b(?:is|are|was|were|be|been|proved|proven|turned out)(?: (?:not|also|all|just|still|now|quite|very|too|[\w-]+ly))* (?:` + pageWrong + `|an? (?:[\w-]+ )?(?:myth|hoax|rumou?r|lie))\b` +
+		// "None of it was ever true.", "The advice isn't correct."
+		`|` + pageNot + ` (?:[\w-]+ ){0,4}(?:true\b|(?:correct|right|accurate|the case)` + pageEnds + `)` +
+		// "It is not.", "They never did."
+		`|` + pageLead + `(?:it|this|that|they|these|those)(?: [a-z]+)?(?: (?:not|never(?: [a-z]+)?|no longer)|n['’]t)` + pageEnds +
+		// "Nobody should believe that claim."
+		`|` + pageNot + `.*\b(?:that|this|these|those)(?: [\w-]+)?` + pageEnds +
+		`|\b(?:nobody|no one|nothing)\b.*\b(?:it|them)` + pageEnds +
+		`|` + pageLead + `(?:that|this|these|those)\b.*\b(?:ended|expired)\b`)
+	// First words that stand for what the sentence before is about.
+	pagePronoun = regexp.MustCompile(`(?i)^(?:it|they|this|that|these|those|he|she)\b`)
+	pageWord    = regexp.MustCompile(`[\pL\d]{3,}`)
+	// Words that do not tell what a sentence is about.
+	pageCommonWord = regexp.MustCompile(`^(?:the|and|but|for|not|are|was|were|has|have|had|can|cannot|could|will|would|should|may|must|does|did|don|won|(?:is|are|was|were|has|have|had|could|would|should|does|did)n|you|your|our|its|his|her|she|they|their|them|this|that|these|those|there|with|without|from|into|than|then|when|which|who|what|while|all|any|one|some|more|most|very|also|only|just|been|being|about|after|before|never|other)$`)
 	// Words that set a value against an earlier one.
 	pageActual = regexp.MustCompile(`(?i)\b(?:actually|really|in (?:fact|reality|practice)|turn(?:s|ed) out)\b`)
 	// The start of a sentence whose value replaces an earlier one. A sentence with
@@ -390,6 +418,7 @@ func (s *pageSentence) is(clues pageClue) bool {
 			clueLabel:      other || label && pagePriceLabel.MatchString(s.text),
 			clueOther:      other,
 			clueFee:        fee,
+			clueTakesBack:  pageTakesBack.MatchString(s.text),
 		} {
 			if found {
 				s.clues |= clue
@@ -419,6 +448,10 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 	from, to = i, i
 	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].is(clueNotice) && rows[from].leansOn(&rows[from-1], op); from-- {
 		size += len(rows[from-1].text)
+	}
+	// "That is not true." right after a notice: what it is about cannot be quoted.
+	if !fact && from > 0 && rows[from-1].is(clueNotice) && rows[from].is(clueTakesBack) {
+		return 0, 0, false
 	}
 	if op == price && rows[from:i+1].quotable() {
 		if to, ok = rows.prices(from, i); !ok {
@@ -597,7 +630,7 @@ func (rows pageText) continues(i int, op operation) bool {
 // may too, although no quotation can then have both. Without one it returns i.
 func (rows pageText) correction(claim, i int, denied, jumped bool, op operation) (to int, value bool) {
 	if op != price && op != battery {
-		return i, false
+		return rows.retraction(claim, i, jumped), false
 	}
 	others, heading := 0, false
 	for to = i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
@@ -617,6 +650,45 @@ func (rows pageText) correction(claim, i int, denied, jumped bool, op operation)
 		heading = !next.complete && next.words < 4
 	}
 	return i, false
+}
+
+// retraction is correction for a statement without a value. After the first one
+// only a sentence that is no more than a retraction counts, since others are
+// likely to be about something new.
+func (rows pageText) retraction(claim, i int, jumped bool) int {
+	// "The cable is made of copper. It is safe to touch.": both are about the cable.
+	subject := claim
+	if claim > 0 && pagePronoun.MatchString(rows[claim].text) {
+		subject--
+	}
+	others, heading := 0, false
+	for to := i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
+		next := &rows[to]
+		if next.is(clueNotice) {
+			continue
+		}
+		if next.is(clueTakesBack | clueCorrection) {
+			return to
+		}
+		if !jumped && next.is(clueDenial) && (!heading && next.is(clueIsNot|clueBack|clueContrast) ||
+			next.shares(&rows[claim]) || next.shares(&rows[subject])) {
+			return to
+		}
+		others++
+		// On a page without full stops, a longer line is a sentence.
+		heading = !next.complete && (next.words < 4 || rows[claim].complete)
+	}
+	return i
+}
+
+// shares reports whether two sentences have a word in common that may tell what
+// they are about.
+func (s *pageSentence) shares(other *pageSentence) bool {
+	words := map[string]bool{}
+	for _, word := range pageWord.FindAllString(strings.ToLower(other.text), -1) {
+		words[word] = !pageCommonWord.MatchString(word)
+	}
+	return slices.ContainsFunc(pageWord.FindAllString(strings.ToLower(s.text), -1), func(word string) bool { return words[word] })
 }
 
 // replaces reports whether the value in a sentence is for the same thing as the

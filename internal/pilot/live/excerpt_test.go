@@ -42,6 +42,7 @@ func TestExcerptQuotesOnlyThePage(t *testing.T) {
 		want       string
 	}{
 		{"empty", "", summarize, none},
+		{"two statements and a qualification", "The first full sentence here. But that is not really true. The third full sentence here.", summarize, "The page says “The first full sentence here. But that is not really true.”"},
 		{"two statements", "Menu\nThe first full sentence here. The second full sentence here. A third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
 		{"two lines", "The first full sentence here.\nThe second full sentence here.\nA third full sentence here.", summarize, "The page says “The first full sentence here. The second full sentence here.”"},
 		{"one answer", "It costs $99 today. It cost $120 before.", price, "The page says “It costs $99 today.”"},
@@ -93,7 +94,7 @@ func TestExcerptKeepsARetraction(t *testing.T) {
 		{"denial at the end", "This cable is safe to touch. It is not.", summarize, "This cable is safe to touch. It is not."},
 		{"denial on a new line", "This cable is safe to touch.\nIt is not.\nAlways wear gloves when handling it.", summarize, "This cable is safe to touch. It is not. Always wear gloves when handling it."},
 		{"denial without a full stop", "This cable is safe to touch\nIt isn't\nGloves", summarize, "This cable is safe to touch It isn't"},
-		{"denial of the second statement", "The cable is made of copper. It is safe to touch. Nobody should believe that. That is not true.", summarize, "The cable is made of copper. It is safe to touch."},
+		{"denial of the second statement", "The cable is made of copper. It is safe to touch. Nobody should believe that. That is not true.", summarize, "The cable is made of copper. It is safe to touch. Nobody should believe that. That is not true."},
 		{"denial after the second statement", "The cable is made of copper. It is safe to touch. That is not true at all.", summarize, "The cable is made of copper. It is safe to touch. That is not true at all."},
 		{"battery", "The battery lasts 84 hours. That is false.", battery, "The battery lasts 84 hours. That is false."},
 		{"battery in two steps", "The battery lasts 84 hours. Think again. Our unit didn't last a day.", battery, "The battery lasts 84 hours. Think again. Our unit didn't last a day."},
@@ -107,6 +108,64 @@ func TestExcerptKeepsARetraction(t *testing.T) {
 		{"short denial above", "Is it safe to touch the cable? We tried.\nNever.\nTouch it with gloves only.", summarize, "Is it safe to touch the cable? We tried. Never. Touch it with gloves only."},
 		{"label after", "The battery lasts 84 hours.\nNot included\nCharger", battery, "The battery lasts 84 hours."},
 		{"unrelated denial before", "The case is small. It is not waterproof. The battery lasts 84 hours.", battery, "The battery lasts 84 hours."},
+	})
+}
+
+// A summary keeps a retraction with one sentence before it, after its first or
+// its second statement and on any line.
+func TestExcerptKeepsALaterRetraction(t *testing.T) {
+	const end = "The box is made of paper."
+	for _, claim := range []string{"This cable is safe to touch.", "The cable is made of copper. It is safe to touch.", "The cable is made of copper.\nIt is safe to touch."} {
+		for _, bridge := range []string{"We checked the facts.", "Nobody should believe that.", "Experts tested one for a week.", "Le café était fermé.", "We checked."} {
+			for _, denial := range []string{
+				"That is not true.", "It is not.", "It isn’t!\n", "Not true at all.", "This claim is false.", "None of that was ever accurate.", "The advice is dangerously wrong for most people.", "That story is a common hoax.", "Do not believe this.",
+				"Correction: it is live.", "We were wrong.", "However, that offer has ended.", "It does not protect anyone.", "They never did.", "The cable is not safe to touch.", "Completely false.", "The label isn’t correct.", "Nobody can trust it.",
+			} {
+				for _, space := range []string{" ", "\n"} {
+					page := strings.Join([]string{claim, bridge, denial}, space)
+					want := strings.Join(strings.Fields(page), " ")
+					checkExcerpts(t, []excerptCase{{page, page + "\nMenu", summarize, want}})
+				}
+			}
+		}
+	}
+	for _, denial := range []string{"Nobody should believe that.", "We were wrong.", "Correction: it is live."} {
+		page := "The cable is made of copper. It is safe to touch. " + denial
+		checkExcerpts(t, []excerptCase{{"right after: " + denial, page + " " + end, summarize, page}})
+	}
+	const claim, two, notice = "This cable is safe to touch. ", "The case is made of steel. The case is blue.", "We use cookies on this website. "
+	bridge := "We" + strings.Repeat(" a", 148) + "a. "              // 300 bytes and a space
+	denial := "That is not true" + strings.Repeat(" a", 126) + "aa" // 270 bytes
+	checkExcerpts(t, []excerptCase{
+		{"retracted twice", claim + "We asked them. That is false. We asked again. That is wrong too. " + end, summarize, claim + "We asked them. That is false. We asked again. That is wrong too."},
+		{"new topic after a retraction", claim + "We checked the facts. That is false. The mouse is small. It does not need a battery.", summarize, claim + "We checked the facts. That is false."},
+		{"subject of the first statement", "The cable is made of copper. It is safe to touch. We checked the facts. The cable is not meant for children. " + end, summarize, "The cable is made of copper. It is safe to touch. We checked the facts. The cable is not meant for children."},
+		{"heading between", "This cable is safe to touch.\nOur own test\nIt is not.\nMenu", summarize, claim + "Our own test It is not."},
+		{"no full stops", "This cable is safe to touch\nWe tested it for a week\nIt does not hold up\nMenu", summarize, "This cable is safe to touch We tested it for a week It does not hold up"},
+		{"601 bytes", claim + bridge + denial + ".", summarize, claim + bridge + denial + "."},
+		{"602 bytes", claim + bridge + denial + "a.", summarize, bridge + denial + "a."},
+		{"retraction too long", "The cable is made of copper. It is safe to touch. We checked the facts. That is not true" + strings.Repeat(" today", 60) + ".", summarize, "The cable is made of copper."},
+		{"notice between", claim + notice + "That is not true.", summarize, noPassage},
+		{"sentence and notice between", claim + "We checked the facts. " + notice + "That is not true.", summarize, noPassage},
+	})
+	// What is about something else does not make a summary longer.
+	for _, rest := range []string{
+		"The mouse weighs 100 grams.", "The mouse weighs 100 grams. The river is long.", "The mouse weighs 100 grams. The battery is not included.", "The mouse weighs 100 grams. Shipping is not free.", "The war began in 1939. It ended in 1945.", "We went north for a day. The wrong turn leads south.",
+		"The mouse is small. The river is long. That is not true.", "\nShipping\nIt is not free to all regions.", "\nMore stories from this site\nIt is not known why the river rose.", "The mouse comes with a cable. The river does not end with a lake.",
+	} {
+		checkExcerpts(t, []excerptCase{{rest, two + " " + rest, summarize, two}})
+	}
+}
+
+// The expected text here does not depend on the package's own clean-up.
+func TestExcerptCleansUpText(t *testing.T) {
+	checkExcerpts(t, []excerptCase{
+		{"lines and tabs", "The  battery \t lasts\r\n84\u2009hours\u00a0here.\r\n", battery, "The battery lasts 84 hours here."},
+		{"hidden characters", "Kestrel\u200b\n$\u202e99\n.\x0099\x1b", price, "Kestrel $99 .99"},
+		{"price and units", "Basic\n$9\n/month\r\n\r\n$90\n/year\nStart now", price, "Basic $9 /month $90 /year"},
+		{"thousands", "$1\n299.00\nStart now", price, "$1 299.00"},
+		{"accents and wide spaces", "Le cafe\u0301 “Été”\u3000est ouvert.\u2028Il est très\u00adgrand ici.", summarize, "Le cafe\u0301 “Été” est ouvert. Il est trèsgrand ici."},
+		{"bytes that are not text", "The first full\xff sentence here.", summarize, "The first full\ufffd sentence here."},
 	})
 }
 
@@ -252,6 +311,7 @@ func TestExcerptFeeOrOldPriceIsNotThePrice(t *testing.T) {
 		})
 	}
 	checkExcerpts(t, []excerptCase{
+		{"range of old prices", "Was $120 to $150.", price, noPrice},
 		{"no fee named", "Returns within 30 days. It costs $99.", price, "It costs $99."},
 		{"new sentence", "Shipping costs $5. Now $99.", price, "Now $99."},
 	})
@@ -390,12 +450,17 @@ func TestExcerptQuotesAreContinuousAndBounded(t *testing.T) {
 	}
 }
 
-// Every sentence depends on the next, which must not make a large page slow or
-// put more than a passage in the answer.
+// Every sentence depends on the next, so a large page has no passage that is
+// short enough. This checks the answer and not how long it takes.
 func TestExcerptOfALargePage(t *testing.T) {
 	page := strings.Repeat("But that is not true of $99 today. ", 1000)
 	if got := excerpt(page, price); got != noPrice {
 		t.Errorf("%d bytes", len(got))
+	}
+	for _, part := range []string{"But that is not true of $99 today. ", "We checked the facts. That is not true. "} {
+		if got := excerpt(strings.Repeat(part, 200), summarize); got != noPassage {
+			t.Errorf("%q: %d bytes", part, len(got))
+		}
 	}
 }
 
@@ -444,7 +509,7 @@ func TestExcerptKeepsALaterCorrection(t *testing.T) {
 		{"third price", "It is not $99. It is $120. It is $80 in May.", price, "It is not $99. It is $120."},
 		{"shipping after a denial", price99 + " That is wrong. Shipping costs $5.", price, price99 + " That is wrong."},
 		{"another battery after a denial", battery84 + " It never got there. The mouse battery lasts 20 hours.", battery, battery84 + " It never got there."},
-		{"summary", "The case is made of steel. The case is blue. We looked at it. It is not.", summarize, "The case is made of steel. The case is blue."},
+		{"summary", "The case is made of steel. The case is blue. We looked at it. It is not.", summarize, "The case is made of steel. The case is blue. We looked at it. It is not."},
 		{"notice and no correction", price99 + notice + "The mouse costs $20.", price, price99},
 		{"price, notice between", price99 + notice + "That is wrong.", price, noPrice},
 		{"battery, notice between", battery84 + " We tested it." + notice + "It never got there.", battery, noBattery},
@@ -458,11 +523,27 @@ func TestExcerptKeepsALaterCorrection(t *testing.T) {
 }
 
 func TestExcerptOfManyCorrections(t *testing.T) {
-	for _, part := range []string{"It is not $9. It is $8. ", "Not \xff\xfeso.\n$9.\n", "It is $9. We saw. It is not. ", "It is not $9 " + strings.Repeat("today ", 1000) + ". "} {
-		if got := excerpt(strings.Repeat(part, 1+3000/len(part)), price); len(got) > 601+len("The page says “”") {
-			t.Errorf("%.30q: %d bytes", part, len(got))
+	for _, tc := range []struct{ part, want string }{
+		{"It is not $9. It is $8. ", strings.Repeat("It is not $9. It is $8. ", 24) + "It is not $9. It is $8."}, // 599 bytes
+		{"Not \xff\xfeso.\n$9.\n", noPrice},
+		{"It is $9. We saw. It is not. ", noPrice},
+		{"It is not $9 " + strings.Repeat("today ", 1000) + ". ", noPrice},
+	} {
+		got := excerpt(strings.Repeat(tc.part, 1+3000/len(tc.part)), price)
+		if len(got) > 601+len("The page says “”") {
+			t.Errorf("%.30q: %d bytes", tc.part, len(got))
+		}
+		want := tc.want
+		if want != noPrice {
+			want = "The page says “" + want + "”"
+		}
+		if got != want {
+			t.Errorf("%.30q: %q, want %q", tc.part, got, want)
 		}
 	}
+	// The last of four new values is taken back too.
+	four := "It is not $9. It is $8. That is wrong. It is $7. That is wrong. It is $6. That is wrong. It is $5. That is wrong."
+	checkExcerpts(t, []excerptCase{{"fourth value taken back", four, price, four}})
 }
 
 // More layouts for each rule about labels, cents and conditions.
