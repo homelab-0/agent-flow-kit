@@ -131,7 +131,8 @@ type message struct {
 	View  View `json:"view"`
 	Ask   int  `json:"ask"`
 	Whole bool `json:"whole"` // the approval can be allowed
-	// Order repeats an approval with right-to-left letters, see storedOrder.
+	// Order repeats an approval that has right-to-left letters or blanks that
+	// can go unnoticed, see storedOrder.
 	Order string `json:"order"`
 
 	// sending is called just before the write. Afterwards would be too late:
@@ -221,29 +222,36 @@ var rightToLeft = &unicode.RangeTable{
 
 // storedOrder writes a cleaned approval in ASCII, which is always laid out in
 // the order it is stored: "1 \u05d0" and "\u05d0 1" can look the same, but their
-// codes can't. It is empty for text that has no right-to-left letters.
+// codes can't. It is empty for text that has no right-to-left letters, no space
+// that gets a code and no line break at either end.
 //
 // Codes typed out in the text have a doubled backslash by now, so they differ
 // from these. A line break also gets a code, to tell it from a wrapped line.
-// So does each space at either end, after a line break or after another space:
-// a wrap can hide any number of them.
+// So does each space at either end or next to a line break or another space: a
+// wrap can hide any number of them, even one before a code. Only a single space
+// between words is written as it is.
 func storedOrder(shown string) string {
-	if !strings.ContainsFunc(shown, func(r rune) bool { return unicode.Is(rightToLeft, r) }) {
-		return ""
-	}
+	blank := func(i int) bool { return i < 0 || i == len(shown) || shown[i] == ' ' || shown[i] == '\n' }
+	needed := false
 	var out strings.Builder
 	for i, r := range shown {
 		switch {
 		case r == '\n':
+			needed = needed || i == 0 || i == len(shown)-1
 			out.WriteString("\\n\n")
-		case r == ' ' && (i == 0 || i == len(shown)-1 || shown[i-1] == ' ' || shown[i-1] == '\n'):
+		case r == ' ' && (blank(i-1) || blank(i+1)):
+			needed = true
 			out.WriteString(`\x20`)
 		case r < utf8.RuneSelf:
 			out.WriteRune(r)
 		default:
+			needed = needed || unicode.Is(rightToLeft, r)
 			q := strconv.QuoteRuneToASCII(r)
 			out.WriteString(q[1 : len(q)-1])
 		}
+	}
+	if !needed {
+		return ""
 	}
 	return out.String()
 }
