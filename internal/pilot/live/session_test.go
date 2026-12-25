@@ -2,12 +2,14 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"
 	gate "github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
@@ -238,6 +240,46 @@ func TestStopDiscardsTheNextFinal(t *testing.T) {
 				s.listen("Search for mice")
 				s.expect(t, "search mice", "mice")
 			})
+		})
+	}
+}
+
+// Opening Google is tried once. A failure is neither quoted nor called a success.
+func TestFailedHomeIsNotRepeated(t *testing.T) {
+	for _, err := range []error{browser.ErrHandoff, browser.ErrUnverified, context.Canceled, errors.New("private data")} {
+		synctest.Test(t, func(t *testing.T) {
+			s := collect(t)
+			s.act = func(context.Context, string) ([]string, error) { return nil, err }
+			if v := s.listen("Open Google"); v.State != "Listening" || v.Detail == "" || strings.Contains(v.Detail, "is open") || strings.Contains(v.Detail, "private") {
+				t.Errorf("%v: %+v", err, v)
+			}
+			s.expect(t, "home", "")
+		})
+	}
+}
+
+// Permission can end while a sound holds an approved search. The noise lets the
+// search go on, but the check is asked again before the browser is called.
+func TestPermissionEndsDuringASound(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var refusal error
+			s := collectFrom(t, gate.WithCheck(t.Context(), func() error { return refusal }))
+			approved := make(chan bool)
+			s.answer = func(context.Context, string) bool { return <-approved }
+			s.listen("Search for lamps")
+			s.Onset()
+			approved <- true
+			s.expect(t, "", "lamps")
+			want := "search lamps"
+			if refused {
+				refusal, want = errors.New("private data"), ""
+			}
+			s.Final("")
+			if v := s.settled(); v.State != "Listening" || strings.Contains(v.Detail, "I found") == refused || strings.Contains(v.Detail, "private") {
+				t.Errorf("%v: %+v", refused, v)
+			}
+			s.expect(t, want, "")
 		})
 	}
 }
