@@ -294,6 +294,7 @@ func pilotReviewWith(parent *core.Core, task string, run pilotRunner) pilot.Revi
 	// review and the fresh launch decision must rank eligible routes
 	// without a metered model crowding out an available plan.
 	c := parent.In(parent.Cwd)
+	c.NoVendorUsage = true
 	c.Getenv = func(name string) string {
 		if name == "AFK_ROUTER_ALLOW_METERED_API" {
 			return "off"

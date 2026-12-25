@@ -225,3 +225,17 @@ func TestTheCheckoutsUncommittedModeCapsAWorktreeRun(t *testing.T) {
 		t.Fatalf("notes %q", notes)
 	}
 }
+
+func TestPilotDisablesVendorTokenLookupInChild(t *testing.T) {
+	c := &Core{Home: t.TempDir()}
+	writeFile(t, filepath.Join(c.Home, ".config", "afk", "config.toml"), "version = 1\n[harness.claude]\nvendor_usage = true\n")
+	s, err := c.LoadSettings("")
+	if err != nil || !s.VendorUsage["claude"] {
+		t.Fatalf("missing test opt-in: %v", err)
+	}
+	c.NoVendorUsage = true
+	s, err = c.In(t.TempDir()).LoadSettings("")
+	if err != nil || len(s.VendorUsage) != 0 {
+		t.Fatal("Pilot inherited a credential-based usage check", err)
+	}
+}

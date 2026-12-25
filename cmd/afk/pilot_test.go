@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/desktop"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -414,5 +415,50 @@ func TestPilotInspectPicker(t *testing.T) {
 	var out strings.Builder
 	if err := inspectPilot(t.Context(), nil, &out, discover); err != nil || !strings.Contains(out.String(), "No visible windows") || !strings.Contains(out.String(), "advertised") {
 		t.Fatal(out.String(), err)
+	}
+}
+
+func TestPilotReviewLeavesOutVendorUsage(t *testing.T) {
+	rig, parent := newStubCore(t)
+	parent.CodexLogin = func(context.Context) string { return "chatgpt" }
+	if err := os.MkdirAll(filepath.Join(parent.Home, ".config", "afk"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, parent.Home, "[harness.claude]\nvendor_usage = true\n[harness.grok]\nvendor_usage = true\n")
+	optedIn := func(c *core.Core) int {
+		t.Helper()
+		s, err := c.LoadSettings(c.Cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(s.VendorUsage)
+	}
+	if optedIn(parent) != 2 {
+		t.Fatal("missing test opt-in")
+	}
+	var reviewed *core.Core
+	run := func(_ context.Context, c *core.Core, _ engine.RouteFlags, _ string, _ engine.Route) (string, error) {
+		reviewed = c
+		return "done", nil
+	}
+	offer, err := pilotReviewWith(parent, "", run)(t.Context(), "Explain the test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := offer.Run(t.Context()); err != nil || reviewed == nil {
+		t.Fatal("review did not reach the runner", err)
+	}
+	// Review and launch both work in a scratch folder made with In.
+	if n := optedIn(reviewed); n != 0 {
+		t.Errorf("the review kept %d vendor lookups", n)
+	}
+	if n := optedIn(reviewed.In(t.TempDir())); n != 0 {
+		t.Errorf("the review's scratch folder kept %d vendor lookups", n)
+	}
+	if optedIn(parent) != 2 || optedIn(parent.In(t.TempDir())) != 2 {
+		t.Error("the review changed the parent's settings")
+	}
+	if len(rig.ran) != 0 {
+		t.Error("the review started a CLI", rig.ran)
 	}
 }
