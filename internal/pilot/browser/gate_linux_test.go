@@ -59,6 +59,14 @@ func TestDocumentGate(t *testing.T) {
 	}
 	b.grant(t.Context(), anywhere)
 	check("new permit", "S", "main", "GET", site, allow)
+	// A redirect has the loader ID of the navigation that it continues. The next
+	// permit must not take an older one for its own.
+	check("new permit", "S", "main", "GET", site, allow)
+	permit = b.grant(t.Context(), anywhere)
+	check("new permit", "S", "main", "GET", site, refuse)
+	if refused, loader := b.outcome(permit); !refused || loader != "" {
+		t.Errorf("after an older navigation: %v %q", refused, loader)
+	}
 	b.replace(nil)
 	check("permit over", "S", "main", "GET", site, refuse)
 }
