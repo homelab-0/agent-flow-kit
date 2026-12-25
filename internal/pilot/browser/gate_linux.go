@@ -44,14 +44,19 @@ type Browser struct {
 	target  string // the page, and also the ID of its main frame
 	session string
 	permit  *permit
+	older   string // the last document allowed under a permit that has ended
+
+	turn chan struct{} // holds one entry while an action runs
+	page page          // used only by that action
 }
 
-// permit lets one action load documents in the main frame. Without one, nothing
-// may navigate the page.
+// permit lets one action, or the person after a handoff, load documents in the
+// main frame. Without one, nothing may navigate the page.
 type permit struct {
 	ctx      context.Context // ends with the permit
 	end      context.CancelFunc
 	allow    func(*url.URL) bool
+	handoff  bool           // for the person, who may also send forms
 	releases sync.WaitGroup // allowed documents whose release is not yet written or dropped
 	refused  bool           // see outcome
 	loader   string         // the last document allowed, whether or not its release was written
@@ -208,16 +213,18 @@ func (b *Browser) event(m message) {
 // permit whose context has ended stays in place until replaced, and still counts it.
 func (b *Browser) permits(main bool, loader, method, raw string) bool {
 	u, err := url.Parse(raw)
-	ok := err == nil && method == "GET" && b.scope.site(u)
+	ok := err == nil && b.scope.site(u)
 	if !main {
-		return ok
+		return ok && method == "GET"
 	}
 	p := b.permit
 	if p == nil {
 		return false
 	}
-	// Without a loader ID, outcome could not report the document.
-	if p.ctx.Err() != nil || !ok || loader == "" || !p.allow(u) {
+	ok = ok && (method == "GET" || method == "POST" && p.handoff)
+	// Without a loader ID, outcome could not report the document. An older one is
+	// a redirect of a navigation that an earlier permit let through.
+	if p.ctx.Err() != nil || !ok || loader == "" || loader == b.older || !p.allow(u) {
 		p.refused = true
 		return false
 	}
@@ -272,14 +279,28 @@ func (b *Browser) grant(ctx context.Context, allow func(*url.URL) bool) *permit 
 // can still be written, however long it was held or stuck in line. Those that
 // were already written stand. Do not call it with mu held.
 func (b *Browser) replace(p *permit) {
+	b.replaceIf(p, func(*permit) bool { return true })
+}
+
+// replaceIf is replace if ok accepts the current permit, which can be nil. Otherwise
+// it changes nothing and returns false. It calls ok with mu held.
+func (b *Browser) replaceIf(p *permit, ok func(old *permit) bool) bool {
 	b.mu.Lock()
 	old := b.permit
+	if !ok(old) {
+		b.mu.Unlock()
+		return false
+	}
 	b.permit = p
+	if old != nil && old.loader != "" {
+		b.older = old.loader
+	}
 	b.mu.Unlock()
 	if old != nil {
 		old.end()
 		old.releases.Wait()
 	}
+	return true
 }
 
 // outcome reports whether a document for the main frame was refused under this

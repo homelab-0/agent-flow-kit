@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -46,7 +49,7 @@ func driver(t *testing.T, r, w *os.File) *Browser {
 	life.in.Close()
 	exited := make(chan struct{})
 	b := &Browser{scope: scope{at(t, "http://127.0.0.1:1/")}, desk: fakeDesk{make(chan string, 8)}, app: "app", dir: dir, cmd: cmd,
-		exited: exited, ready: make(chan struct{}), target: "main", session: "S"}
+		exited: exited, ready: make(chan struct{}), turn: make(chan struct{}, 1), target: "main", session: "S"}
 	go func() { _ = cmd.Wait(); close(exited) }()
 	b.conn = newConn(r, w, b.event)
 	t.Cleanup(func() {
@@ -68,6 +71,106 @@ func piped(t *testing.T) (*Browser, *peer) {
 	t.Helper()
 	p := openPipes(t)
 	return driver(t, p.r, p.w), &peer{bufio.NewReader(p.in), p.out}
+}
+
+// chromium is a peer that answers by itself, as a browser with one page would. A
+// document that is released replaces the page. mu guards the fields below it.
+type chromium struct {
+	*peer
+	mu    sync.Mutex
+	doc   document
+	state state
+	token string // of the page.js in doc
+	got   []string
+}
+
+// Answers that a test can give in place of the usual one.
+const (
+	silent   = "none"
+	refusal  = `"error":{"message":"private"}`
+	accepted = `"result":{}`
+)
+
+// fake returns a browser that shows the document "L". answer comes first, with p.mu
+// held, and leaves a command to the usual answer by returning nothing.
+func fake(t *testing.T, answer func(p *chromium, command string) string) (*Browser, *chromium) {
+	t.Helper()
+	b, end := piped(t)
+	p := &chromium{peer: end, doc: document{ID: "main", Loader: "L", URL: site},
+		state: state{Ready: "complete", URL: site, Type: "text/html", Status: 200}}
+	go func() {
+		for {
+			data, err := p.in.ReadBytes(0)
+			if err != nil {
+				return
+			}
+			var f frame
+			_ = json.Unmarshal(data[:len(data)-1], &f)
+			p.mu.Lock()
+			command := decision(f)
+			p.got = append(p.got, command)
+			body := ""
+			if answer != nil {
+				body = answer(p, command)
+			}
+			if body == "" {
+				body = p.answer(f, command)
+			}
+			p.mu.Unlock()
+			if body != silent {
+				_, _ = fmt.Fprintf(p.out, "{\"id\":%d,%s}\x00", f.ID, body)
+			}
+		}
+	}()
+	return b, p
+}
+
+// patient cancels an action that is still not done after 15 commands. One look at a
+// page takes at most 7.
+func patient(cancel func(), answer func(*chromium, string) string) func(*chromium, string) string {
+	n := 0
+	return func(p *chromium, command string) string {
+		if n++; n == 15 {
+			cancel()
+		}
+		if answer == nil {
+			return ""
+		}
+		return answer(p, command)
+	}
+}
+
+func (p *chromium) answer(f frame, command string) string {
+	encode := func(v any) string { data, _ := json.Marshal(v); return string(data) }
+	if id, ok := strings.CutPrefix(command, "continueRequest "); ok {
+		p.doc.Loader, p.token = "loader "+id, ""
+	}
+	switch f.Method {
+	case "Page.getFrameTree":
+		return fmt.Sprintf(`"result":{"frameTree":{"frame":{"id":%q,"loaderId":%q,"url":%q,"unreachableUrl":%q}}}`,
+			p.doc.ID, p.doc.Loader, p.doc.URL, p.doc.Unreachable)
+	case "Page.createIsolatedWorld":
+		return `"result":{"executionContextId":7}`
+	case "Runtime.evaluate":
+		var q struct{ Expression string }
+		_ = json.Unmarshal(f.Params, &q)
+		if rest, ok := strings.CutPrefix(q.Expression, "("+pageScript+")("); ok {
+			p.token = strings.Trim(rest, `")`)
+			return `"result":{"result":{"value":true}}`
+		}
+		if p.token == "" || !strings.Contains(q.Expression, p.token) {
+			return `"result":{"result":{},"exceptionDetails":{"exception":{}}}`
+		}
+		return `"result":{"result":{"value":` + encode(p.state) + `}}`
+	}
+	return accepted
+}
+
+// commands returns what the browser was sent so far.
+func (p *chromium) commands() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.got)
 }
 
 func eventually(t *testing.T, ok func() bool) {
