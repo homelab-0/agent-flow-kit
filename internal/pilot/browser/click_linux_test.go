@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
@@ -277,6 +278,21 @@ func TestLetGoForgetsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestClickNeedsCursorOnTarget(t *testing.T) {
+	b, s := clickable(t, func(_ *surface, did string) string {
+		if did == "at" {
+			return `"result":{"result":{"value":{"x":90,"y":20}}}`
+		}
+		return ""
+	})
+	if _, err := s.try(t.Context(), t, b, search); !errors.Is(err, ErrUnverified) {
+		t.Error(err)
+	}
+	if got := strings.Join(s.log(), " "); strings.Contains(got, "mouse") {
+		t.Errorf("sent %q", got)
+	}
+}
+
 // Speech that starts while the button is down never leaves it there. A result is let
 // go off target. The field gets its click, and that does not wait for the hold.
 func TestHoldBetweenPressAndRelease(t *testing.T) {
@@ -300,6 +316,320 @@ func TestHoldBetweenPressAndRelease(t *testing.T) {
 			same(t, after, letGo, "disarm", stop)
 			if !errors.Is(err, ErrUnverified) || s.releases != 0 {
 				t.Errorf("%v, %d releases", err, s.releases)
+			}
+		})
+	}
+}
+
+// Everything is checked again after a hold, because the page had time to change.
+func TestHoldBeforeThePress(t *testing.T) {
+	ctx, hold := turn.New(t.Context())
+	arms := 0
+	b, s := clickable(t, func(s *surface, did string) string {
+		if did == "arm" {
+			if arms++; arms == 3 { // the last check before the press
+				hold.Set(true)
+				time.AfterFunc(20*time.Millisecond, func() {
+					s.mu.Lock()
+					s.target.Y = 50
+					s.mu.Unlock()
+					hold.Set(false)
+				})
+			}
+		}
+		return ""
+	})
+	if after, err := s.try(ctx, t, b, result); !errors.Is(err, ErrStale) || after != nil || arms != 4 {
+		t.Errorf("%v after %d checks, then %q", err, arms, after)
+	}
+}
+
+type hiding struct {
+	fakeDesk
+	seen *int
+	from int
+}
+
+func (d hiding) find(context.Context, string) (window, bool, error) {
+	*d.seen++
+	return window{visible: *d.seen < d.from}, true, nil
+}
+
+// Nothing is pressed unless the target is there, in place, uncovered and in a
+// visible window, at every look.
+func TestClickNeedsItsTarget(t *testing.T) {
+	const never = 99
+	for _, c := range []struct {
+		name   string
+		want   error
+		hidden int // the look at the window that finds it hidden
+		change func(s *surface, did string, looks int) string
+	}{
+		{"moved once", nil, never, func(s *surface, did string, looks int) string {
+			if did == "cursor" && looks == 1 {
+				s.target.X = 10.5
+			}
+			return ""
+		}},
+		{"covered", ErrHandoff, never, func(s *surface, _ string, _ int) string { s.target.Clear = false; return "" }},
+		{"covered on hover", ErrHandoff, never, func(s *surface, did string, _ int) string {
+			s.target.Clear = s.target.Clear && !strings.HasPrefix(did, "mouseMoved")
+			return ""
+		}},
+		{"moving", ErrStale, never, func(s *surface, did string, _ int) string {
+			if did == "cursor" {
+				s.target.X += 5
+			}
+			return ""
+		}},
+		{"moved on hover", ErrStale, never, func(s *surface, did string, _ int) string {
+			if strings.HasPrefix(did, "mouseMoved") {
+				s.target.Y++
+			}
+			return ""
+		}},
+		{"never there", ErrStale, never, func(s *surface, _ string, _ int) string { s.target = point{}; return "" }},
+		{"vanished", ErrStale, never, func(s *surface, did string, _ int) string {
+			if did == "cursor" {
+				s.target = point{}
+			}
+			return ""
+		}},
+		{"vanished on hover", ErrStale, never, func(s *surface, did string, _ int) string {
+			if strings.HasPrefix(did, "mouseMoved") {
+				s.target = point{}
+			}
+			return ""
+		}},
+		{"another document", ErrStale, never, func(s *surface, did string, looks int) string {
+			if did == "arm" && looks == 3 || did == "disarm" {
+				s.armed = false // together with its document
+				return mismatch
+			}
+			return ""
+		}},
+		{"swapping", ErrStale, never, func(_ *surface, did string, _ int) string {
+			if strings.HasPrefix(did, "mouseMoved") {
+				return refused
+			}
+			return ""
+		}},
+		{"unreadable", ErrUnverified, never, func(_ *surface, did string, looks int) string {
+			if did == "arm" && looks == 3 {
+				return `"result":{"result":{},"exceptionDetails":{"exception":{"type":"object","description":"page text"}}}`
+			}
+			return ""
+		}},
+		{"hidden", ErrHidden, 2, nil},
+		{"hidden on hover", ErrHidden, 3, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			looks := 0
+			b, s := clickable(t, func(s *surface, did string) string {
+				if did == "aim" || did == "arm" {
+					looks++
+				}
+				if c.change == nil {
+					return ""
+				}
+				return c.change(s, did, looks)
+			})
+			b.desk = hiding{b.desk.(fakeDesk), new(int), c.hidden}
+			_, err := s.try(t.Context(), t, b, result)
+			if !errors.Is(err, c.want) || (s.presses == 1) != (c.want == nil) {
+				t.Errorf("%v, %d presses", err, s.presses)
+			}
+			if c.want == ErrHandoff && c.name == "covered" && strings.Contains(strings.Join(s.log(), " "), "mouse") {
+				t.Error("pointed at what covers the target")
+			}
+		})
+	}
+}
+
+// Without an answer to the press and the release there is no click. Neither is sent
+// again. Only the release off target may be, and only after a refusal.
+func TestClickNeedsItsAnswers(t *testing.T) {
+	for _, c := range []struct {
+		w            want
+		lost, answer string
+		want         error
+		after        []string
+	}{
+		{result, press, refused, ErrStale, []string{letGo, "disarm", stop}},
+		{search, press, silent, ErrUnverified, []string{letGo, "disarm", stop}},
+		{result, release, refused, ErrStale, []string{release, letGo, "disarm", stop}},
+		{search, release, refused, ErrStale, []string{release, letGo, "disarm", stop}},
+		{result, release, silent, ErrUnverified, []string{release, letGo, "disarm", stop}},
+		{result, "disarm", refused, ErrStale, []string{release, "disarm", "disarm", stop}},
+		{search, "disarm", silent, ErrUnverified, []string{release, "disarm", "disarm", stop}},
+	} {
+		t.Run(fmt.Sprintf("%s %.12s %.7s", c.w.Kind, c.lost, c.answer), func(t *testing.T) {
+			first := true
+			b, s := clickable(t, func(s *surface, did string) string {
+				if did != c.lost || !first {
+					return ""
+				}
+				first = false
+				s.down = did != "disarm" // the worst case
+				return c.answer
+			})
+			after, err := s.try(t.Context(), t, b, c.w)
+			if !errors.Is(err, c.want) || b.ended() {
+				t.Errorf("%v, closed %v", err, b.ended())
+			}
+			same(t, after, c.after...)
+		})
+	}
+	t.Run("the caller's deadline", func(t *testing.T) {
+		b, s := clickable(t, func(_ *surface, did string) string {
+			if did == release {
+				return silent
+			}
+			return ""
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), clickTime/2)
+		defer cancel()
+		if _, err := s.try(ctx, t, b, result); !errors.Is(err, context.DeadlineExceeded) {
+			t.Error(err)
+		}
+	})
+	t.Run("covered during the press", func(t *testing.T) {
+		b, s := clickable(t, func(s *surface, did string) string {
+			s.target.Clear = s.target.Clear && did != press
+			return ""
+		})
+		after, err := s.try(t.Context(), t, b, result)
+		if !errors.Is(err, ErrStale) {
+			t.Error(err)
+		}
+		same(t, after, release, "disarm", stop)
+	})
+}
+
+// A click on a result can take the page away before it says where it landed. Only a
+// document that was let through since the press explains that, and never for the field.
+func TestClickReplacesThePage(t *testing.T) {
+	for _, c := range []struct {
+		name, on, answer string // on is the command that the page answers with a request
+		w                want
+		landed           bool
+	}{
+		{"replaced", release, mismatch, result, true},
+		{"busy", release, silent, result, true},
+		{"earlier document", "aim", mismatch, result, false},
+		{"no document", "none", mismatch, result, false},
+		{"unreadable", release, accepted, result, false},
+		{"field", release, mismatch, search, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, s := clickable(t, func(s *surface, did string) string {
+				if did == c.on {
+					s.request(t, "1", "S", "main", "GET", site)
+				}
+				if did == "disarm" {
+					return c.answer
+				}
+				return ""
+			})
+			var clicked error
+			err := b.do(t.Context(), true, func(ctx context.Context) error {
+				b.grant(ctx, anywhere)
+				clicked = b.click(ctx, b.page, c.w)
+				return clicked
+			})
+			if (clicked == nil) != c.landed {
+				t.Errorf("the click: %v", clicked)
+			}
+			// Nobody waited for the document, so the action fails in any case.
+			if got := s.log(); err == nil || s.presses != 1 || !slices.Contains(got, stop) {
+				t.Errorf("the action: %v, %q", err, got)
+			}
+		})
+	}
+}
+
+// A refused release off target is repeated. If it never works, the browser closes.
+func TestButtonIsLetGoOrTheBrowserCloses(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		times        int
+		closed       bool
+	}{{"refused twice", refused, 2, false}, {"always refused", refused, 1 << 20, true}, {"busy", silent, 1, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			sent := 0
+			b, s := clickable(t, func(s *surface, did string) string {
+				if did == press {
+					cancel()
+				}
+				if did != letGo {
+					return ""
+				}
+				if sent++; sent > c.times {
+					return ""
+				}
+				s.down = c.answer == refused
+				return c.answer
+			})
+			after, err := s.try(ctx, t, b, result)
+			if !errors.Is(err, context.Canceled) || b.ended() != c.closed {
+				t.Errorf("%v, closed %v", err, b.ended())
+			}
+			if !c.closed {
+				same(t, after, append(slices.Repeat([]string{letGo}, sent), "disarm", stop)...)
+			}
+		})
+	}
+}
+
+// The browser stops reading during the press. The release off target keeps its place
+// in line, however long that takes. If reading never resumes, the browser is closed,
+// and nothing is left that could still be sent.
+func TestLetGoKeepsItsPlace(t *testing.T) {
+	for _, resumes := range []bool{true, false} {
+		t.Run(fmt.Sprint("resumes ", resumes), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			reading, pressing := make(chan struct{}), make(chan struct{})
+			b, s := clickable(t, func(s *surface, did string) string {
+				if did != press {
+					return ""
+				}
+				s.presses, s.down = 1, true
+				close(pressing)
+				<-reading
+				return silent
+			})
+			stalled := make(chan error, 1)
+			go func() {
+				<-pressing
+				joined(t, b.conn, func() {
+					go func() {
+						stalled <- b.conn.call(context.Background(), "", "Test.stalled", strings.Repeat("a", 1<<20), nil)
+					}()
+				})
+				joined(t, b.conn, cancel) // the release
+				if resumes {
+					joined(t, b.conn, func() {}) // the wait for its answer is over
+					// Only the stalled command and the disarm still expect one.
+					if n, _ := waiting(b); n > 2 {
+						t.Errorf("%d waiting behind the full pipe", n)
+					}
+				} else {
+					<-b.conn.done
+				}
+				close(reading)
+			}()
+			after, err := s.try(ctx, t, b, result)
+			if !errors.Is(err, context.Canceled) || b.ended() == resumes {
+				t.Errorf("%v, closed %v", err, b.ended())
+			}
+			if err := receive(t, stalled); (err == nil) != resumes {
+				t.Errorf("the stalled command: %v", err)
+			}
+			if resumes {
+				same(t, after, "Test.stalled", letGo, "disarm", stop)
+			} else {
+				same(t, after)
 			}
 		})
 	}

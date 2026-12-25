@@ -54,11 +54,36 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 			b.letGo(p, pressed)
 		}
 	}()
-	// An answer can be lost, so the page counts as armed as soon as it is asked.
+	// An answer can be lost, so the page counts as armed as soon as it is asked, and
+	// until it says that it no longer is. Neither command waits for a hold, because
+	// the page could be armed during that wait. rest does it before them.
 	arm := func() (now point, err error) {
 		armed = true
-		err = b.ask(ctx, p, &now, "arm", w)
+		err = b.ask(turn.WithoutHold(ctx), p, &now, "arm", w)
 		return now, err
+	}
+	disarm := func() error {
+		err := b.ask(turn.WithoutHold(ctx), p, new(any), "disarm")
+		armed = armed && err != nil
+		return err
+	}
+	// rest returns once no hold is set, with a channel that the next one closes. An
+	// armed page drops what the person does elsewhere in it, so it is disarmed first.
+	rest := func() (<-chan struct{}, error) {
+		for {
+			held, next := turn.State(ctx)
+			if !held {
+				return next, ctx.Err()
+			}
+			if armed {
+				if err := disarm(); err != nil {
+					return nil, err
+				}
+			}
+			if err := turn.Wait(ctx); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	var at point
@@ -72,6 +97,9 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 		if err := b.glide(ctx, p, at.X, at.Y); err != nil {
 			return err
 		}
+		if _, err := rest(); err != nil {
+			return err
+		}
 		now, err := arm()
 		if err != nil {
 			return err
@@ -82,40 +110,58 @@ func (b *Browser) click(ctx context.Context, p page, w want) error {
 		if try == 3 {
 			return fmt.Errorf("%w: the target keeps moving", ErrStale)
 		}
+		if err := disarm(); err != nil { // the cursor takes a while to follow
+			return err
+		}
 		at = now
 	}
+	// check looks at everything, and leaves the page armed. A hold can last long enough
+	// for anything to change, so after even a short one it looks again. The input that
+	// it is for must follow at once, without another wait.
 	check := func() error {
-		if err := turn.Wait(ctx); err != nil {
-			return err
+		for {
+			next, err := rest()
+			if err != nil {
+				return err
+			}
+			held := func() bool {
+				select {
+				case <-next:
+					return true
+				default:
+					return false
+				}
+			}
+			if err := b.visible(ctx); err != nil {
+				return err
+			}
+			if held() {
+				continue
+			}
+			now, err := arm()
+			switch {
+			case err != nil:
+				return err
+			case !now.Found:
+				return ErrStale
+			case now.X != at.X || now.Y != at.Y:
+				return fmt.Errorf("%w: the target moved", ErrStale)
+			case !now.Clear:
+				return fmt.Errorf("%w: something covers the target", ErrHandoff)
+			case !held():
+				return nil
+			}
 		}
-		if err := b.visible(ctx); err != nil {
-			return err
-		}
-		now, err := arm()
-		switch {
-		case err != nil:
-			return err
-		case !now.Found:
-			return ErrStale
-		case now.X != at.X || now.Y != at.Y:
-			return fmt.Errorf("%w: the target moved", ErrStale)
-		case !now.Clear:
-			return fmt.Errorf("%w: something covers the target", ErrHandoff)
-		}
-		return nil
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if err := b.call(ctx, "Input.dispatchMouseEvent", mouse("mouseMoved", at.X, at.Y), nil); err != nil {
+	if err := b.call(turn.WithoutHold(ctx), "Input.dispatchMouseEvent", mouse("mouseMoved", at.X, at.Y), nil); err != nil {
 		return swapped(err)
 	}
-	// Check again, because the page may have reacted to the pointer. A hold can last
-	// long enough for anything to change, so none may come between this and the press.
-	for held := true; held; held, _ = turn.State(ctx) {
-		if err := check(); err != nil {
-			return err
-		}
+	// Check again, because the page may have reacted to the pointer.
+	if err := check(); err != nil {
+		return err
 	}
 
 	limited, cancel := context.WithTimeout(ctx, clickTime)
@@ -169,55 +215,61 @@ func (b *Browser) lastAllowed() string {
 // click, and then disarms the page. It ignores a hold and has its own time limits,
 // because the action's may be over.
 //
-// The release takes its place in line at once and keeps it, like a post, but here a
-// refusal is seen. A busy page gets to it later, in order. An answer to any later
-// command proves that it was written. So it cannot outlast an action that fails,
-// which stops the page or closes the browser.
+// Both commands keep their place in line, however long the browser reads nothing. A
+// busy page gets to them later, in order. An answer to any later command proves that
+// they were written. So they cannot outlast an action that fails, which stops the
+// page or closes the browser.
 func (b *Browser) letGo(p page, pressed bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), cleanupTime)
 	defer cancel()
-	for refused := false; pressed; {
-		b.mu.Lock()
-		session := b.session
-		b.mu.Unlock()
-		reply := make(chan message, 1)
-		q, err := b.conn.queue(session, "Input.dispatchMouseEvent", mouse("mouseReleased", -1, -1), reply)
-		if err != nil {
-			b.Close()
+	for again := false; pressed; again = true {
+		refused, err := b.leave(ctx, "Input.dispatchMouseEvent", mouse("mouseReleased", -1, -1))
+		switch {
+		case errors.Is(err, ErrClosed):
 			return
-		}
-		go func() { _ = b.conn.send(context.Background(), q) }()
-		closed := false
-		select {
-		case m := <-reply:
-			refused = m.Error != nil
-		case <-ctx.Done():
-		case <-b.conn.done:
-			closed = true
-		}
-		// Like call, forget the answer once nobody waits for it. The release itself
-		// keeps its place.
-		b.conn.mu.Lock()
-		delete(b.conn.pending, q.id)
-		b.conn.mu.Unlock()
-		if closed {
-			return
-		}
-		if !refused {
-			break
-		}
-		// Chromium rejects commands caught in a page swap. This one clicks nothing,
-		// so it can be repeated. If that does not help, the button may still be down.
-		if sleep(ctx, 10*time.Millisecond) != nil {
+		case err == nil && !refused, errors.Is(err, context.DeadlineExceeded) && !again:
+			pressed = false
+		// Chromium rejects commands caught in a page swap. This one clicks nothing, so it
+		// can be repeated. If that does not help, the button may still be down.
+		case !refused || sleep(ctx, 10*time.Millisecond) != nil:
 			b.Close()
 			return
 		}
 	}
 	// A page that did not answer in time must still be disarmed, or it would go on
-	// dropping what the person does there.
+	// dropping what the person does there. A refusal means that it is gone. This is
+	// what ask sends, but ask gives up its place when its time is over.
 	limited, done := context.WithTimeout(context.Background(), cleanupTime)
 	defer done()
-	_ = b.ask(limited, p, new(any), "disarm")
+	_, _ = b.leave(limited, "Runtime.evaluate", map[string]any{"contextId": p.world, "returnByValue": true,
+		"expression": fmt.Sprintf("(() => { if (globalThis.afk?.token !== %q) throw 0; return afk.disarm(...[]) ?? null })()", p.token)})
+}
+
+// leave puts a command in line at once and leaves it there, like a post. Only the
+// wait for its answer ends with ctx. It tells whether the browser refused it.
+func (b *Browser) leave(ctx context.Context, method string, params any) (refused bool, err error) {
+	b.mu.Lock()
+	session := b.session
+	b.mu.Unlock()
+	reply := make(chan message, 1)
+	q, err := b.conn.queue(session, method, params, reply)
+	if err != nil {
+		return false, err
+	}
+	go func() { _ = b.conn.send(context.Background(), q) }()
+	select {
+	case m := <-reply:
+		refused = m.Error != nil
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-b.conn.done:
+		err = ErrClosed
+	}
+	// Like call, forget the answer once nobody waits for it.
+	b.conn.mu.Lock()
+	delete(b.conn.pending, q.id)
+	b.conn.mu.Unlock()
+	return refused, err
 }
 
 // glide moves the drawn cursor and waits until the page shows it there.
