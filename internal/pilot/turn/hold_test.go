@@ -151,6 +151,8 @@ func TestCheckAfterWaiting(t *testing.T) {
 	}{
 		{"wait", false, nil, Wait},
 		{"wait, refused", false, refused, Wait},
+		{"wait, held again", true, nil, Wait},
+		{"wait, held again and refused", true, refused, Wait},
 		{"submit", false, nil, Submit},
 		{"submit, refused", false, refused, Submit},
 		{"submit, held again", true, nil, Submit},
@@ -162,6 +164,11 @@ func TestCheckAfterWaiting(t *testing.T) {
 				var answer error
 				checks := 0
 				ctx := WithCheck(t.Context(), func() error {
+					if !h.mu.TryLock() {
+						t.Error("asked with the hold locked")
+					} else {
+						h.mu.Unlock()
+					}
 					if checks++; tc.again && checks == 1 {
 						h.Set(true)
 					}
@@ -285,6 +292,68 @@ func TestWithoutHoldKeepsTheCheck(t *testing.T) {
 		}
 		if paused, _ := State(ctx); !paused || !h.Unsent() {
 			t.Error("the original hold changed")
+		}
+	}
+}
+
+func TestNilCheckIsAMistake(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a missing check would allow everything")
+		}
+	}()
+	WithCheck(t.Context(), nil)
+}
+
+// A check that is added later can only refuse more. The first to refuse decides, and
+// finishing without the hold changes nothing about that.
+func TestEveryCheckMustAllow(t *testing.T) {
+	type other string
+	outer, inner := errors.New("outer"), errors.New("inner")
+	for _, tc := range []struct {
+		name         string
+		outer, inner error
+		ends         string // the check that also ends the request
+		want         error
+		asked        string
+	}{
+		{"both allow", nil, nil, "", nil, "outer inner "},
+		{"outer refuses", outer, nil, "", outer, "outer "},
+		{"inner refuses", nil, inner, "", inner, "outer inner "},
+		{"both refuse", outer, inner, "", outer, "outer "},
+		{"outer refuses and ends it", outer, nil, "outer ", context.Canceled, "outer "},
+		{"outer ends it without an error", nil, inner, "outer ", context.Canceled, "outer inner "},
+		{"inner refuses and ends it", nil, inner, "inner ", context.Canceled, "outer inner "},
+	} {
+		for name, wait := range map[string]func(context.Context) error{"wait": Wait, "submit": Submit, "check": Check} {
+			t.Run(tc.name+", "+name, func(t *testing.T) {
+				for _, free := range []bool{false, true} {
+					parent, cancel := context.WithTimeout(context.WithValue(t.Context(), other("kept"), 1), time.Hour)
+					defer cancel()
+					asked := ""
+					check := func(who string, answer error) func() error {
+						return func() error {
+							if asked += who; tc.ends == who {
+								cancel()
+							}
+							return answer
+						}
+					}
+					ctx, h := New(WithCheck(parent, check("outer ", tc.outer)))
+					ctx = WithCheck(ctx, check("inner ", tc.inner))
+					if free {
+						h.Set(true)
+						ctx = WithoutHold(ctx)
+					}
+					if err := wait(ctx); err != tc.want || asked != tc.asked {
+						t.Errorf("without the hold %v: got %v, want %v, asked %q", free, err, tc.want, asked)
+					}
+					want, _ := parent.Deadline()
+					if at, ok := ctx.Deadline(); !ok || !at.Equal(want) || ctx.Value(other("kept")) != 1 {
+						t.Errorf("without the hold %v: lost the deadline or a value", free)
+					}
+				}
+			})
 		}
 	}
 }
