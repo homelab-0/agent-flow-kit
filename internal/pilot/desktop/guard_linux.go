@@ -6,9 +6,23 @@ import (
 	"time"
 )
 
+var errEarly = errors.New("Stop was pressed before its test was ready. Retry and wait for the prompt.")
+
+// sessionError reports why a session ended without hiding a real task error.
+func sessionError(stop, task error) error {
+	switch {
+	case stop == nil:
+		return task
+	case task == nil || task == stop || task == context.Canceled:
+		return stop
+	}
+	return errors.Join(stop, task)
+}
+
 // Guard runs a session only after a test press, under the same portal
 // binding. A second press, portal loss or timeout cancels even a busy
-// session. No shortcut registration survives this call.
+// session. No shortcut registration survives this call. A press before
+// prompt returns is refused, so prompt must return once its text is visible.
 func Guard(parent context.Context, prompt func(string), run func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -27,12 +41,17 @@ func Guard(parent context.Context, prompt func(string), run func(context.Context
 			prompt("Press " + trigger + " to test emergency Stop. Press it again to end this session.")
 			select {
 			case <-tested:
-				if ctx.Err() == nil {
-					err = run(ctx)
+				err = errEarly
+			default:
+				select {
+				case <-tested:
+					if ctx.Err() == nil {
+						err = run(ctx)
+					}
+				case <-ctx.Done():
+				case <-timer.C:
+					err = errors.New("Stop key not tested. Retry and press the assigned shortcut.")
 				}
-			case <-ctx.Done():
-			case <-timer.C:
-				err = errors.New("Stop key not tested. Retry and press the assigned shortcut.")
 			}
 		}
 	case <-ctx.Done():
@@ -42,14 +61,13 @@ func Guard(parent context.Context, prompt func(string), run func(context.Context
 	interrupted := ctx.Err() != nil
 	cancel()
 	portalErr := <-done
-	if parent.Err() != nil {
-		return parent.Err()
-	}
-	if interrupted {
-		if portalErr != nil {
-			return portalErr
-		}
-		return context.Canceled
+	switch {
+	case parent.Err() != nil:
+		return sessionError(parent.Err(), err)
+	case interrupted && portalErr != nil:
+		return sessionError(portalErr, err)
+	case interrupted:
+		return sessionError(context.Canceled, err)
 	}
 	return err
 }

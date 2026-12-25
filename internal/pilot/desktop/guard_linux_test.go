@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,8 +26,8 @@ func TestGuardUsesOneLiveBinding(t *testing.T) {
 				})
 			}()
 			if mode == "deny" {
-				if err := <-done; err == nil {
-					t.Fatal("unexpected grant")
+				if err := <-done; !errors.Is(err, errDenied) {
+					t.Fatal("unexpected grant or error", err)
 				}
 				return
 			}
@@ -35,6 +36,7 @@ func TestGuardUsesOneLiveBinding(t *testing.T) {
 			case <-parent.Done():
 				t.Fatal("missing test prompt")
 			}
+			time.Sleep(promptGap)
 			path := <-bound
 			press := func() {
 				if err := c.Emit(portalPath, globalKeys+"Activated", path, stopID, uint64(12), map[string]dbus.Variant{}); err != nil {
@@ -69,5 +71,145 @@ func TestGuardUsesOneLiveBinding(t *testing.T) {
 				t.Fatal("failed to revoke")
 			}
 		})
+	}
+}
+
+// A press before the prompt returns is refused. Tests press after this gap.
+const promptGap = 20 * time.Millisecond
+
+type guardFunc func(context.Context, func(string), func(context.Context) error) error
+
+// begin starts guard and returns once its prompt has.
+func begin(t *testing.T, guard guardFunc, run func(context.Context) error) <-chan error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- guard(ctx, func(string) { close(ready) }, run) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	time.Sleep(promptGap)
+	return done
+}
+
+func running(t *testing.T, started <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("did not run")
+	}
+}
+
+func finish(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("session still running")
+		return nil
+	}
+}
+
+// eachGuard runs test with the portal and the private socket.
+func eachGuard(t *testing.T, test func(t *testing.T, guard guardFunc, press func())) {
+	t.Run("portal", func(t *testing.T) {
+		c, bound, _, _ := privatePortal(t, "activate")
+		var path dbus.ObjectPath
+		test(t, Guard, func() {
+			if path == "" {
+				path = <-bound
+			}
+			if err := c.Emit(portalPath, globalKeys+"Activated", path, stopID, uint64(12), map[string]dbus.Variant{}); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+	t.Run("key", func(t *testing.T) {
+		privateRuntime(t)
+		test(t, KeyGuard, func() {
+			if err := PressStop(); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+}
+
+func TestGuardsKeepTaskErrors(t *testing.T) {
+	failed := errors.New("task failed")
+	for _, tc := range []struct {
+		name string
+		stop bool
+		task error
+	}{{"done", false, nil}, {"fail", false, failed}, {"stop", true, nil}, {"stop-fail", true, failed}} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachGuard(t, func(t *testing.T, guard guardFunc, press func()) {
+				started := make(chan struct{})
+				done := begin(t, guard, func(ctx context.Context) error {
+					close(started)
+					if tc.stop {
+						<-ctx.Done()
+					}
+					return tc.task
+				})
+				press()
+				running(t, started)
+				if tc.stop {
+					press()
+				}
+				err := finish(t, done)
+				if errors.Is(err, context.Canceled) != tc.stop || errors.Is(err, failed) != (tc.task != nil) {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+func TestGuardsRefuseEarlyPress(t *testing.T) {
+	eachGuard(t, func(t *testing.T, guard guardFunc, press func()) {
+		err := guard(t.Context(), func(string) {
+			press()
+			// The text is still being shown while the press is delivered.
+			time.Sleep(200 * time.Millisecond)
+		}, func(context.Context) error {
+			t.Error("armed by a press before the prompt returned")
+			return nil
+		})
+		if err == nil {
+			t.Fatal("early press accepted")
+		}
+	})
+}
+
+func TestGuardRefusesUnlabelledKey(t *testing.T) {
+	c, _, _, _ := privatePortal(t, "activate")
+	path := func(sender dbus.Sender, kind string, token dbus.Variant) string {
+		return portalPath + "/" + kind + "/" + strings.ReplaceAll(string(sender)[1:], ".", "_") + "/" + token.Value().(string)
+	}
+	reply := func(sender dbus.Sender, opts map[string]dbus.Variant, key string, value any) (dbus.ObjectPath, *dbus.Error) {
+		request := dbus.ObjectPath(path(sender, "request", opts["handle_token"]))
+		if err := c.Emit(request, "org.freedesktop.portal.Request.Response", uint32(0), map[string]dbus.Variant{key: dbus.MakeVariant(value)}); err != nil {
+			t.Error(err)
+		}
+		return request, nil
+	}
+	if err := c.ExportMethodTable(map[string]any{
+		"CreateSession": func(sender dbus.Sender, opts map[string]dbus.Variant) (dbus.ObjectPath, *dbus.Error) {
+			return reply(sender, opts, "session_handle", path(sender, "session", opts["session_handle_token"]))
+		},
+		"BindShortcuts": func(sender dbus.Sender, _ dbus.ObjectPath, keys []stopKey, _ string, opts map[string]dbus.Variant) (dbus.ObjectPath, *dbus.Error) {
+			return reply(sender, opts, "shortcuts", keys)
+		},
+	}, portalPath, "org.freedesktop.portal.GlobalShortcuts"); err != nil {
+		t.Fatal(err)
+	}
+	err := Guard(t.Context(), func(string) { t.Error("prompted without a key") }, nil)
+	if err == nil || !strings.Contains(err.Error(), "No Stop key assigned") {
+		t.Fatal(err)
 	}
 }

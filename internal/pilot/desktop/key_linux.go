@@ -6,20 +6,52 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
+
+const keyCheck = 100 * time.Millisecond
 
 // On compositors that leave the portal shortcut unassigned, a user-defined
 // global key can launch "afk pilot stop". The listener has one operation:
 // connecting triggers Stop. It receives no words, paths or commands.
 func stopAddress() (*net.UnixAddr, error) {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
-	info, err := os.Lstat(dir)
-	if err != nil || !filepath.IsAbs(dir) || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	if !privateDir(dir) {
 		return nil, errors.New("Pilot Stop needs a private desktop runtime directory")
 	}
 	return &net.UnixAddr{Net: "unix", Name: filepath.Join(dir, "afk-pilot-stop.sock")}, nil
+}
+
+func privateDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && filepath.IsAbs(dir) && info.IsDir() && info.Mode().Perm()&0077 == 0 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
+}
+
+// names reports whether path still leads to node with unchanged access. The
+// caller keeps node open, so its inode number cannot be reused meanwhile.
+func names(path string, node os.FileInfo) bool {
+	info, err := os.Lstat(path)
+	return err == nil && os.SameFile(info, node) && info.Mode() == node.Mode()
+}
+
+// quiet reports whether no press is queued on l. It never waits, and treats
+// a listener it cannot read as pressed.
+func quiet(l *net.UnixListener) bool {
+	raw, err := l.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var fd int
+	var pending error
+	if raw.Control(func(s uintptr) { fd, _, pending = syscall.Accept4(int(s), syscall.SOCK_CLOEXEC) }) != nil {
+		return false
+	}
+	if pending == nil {
+		syscall.Close(fd)
+	}
+	return pending == syscall.EAGAIN
 }
 
 func PressStop() error {
@@ -36,8 +68,16 @@ func PressStop() error {
 
 // KeyGuard tests and then watches the same private socket. Keep its reader
 // independent from all task work. A second connection revokes the session,
-// even while the browser is starting or the model is stalled.
+// even while the browser is starting or the model is stalled. So does losing
+// the socket, its lock or the private directory, since a press could then no
+// longer arrive. Paths are polled: a replacement can go unnoticed for up to
+// keyCheck, and a second session can overlap this one if the lock is deleted.
+//
+// prompt must return once its text is visible. An earlier press is refused.
 func KeyGuard(parent context.Context, prompt func(string), run func(context.Context) error) error {
+	if parent.Err() != nil {
+		return parent.Err()
+	}
 	addr, err := stopAddress()
 	if err != nil {
 		return err
@@ -52,6 +92,11 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("Pilot Stop is busy. Close the other session first.")
 	}
+	// Another session may own a newer lock file. Check before removing its socket.
+	held, err := lock.Stat()
+	if err != nil || !held.Mode().IsRegular() || !names(lock.Name(), held) {
+		return errors.New("cannot secure the Pilot Stop shortcut in the runtime directory")
+	}
 	if info, err := os.Lstat(addr.Name); err == nil && info.Mode()&os.ModeSocket != 0 {
 		if err := os.Remove(addr.Name); err != nil {
 			return errors.New("could not clear the previous Pilot Stop socket")
@@ -61,16 +106,41 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 	if err != nil {
 		return errors.New("Pilot Stop is busy. Close the other session or check your runtime directory.")
 	}
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	tested, done := make(chan struct{}), make(chan struct{})
+	defer l.Close()
+	// Close would unlink whatever has this name by then, even a successor.
+	l.SetUnlinkOnClose(false)
+	// The descriptor does not expose its path's inode. If the path changed
+	// since bind, the test press goes elsewhere and work never starts.
+	bound, err := os.Lstat(addr.Name)
+	if err != nil || bound.Mode()&os.ModeSocket == 0 {
+		return errLost
+	}
+	intact := func() bool {
+		return privateDir(filepath.Dir(addr.Name)) && names(lock.Name(), held) && names(addr.Name, bound)
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	var watchers sync.WaitGroup
+	defer func() {
+		cancel(nil)
+		// Without the lock this name may belong to a successor. Leave it.
+		// The check and removal are not atomic, but no session that honors
+		// the lock can bind in between.
+		if intact() {
+			os.Remove(addr.Name)
+		}
+		l.Close()
+		watchers.Wait()
+	}()
 	prompt("Press the key you bound to “afk pilot stop” to test it. Press it again to end the session. No key yet? Add this command to your desktop shortcuts first.")
-	go func() {
-		defer close(done)
-		defer cancel()
+	if !quiet(l) {
+		return errEarly
+	}
+	tested := make(chan struct{})
+	watchers.Go(func() {
 		for n := 0; n < 2; n++ {
 			c, err := l.AcceptUnix()
 			if err != nil {
+				cancel(errLost)
 				return
 			}
 			c.Close()
@@ -78,21 +148,36 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 				close(tested)
 			}
 		}
-	}()
-	defer func() { l.Close(); <-done }()
+		cancel(nil)
+	})
+	watchers.Go(func() {
+		tick := time.NewTicker(keyCheck)
+		defer tick.Stop()
+		for intact() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+		cancel(errLost)
+	})
+	var task error
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
 	case <-time.After(90 * time.Second):
 		return errors.New("Stop key not tested. Set a global shortcut for “afk pilot stop”, then retry.")
 	case <-tested:
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if !intact() {
+			cancel(errLost)
 		}
-		if err := run(ctx); err != nil {
-			return err
+		if ctx.Err() == nil {
+			task = run(ctx)
 		}
-		// A task may finish its cleanup successfully after the Stop press.
-		return ctx.Err()
 	}
+	// A task may finish its cleanup successfully after the Stop press.
+	if parent.Err() != nil {
+		return sessionError(parent.Err(), task)
+	}
+	return sessionError(context.Cause(ctx), task)
 }
