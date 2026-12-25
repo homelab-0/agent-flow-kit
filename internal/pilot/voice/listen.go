@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -13,21 +14,23 @@ import (
 //
 // Every Onset is resolved by exactly one Final, one Dropped or the next
 // Onset, unless listening ends first. Onset only means voice-like sound.
-// Partial is the first evidence of words. All text is untrusted.
+// Partial is the first evidence of words. All text is untrusted, and comes
+// long after the words if the Transcriber is slow.
 //
 // An Onset that comes before the last one was resolved either continues that
 // sound or replaces it. If it is Joined, what follows can include the words of
 // every sound since the last Onset that was not. Otherwise none of their audio
-// is used again.
+// is used again, and nobody knows what words it held.
 type Event struct {
 	Level   float64 // 0..1, 60 dB below full scale to full scale. A muted source reads exactly 0
 	Onset   bool    // someone may have started talking. Results from before it will not follow
 	Joined  bool    // with Onset: the sound before it is transcribed again along with this one
-	Partial string  // the words of the newest speech so far. May change or be withdrawn
-	Final   string  // the whole utterance, after a pause
+	Partial string  // the words so far, but after a Joined Onset first only the newest. May change or be withdrawn
+	Final   string  // the whole utterance, after a pause or at EOF
 	Dropped bool    // the sound behind the last Onset is over without a Final. It held no words, unless TooLong
-	// TooLong comes with Dropped: the sound ran past MaxDuration, so nobody
-	// knows what words it held. The rest of it is ignored, up to a pause.
+	// TooLong comes with Dropped: the sound, not just the quiet after it, ran
+	// past MaxDuration, so nobody knows what words it held. The rest of it is
+	// ignored, up to a pause.
 	TooLong bool
 }
 
@@ -44,16 +47,27 @@ const (
 	joinPause = 2 * time.Second
 )
 
-// ListenPCM finds and transcribes the utterances in 16 kHz mono signed 16-bit
-// little-endian samples from r. It opens no device. Input is paced to real
-// time, so a file behaves like live speech. It returns nil at EOF after
-// resolving the last utterance. Any other error from r, io.ErrUnexpectedEOF
-// included, is returned as it is and leaves that utterance unresolved.
+// ListenPCM finds and transcribes the utterances in recorded 16 kHz mono
+// signed 16-bit little-endian samples from r. It opens no device.
+//
+// It is for recorded input only. Input is paced to real time, so a file
+// behaves like live speech, but one late delivery delays everything after it.
+// Pauses are counted in samples and a stalled r has no time limit: words from
+// before a stall can still become a Final after it, alone or with new ones. A
+// caller whose r can stall must notice that and make r fail.
+//
+// It returns nil at EOF after resolving the last utterance, so r must report
+// input that was cut short with another error. Any other error from r,
+// io.ErrUnexpectedEOF included, is returned as it is and leaves that utterance
+// unresolved. So does an error from t for a whole utterance, which ends
+// listening too. Once ctx ends, its error is returned whatever else happened.
 //
 // emit is called from this goroutine only, never concurrently, and never
-// after ListenPCM returns or ctx is seen to end. It must return quickly.
-// Every transcription has ended when ListenPCM returns. A Read blocked in r
-// cannot be interrupted, so close r after cancelling.
+// after ListenPCM returns or ctx is seen to end. It must return quickly: no
+// text is reported while samples wait. Every transcription has ended when
+// ListenPCM returns, but unless r itself ended or failed, it can still be read
+// for a moment, and a blocked Read cannot be interrupted. So close r, after
+// cancelling if that is how listening ends, and do not use it again.
 //
 // A Whisper passed directly gets helpers started ahead of time. Wrapped in
 // another Transcriber it runs as usual.
@@ -104,6 +118,8 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Ask the caller's context whether it has ended. One derived from a type
+	// that the context package does not know can hear of it later.
 	caller := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	if w, ok := t.(warmer); ok {
@@ -112,7 +128,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 		defer stop()
 	}
 	l := &listener{ctx: ctx, t: t, results: make(chan result), emit: func(e Event) {
-		if ctx.Err() == nil {
+		if caller.Err() == nil {
 			emit(e)
 		}
 	}}
@@ -150,6 +166,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 		// overtake a transcript that became ready at the same moment.
 		var frame []byte
 		var ok, heard bool
+		var err error
 		select {
 		case frame, ok = <-frames:
 			heard = true
@@ -158,14 +175,15 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 			case frame, ok = <-frames:
 				heard = true
 			case res := <-l.results:
-				if err := l.result(res); err != nil {
-					return err
-				}
+				err = l.result(res)
 			case <-ctx.Done():
 			}
 		}
 		if caller.Err() != nil {
 			return caller.Err()
+		}
+		if err != nil {
+			return err
 		}
 		if heard && ok {
 			l.frame(frame)
@@ -177,7 +195,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 			l.finish()
 		}
 		if frames == nil && l.u == nil {
-			return nil
+			return caller.Err() // emit may have held back the last event
 		}
 	}
 }
@@ -185,7 +203,7 @@ func listen(ctx context.Context, r io.Reader, t Transcriber, emit func(Event)) e
 // utterance is speech from its onset, with pre-roll, to the closing pause.
 type utterance struct {
 	pcm    []byte
-	newest int  // where the latest onset begins, after joining
+	newest int  // where the latest onset's pre-roll begins, after joining
 	quiet  int  // frames since the last sound
 	since  int  // frames since the last partial started
 	closed bool // the pause is over and only the transcript is missing
@@ -216,7 +234,7 @@ type listener struct {
 	results chan result
 
 	vad     detector
-	ring    []byte // recent audio outside an utterance
+	ring    []byte // the last preRoll of audio
 	u       *utterance
 	job     *decode
 	last    chan struct{} // closed when the newest transcription has ended
@@ -235,6 +253,10 @@ func (l *listener) frame(pcm []byte) {
 		l.emit(Event{Level: level(l.peak)})
 		l.peak = 0
 	}
+	// Every sound ends with a longer pause than preRoll, so at the next onset
+	// this has nothing of the sound before.
+	l.ring = append(l.ring, pcm...)
+	l.ring = l.ring[max(0, len(l.ring)-frameCount(preRoll)*frameBytes):]
 	if l.tooLong {
 		if l.quiet++; v.sound {
 			l.quiet = 0
@@ -244,8 +266,6 @@ func (l *listener) frame(pcm []byte) {
 	}
 	u := l.u
 	if u == nil || u.closed {
-		l.ring = append(l.ring, pcm...)
-		l.ring = l.ring[max(0, len(l.ring)-int(preRoll/frameTime)*frameBytes):]
 		if u != nil {
 			u.quiet++
 		}
@@ -255,9 +275,10 @@ func (l *listener) frame(pcm []byte) {
 		return
 	}
 
-	u.pcm = append(u.pcm, pcm...)
 	u.since++
-	if len(u.pcm) > maxPCM {
+	if len(u.pcm)+len(pcm) <= maxPCM {
+		u.pcm = append(u.pcm, pcm...)
+	} else if v.sound { // quiet that does not fit is not needed
 		l.cancel()
 		l.u, l.tooLong, l.quiet = nil, true, 0
 		l.emit(Event{Dropped: true, TooLong: true})
@@ -286,13 +307,17 @@ func (l *listener) frame(pcm []byte) {
 
 func (l *listener) onset() {
 	l.cancel()
-	next, joined := &utterance{pcm: l.ring}, false
-	if u := l.u; u != nil && u.quiet <= frameCount(joinPause) && len(u.pcm)+len(l.ring) < maxPCM {
-		next.pcm = append(u.pcm, l.ring...)
-		next.newest = len(u.pcm)
-		joined = true
+	next, joined := &utterance{pcm: bytes.Clone(l.ring)}, false
+	if u := l.u; u != nil && u.quiet <= frameCount(joinPause) {
+		// u has its closing pause already. Add only what came after that.
+		after := l.ring[max(0, len(l.ring)-(u.quiet-frameCount(endPause))*frameBytes):]
+		if len(u.pcm)+len(after) < maxPCM {
+			next.pcm = append(u.pcm, after...)
+			next.newest = len(next.pcm) - len(l.ring)
+			joined = true
+		}
 	}
-	l.u, l.ring = next, nil
+	l.u = next
 	l.emit(Event{Onset: true, Joined: joined})
 }
 
