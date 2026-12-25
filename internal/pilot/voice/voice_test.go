@@ -119,12 +119,13 @@ func TestReadWAV(t *testing.T) {
 
 // The package must stay unable to open a connection of its own.
 func TestNoNetworkImports(t *testing.T) {
-	// Inspect voice and its only shared AFK dependencies. The process and
-	// suspend helpers must stay independent of configuration and routing.
+	// Inspect voice and its only shared AFK dependencies. The process, suspend
+	// and turn helpers must stay independent of configuration and routing.
 	const afk = "github.com/homelab-0/agent-flow-kit/"
-	checkOffline(t, ".", afk+"internal/procgroup", afk+"internal/pilot/suspend")
+	checkOffline(t, ".", afk+"internal/procgroup", afk+"internal/pilot/suspend", afk+"internal/pilot/turn")
 	checkOffline(t, "../../procgroup")
 	checkOffline(t, "../suspend")
+	checkOffline(t, "../turn")
 }
 
 func checkOffline(t *testing.T, dir string, allowed ...string) {

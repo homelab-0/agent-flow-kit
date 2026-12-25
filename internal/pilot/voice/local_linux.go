@@ -62,9 +62,11 @@ func (r Recorder) ListerPath() string { return r.lister.path }
 // four properties, because without them the session manager may move the
 // stream to another source or a speaker, when it starts or later.
 // PIPEWIRE_NODE would name a target too, so it stays behind.
-func (r Recorder) command(in Input) *exec.Cmd {
-	cmd := exec.Command("/proc/self/fd/3", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--target", in.ID,
+func (r Recorder) command(in Input, format string, options ...string) *exec.Cmd {
+	args := append([]string{"--raw", "--rate", "16000", "--channels", "1", "--format", format}, options...)
+	args = append(args, "--target", in.ID,
 		"--properties", "{ node.dont-fallback = true, node.dont-reconnect = true, node.dont-move = true, stream.capture.sink = false }", "-")
+	cmd := exec.Command("/proc/self/fd/3", args...)
 	cmd.Args[0] = r.Path // pw-cat selects recording mode from argv[0].
 	cmd.ExtraFiles = []*os.File{r.binary}
 	cmd.Env = environment(pipewireEnv...)
@@ -129,7 +131,7 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 	defer stalled.Stop()
 	pcm.more = func() { stalled.Reset(stallLimit) }
 
-	cmd := r.command(in)
+	cmd := r.command(in, "s16")
 	cmd.Stdout = pcm
 	if early != nil && early.t != nil {
 		probe := &pauseDetector{capture: pcm, early: early, finish: finish}

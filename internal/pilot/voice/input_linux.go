@@ -2,8 +2,12 @@ package voice
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -12,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
 )
 
@@ -35,7 +40,7 @@ var (
 // Inputs lists the microphones PipeWire knows. It asks for the device list
 // only and records nothing. A clear default comes first, but the first one
 // need not be the default. Being listed does not make an ID safe to record
-// from: another node may share it. Only DefaultInput checks that.
+// from: another node may share it. DefaultInput and Listen check that.
 func Inputs(ctx context.Context) ([]Input, error) {
 	l, err := findLister()
 	if err != nil {
@@ -61,7 +66,8 @@ func Inputs(ctx context.Context) ([]Input, error) {
 }
 
 // DefaultInput names the default microphone without recording. It is the
-// default at this moment, and people can change it at any time.
+// default at this moment, and people can change it at any time. Listen stays
+// with the Input it is called on.
 func DefaultInput(ctx context.Context) (Input, error) {
 	l, err := findLister()
 	if err != nil {
@@ -237,4 +243,94 @@ func parseInputs(graph []byte) (found devices, err error) {
 func isTarget(name string) bool {
 	return name != "" && name != "auto" && !strings.ContainsRune(name, utf8.RuneError) &&
 		!number.MatchString(strings.TrimSpace(name))
+}
+
+// Listen opens this microphone and reports speech until ctx ends, which also
+// closes the microphone: end ctx to mute. It never moves to another source. If
+// this one disappears it returns an error. It need not be the default, but no
+// other source may share its name when Listen looks, just before it opens the
+// microphone. It opens nothing once turn.Check refuses ctx, and returns that
+// refusal. Later refusals that do not end ctx go unnoticed.
+//
+// Audio stays in memory and only reaches t. The rules for emit are those of
+// ListenPCM. The recorder has exited by the time Listen returns.
+func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) error {
+	recorder, err := FindRecorder()
+	if err != nil {
+		return err
+	}
+	defer recorder.Close()
+	found, err := recorder.lister.inputs(ctx)
+	if err != nil {
+		return err
+	}
+	// The lookup can take seconds, and permission can end meanwhile.
+	if err := turn.Check(ctx); err != nil {
+		return err
+	}
+	switch _, count := found.find(i.ID); {
+	case count == 0:
+		return fmt.Errorf("the microphone %s is not connected", i.label())
+	case count > 1:
+		return fmt.Errorf("cannot tell which source is the microphone %s, because several share its name. Rename or disconnect the others", i.label())
+	}
+
+	caller := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// pw-record writes in blocks of 4 KiB. As s16 that is 128 ms of delay,
+	// whatever latency it is asked for. As f32 it is half.
+	cmd := recorder.command(i, "f32", "--latency", "20ms")
+	r, w := io.Pipe()
+	cmd.Stdout = w
+	closed := make(chan struct{})
+	var refused error // read it only after closed
+	go func() {
+		defer close(closed)
+		// Ask for the caller. ctx also ends when listening fails by itself. A
+		// refusal need not end either, so it must end the reading below.
+		if refused = turn.Check(caller); refused != nil {
+			w.CloseWithError(refused)
+			return
+		}
+		_, err := procgroup.Run(ctx, cmd, nil, 0)
+		w.CloseWithError(fmt.Errorf("the microphone %s stopped (%s). Check that it is connected and that pw-record supports --raw", i.label(), outcome(err)))
+	}()
+	err = listenLive(ctx, floats{r}, t, emit)
+	cancel()
+	r.Close()
+	<-closed
+	if caller.Err() != nil { // it can also end while the recorder exits
+		return caller.Err()
+	}
+	if refused != nil {
+		return refused
+	}
+	return err
+}
+
+// floats reads native 32-bit float samples as signed 16-bit ones.
+type floats struct{ r io.Reader }
+
+func (f floats) Read(b []byte) (int, error) {
+	raw := make([]byte, len(b)/2*4)
+	n, err := io.ReadFull(f.r, raw)
+	for i := range n / 4 {
+		v := float64(math.Float32frombits(binary.NativeEndian.Uint32(raw[4*i:])))
+		if math.IsNaN(v) {
+			v = 0
+		}
+		binary.LittleEndian.PutUint16(b[2*i:], uint16(int16(math.Round(min(1, max(-1, v))*32767))))
+	}
+	if err == io.ErrUnexpectedEOF {
+		err = io.EOF
+	}
+	return n / 4 * 2, err
+}
+
+func (i Input) label() string {
+	if i.Name != "" {
+		return i.Name
+	}
+	return "you chose"
 }
