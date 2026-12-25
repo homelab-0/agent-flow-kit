@@ -1,7 +1,7 @@
 // Package companion prepares what a small ESC panel for Pilot displays: a
-// View reduced to safe plain text and, on Linux, pictures of ESC. It opens
-// no window, starts no process and holds no authority to act. No command
-// uses it yet.
+// View reduced to safe plain text and, on Linux, pictures of ESC. On Linux it
+// can also run a panel as a separate process and pass on its buttons, but it
+// contains no panel and holds no authority to act. No command uses it yet.
 package companion
 
 import (
