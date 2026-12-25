@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
 // arrive accepts one document only: the one that its permit let through, once it is
@@ -134,6 +136,75 @@ func TestArriveWithoutADocument(t *testing.T) {
 	defer cancel()
 	if _, err := b.arrive(ctx, "L", permit, accept); err != ErrBlocked {
 		t.Errorf("refused: %v", err)
+	}
+}
+
+// Permission can end after a document was allowed and before its release is written. The
+// action learns that, even if the browser closes next. Whatever else keeps a document
+// from loading is still ErrBlocked, and none of them ever leaves.
+func TestRefusedReleaseIsReported(t *testing.T) {
+	for _, c := range []struct {
+		name, method string
+		at           int  // the check of the release that refuses
+		closes       bool // instead it sees the browser close, and allows the release
+		ends         bool // it also ends the permit
+		gone         bool // the browser closes before the page is looked at
+		wants        []error
+	}{
+		{"before the line", "GET", 1, false, false, false, []error{errOver}},
+		{"before the first byte", "GET", 2, false, false, false, []error{errOver}},
+		{"before the line, then closed", "GET", 1, false, false, true, []error{errOver, ErrClosed}},
+		{"before the first byte, then closed", "GET", 2, false, false, true, []error{errOver, ErrClosed}},
+		{"permit ended", "GET", 1, false, true, false, []error{ErrBlocked}},
+		{"permit ended, then closed", "GET", 2, false, true, true, []error{ErrClosed}},
+		{"closed", "GET", 2, true, false, true, []error{ErrClosed}},
+		{"form", "POST", 1, false, false, false, []error{ErrBlocked}},
+		{"form, then closed", "POST", 1, false, false, true, []error{ErrClosed}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, p := fake(t, nil)
+			err := b.do(t.Context(), true, func(ctx context.Context) error {
+				// Not from ctx, which also ends once the browser closes.
+				limited, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				checks := 0
+				permit := b.grant(turn.WithCheck(limited, func() error {
+					if checks++; checks < c.at {
+						return nil
+					}
+					if c.closes {
+						go b.conn.shut() // it waits for this check
+						<-b.conn.done
+						return nil
+					}
+					if c.ends {
+						cancel()
+					}
+					return errOver
+				}), anywhere)
+				p.request(t, "1", "S", "main", c.method, site)
+				eventually(t, func() bool { refused, _ := b.outcome(permit); return refused })
+				if !c.closes {
+					p.decided(t, "failRequest 1")
+				}
+				if c.gone {
+					b.conn.shut()
+				}
+				_, err := b.arrive(ctx, "L", permit, func(page, state) (bool, error) { return true, nil })
+				return err
+			})
+			for _, e := range []error{errOver, ErrClosed, ErrBlocked, ErrUnverified, context.Canceled} {
+				if errors.Is(err, e) != slices.Contains(c.wants, e) {
+					t.Errorf("got %v, want %v", err, c.wants)
+				}
+			}
+			if c.gone && len(c.wants) == 1 && err != ErrClosed {
+				t.Errorf("got %v, want only %v", err, ErrClosed)
+			}
+			if got := p.commands(); slices.Contains(got, "continueRequest 1") || !c.gone && got[len(got)-1] != "Page.stopLoading" {
+				t.Errorf("sent %q", got)
+			}
+		})
 	}
 }
 
