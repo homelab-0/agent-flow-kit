@@ -1,6 +1,7 @@
 package live
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -361,6 +362,100 @@ func TestChatIsNotSearched(t *testing.T) {
 	for _, text := range []string{"Google deleted my account", "Google was down yesterday", "Google it", "Just tell me the options", "Make that a reminder to call my doctor", "I meant what I said", "I meant it"} {
 		if got := parse(text, keyboards); got.op != ask && got.op != clarify {
 			t.Errorf("%q: %+v", text, got)
+		}
+	}
+}
+
+// expect parses each phrase as final words after an earlier search.
+func expect(t *testing.T, want operation, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if got := parse(text, keyboards); got.op != want {
+			t.Errorf("%q: %+v, want operation %d", text, got, want)
+		}
+	}
+}
+
+func TestStopInOtherWords(t *testing.T) {
+	expect(t, stop,
+		"I want you to stop", "I’d like to cancel", "Stop ESC", "Stop, thank you.", "Cancel the search request", "Please cancel the task immediately", "Abort", "Scratch that", "Oh, stop", "And stop.", "Stop it stop it",
+		"Search for keyboards, actually forget it", "Search for keyboards. You know what? Stop.", "Search for keyboards. Uh… stop. Open the second result.", "Search for keyboards! Stop! Open my email!", "Search for keyboards,stop",
+		"Search for keyboards, stop, make that cats", "Search for vitamin C. Stop. Open the second result.", "Search for U.S. stop. Open the second result.", "Search through Gmail for receipts stop", "Search the inbox stop",
+		"Open the second result, stop, summarize this", "Open the second result cancel that", "Open the second result. Wait, stop, scroll up", "Open the second result never mind", "Scroll down please stop", "Scroll down stop scrolling",
+		"Summarize this page stop reading", "Read this page stop", "How long does the battery last stop", "What does it say about cats stop", "Google cats stop", "St\u200bop",
+	)
+	expect(t, ask, "I want to cancel my subscription", "What does it mean to stop", "Don't stop", "Stop signs in Ohio are red")
+}
+
+func TestOtherPrivatePlaces(t *testing.T) {
+	expect(t, clarify,
+		"Search on Gmail for receipts", "Search the team calendar for the review", "Search my parents' email for invoices", "Search her messages for the address", "Look up John's email for invoices", "Google my email for invoices",
+		"Search WhatsApp for the address", "Search Google Photos for the passport", "Search phone for the code", "Search all my journals for the diagnosis", "Open Google and search John's email for invoices",
+		"Search for photos on John's phone", "Search for the lease on our server", "Search for the lease in the shared drive", "Search for receipts in the mailbox", "Search for the receipt in my car insurance account",
+		"Search for receipts in Gmail that mention rent", "Search for receipts in Gmail and Outlook", "Search for receipts in, like, my email", "Search for receipts in… my email", "Search for receipts in \"Gmail\"",
+		"Search for mice, actually, uh, my email", "Search for mice, actually please search John's email for invoices", "Search for mice, actually check John's email", "Make that receipts in my Dropbox", "Make that emails from John",
+	)
+}
+
+func TestOtherWordsAfterAQuery(t *testing.T) {
+	expect(t, clarify,
+		"Search for keyboards; my password is hunter two", "Search for keyboards - my password is hunter two", "Search for keyboards: my password is hunter two", "Search for keyboards (my password is hunter two)",
+		"Search for keyboards and the password is hunter two", "Search for keyboards because I need them by Friday", "Search for keyboards. \"My password is hunter two.\"", "Search for U.S. My password is hunter two",
+		"Search for vitamin C. Hunter two is the password", "Search for keyboards uh. My password is hunter two", "Search for keyboards, can you open my email", "Search for keyboards and, um, open my email", "Search for keyboards and check John's email",
+		"Search for keyboards, call John", "Search for keyboards, let's see", "Search for keyboards, my password is hunter two, make that cats", "Search for keyboards, make that cats, and my password is hunter two",
+		"Search for keyboards, hold on", "Search for keyboards, please don't", "Search for keyboards no wait", "Search for keyboards, never mind, mice", "Search for keyboards, on second thought, cats", "Search for keyboards I meant cats",
+		"Search for https：／／example.org", "Search for me﹫example.org", "Search for cats\u2800dogs", "Search for cats\ufe0fdogs",
+	)
+}
+
+func TestOtherChat(t *testing.T) {
+	expect(t, ask, "Google just deleted my account", "Google keeps crashing", "Google does not work", "Google Maps deleted my timeline", "Search never works", "Google, what's the weather")
+	expect(t, clarify, "Make that a meeting with my boss", "I meant to call you", "I meant no offense", "Just give me options", "Show me all options", "Show me my options", "Show me how to compare options", "Search for mice, actually I need to go")
+}
+
+func TestPublicQueriesAreSearched(t *testing.T) {
+	expect(t, search,
+		"Search for Slack alternatives", "Search for node.js tutorials", "Search for email marketing tips", "Search for password manager reviews", "Search for what is Dropbox", "Look up Slack", "Search best laptop for students", "Search wedding photos",
+		"Search for restaurants in my area", "Search for what to do when my phone is wet", "Search for how to cancel my subscription", "Search for how to open my garage door", "Search for songs that make me happy",
+		"Search for events in women's history", "Search for all my sons", "Search for point and click adventure games", "Search for unlimited talk and text plans", "Search for buy one and get one free", "Search for rock, paper, scissors",
+		"Search for keyboards, no numpad", "Search for Dr. No", "Search for J. R. R. Tolkien", "Search for A.I. news", "Search for cats vs. dogs", "Search for the No. 1 song", "Search for Paris, Texas", "Search for Love Actually cast",
+		"Google movies to watch", "Google who directed the Matrix", "Google how to clean my keyboard", "Make that Google Pixel phones", "Make that how to clean a keyboard", "Search for mice, make that wait times at Disneyland",
+	)
+}
+
+// Whatever people say, words that already mean Stop still do when they are
+// final, and a query is short, printable and only part of a search.
+func TestRandomWords(t *testing.T) {
+	words := strings.Split("search for|open|stop|cancel|never mind|make that|my|email|in|gmail|actually|i meant|um|uh|only|ones|the|mice|.|,|…|—|;|!|\u200b|\x00|\xff|@|＠|é|\u3164|50|under|please|and|then|no|u.s.|john's|for|scroll down|open the second result|google|quiet|pause|forget it|i want to|。", "|")
+	r := rand.New(rand.NewSource(522))
+	for range 400 {
+		var said strings.Builder
+		for range 1 + r.Intn(11) {
+			said.WriteString(words[r.Intn(len(words))])
+			if r.Intn(6) > 0 {
+				said.WriteByte(' ')
+			}
+		}
+		for _, text := range []string{said.String(), "Search for " + said.String()} {
+			got := parse(text, keyboards)
+			if clearStop(text) && got.op != stop {
+				t.Errorf("%+q was Stop, then %+v", text, got)
+			}
+			if got.op != search && got.query != "" || len(got.query) > 256 || strings.ContainsFunc(got.query, hidden) || strings.ContainsAny(got.query, "@\\") || strings.HasSuffix(got.query, " stop") {
+				t.Errorf("%+q: %+v", text, got)
+			}
+		}
+	}
+}
+
+func TestLongWords(t *testing.T) {
+	for _, unit := range []string{"a ", "um, ", "stop, ", ", actually ", ". ", ", make that cats", "in my ", "a. ", "and open ", "never mind ", " ", "'s ", "\u3164"} {
+		text := "Search for " + strings.Repeat(unit, 1000/len(unit))
+		if got := parse(text+" mice", keyboards); got.op == search && len(got.query) > 256 {
+			t.Errorf("%q: %d bytes", unit, len(got.query))
+		}
+		if got := parse(text+" mice. Stop.", keyboards); got.op != stop {
+			t.Errorf("%q: lost Stop: %d", unit, got.op)
 		}
 	}
 }
