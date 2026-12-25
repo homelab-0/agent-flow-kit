@@ -24,6 +24,17 @@ func New(ctx context.Context) (context.Context, *Hold) {
 	return context.WithValue(ctx, key{}, h), h
 }
 
+// WithoutHold returns ctx without its hold. Everything else still applies: the
+// deadline, the cancellation and every other value, such as what a check of the
+// person's permission needs. ctx itself keeps its hold.
+//
+// Use it only to finish an operation that is already authorized and that must not
+// stop halfway. Never use it to submit a request, to authorize a new action, or to
+// skip the wait for a hold before the operation starts.
+func WithoutHold(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, (*Hold)(nil))
+}
+
 func (h *Hold) Set(paused bool) {
 	if h == nil {
 		return

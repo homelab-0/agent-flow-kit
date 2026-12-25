@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func TestSubmitWaitsForTheHold(t *testing.T) {
@@ -78,6 +79,44 @@ func TestUnsentNeedsAPromise(t *testing.T) {
 	HandOver(t.Context())
 	if err := Submit(t.Context()); err != nil {
 		t.Error(err)
+	}
+}
+
+// Only the hold is gone. The deadline, the cancellation and all other values still
+// apply, and the original context keeps its hold.
+func TestWithoutHoldDropsOnlyTheHold(t *testing.T) {
+	type other string
+	for want, end := range map[error]func(cancel func()){
+		context.Canceled:         func(cancel func()) { cancel() },
+		context.DeadlineExceeded: func(func()) { time.Sleep(time.Minute) },
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			parent, cancel := context.WithTimeout(context.WithValue(t.Context(), other("before"), 1), time.Minute)
+			defer cancel()
+			held, h := New(parent)
+			held = context.WithValue(held, other("after"), 2)
+			h.Set(true)
+			free := WithoutHold(held)
+			if paused, changed := State(free); paused || changed != nil || Wait(free) != nil {
+				t.Error("still held")
+			}
+			if free.Value(other("before")) != 1 || free.Value(other("after")) != 2 {
+				t.Error("lost another value")
+			}
+			at, _ := parent.Deadline()
+			if got, ok := free.Deadline(); !ok || !got.Equal(at) {
+				t.Errorf("the deadline is %v, want %v", got, at)
+			}
+			HandOver(free)
+			if paused, _ := State(held); !paused || !h.Unsent() {
+				t.Error("the original hold changed")
+			}
+			end(cancel)
+			synctest.Wait()
+			if err := Wait(free); !errors.Is(err, want) {
+				t.Errorf("%v, want %v", err, want)
+			}
+		})
 	}
 }
 

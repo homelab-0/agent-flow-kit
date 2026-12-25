@@ -133,9 +133,14 @@ func (b *Browser) run(ctx context.Context, p page, expression string, out any) e
 }
 
 // ask calls one function of page.js. The token proves that a reused context
-// number still means the same document.
-func (b *Browser) ask(ctx context.Context, p page, out any, fn string) error {
-	return b.run(ctx, p, fmt.Sprintf("(() => { if (globalThis.afk?.token !== %q) throw 0; return afk.%s() ?? null })()", p.token, fn), out)
+// number still means the same document. The arguments go in as JSON, which is also
+// JavaScript, so text from the page cannot become code.
+func (b *Browser) ask(ctx context.Context, p page, out any, fn string, args ...any) error {
+	list, err := json.Marshal(append([]any{}, args...)) // never null
+	if err != nil {
+		return fmt.Errorf("%w: the page could not be asked", ErrUnverified)
+	}
+	return b.run(ctx, p, fmt.Sprintf("(() => { if (globalThis.afk?.token !== %q) throw 0; return afk.%s(...%s) ?? null })()", p.token, fn, list), out)
 }
 
 // state reads the page and returns a challenge if it asks for the person. One that
