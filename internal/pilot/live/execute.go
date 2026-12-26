@@ -71,7 +71,11 @@ func (s *Session) execute(t turn) {
 	case clarify:
 		s.finish(t, "What should I search for?", nil)
 	default:
-		// Only chat goes to Answer, not a request for something this can't do yet.
+		if t.plan.aboutPage() && s.pages != nil {
+			s.page(t)
+			return
+		}
+		// Only chat goes to Answer, not a request for something this can't do.
 		if t.plan.op == ask && s.options.Answer != nil && len(spokenWords(t.text)) > 0 {
 			s.converse(t)
 			return
@@ -105,7 +109,7 @@ func (s *Session) search(t turn) {
 	}
 	// The approval may have come late, or during a sound that takes it back.
 	if !s.update(t, func() {
-		s.asking, s.query, s.titles = false, query, nil
+		s.asking, s.query, s.titles, s.article = false, query, nil, false
 		s.publish("Working", after(t.missed, "Searching Google for "+query))
 	}) {
 		return
@@ -153,21 +157,32 @@ func (s *Session) open(t turn) {
 	}) {
 		return
 	}
+	// However this ends, no request waits for the page after it. One that did is only
+	// carried out if the page is verified.
+	over := func() { s.opening, s.followup = false, nil }
 	if !listed {
-		s.finish(t, "Which result? I need a current list first.", nil)
+		s.finish(t, "Which result? I need a current list first.", over)
 		return
 	}
 	err := act(t.ctx, func(ctx context.Context) error { return s.options.Browser.Open(ctx, t.plan.index) })
-	gone := func() { s.titles = nil }
+	gone := func() { over(); s.titles = nil }
 	switch {
 	case err == nil:
-		s.finish(t, "I opened "+title+".", gone)
+		var next *turn
+		if !s.update(t, func() { next = s.followup; gone(); s.article = true }) {
+			return
+		}
+		if next != nil { // it takes the place of the reply, in the same turn
+			s.page(turn{t.ctx, next.plan, next.text, t.missed})
+			return
+		}
+		s.finish(t, "I opened "+title+".", nil)
 	case errors.Is(err, browser.ErrStale), errors.Is(err, browser.ErrClosed):
 		s.finish(t, explain(err, ""), gone)
 	default:
 		// The list stays, but only a new request can use it, and the browser
 		// checks it again then.
-		s.finish(t, explain(err, "I couldn't verify that link. Please check the results."), nil)
+		s.finish(t, explain(err, "I couldn't verify that link. Please check the results."), over)
 	}
 }
 
