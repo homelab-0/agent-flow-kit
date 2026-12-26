@@ -39,7 +39,7 @@ var (
 	errOtherSpeech = errors.New("Pilot speech only works for the session that opened it")
 
 	errNoSpeechModel   = errors.New("Pilot has no speech model to use. It needs whisper-cli from whisper.cpp on your PATH, and either a ggml-tiny.en-q5_1.bin that you trust in afk/voice in your data folder, which is normally ~/.local/share, or an English model that passed afk pilot voice bench in the last 30 days. Then press Start")
-	errBadSpeechModel  = errors.New("none of the speech models in your last afk pilot voice bench passed. Run it again with another English model, then press Start")
+	errBadSpeechModel  = errors.New("none of the speech models in your last afk pilot voice bench passed. Check that whisper-cli is on your PATH and run the benchmark again with another English model, then press Start")
 	errLostSpeechModel = errors.New("Pilot can't use the speech model that passed your last afk pilot voice bench. That model or the whisper-cli on your PATH is missing or no longer the same. Check both and run the benchmark again, then press Start")
 	errNoSpeechFolder  = errors.New("Pilot can't find your AFK data folder. Set HOME to an absolute path, then start Pilot again")
 )
