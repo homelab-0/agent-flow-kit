@@ -22,6 +22,12 @@ import (
 //
 // Permission checks (turn.WithCheck) and the end that grant returns run under
 // the lock too. They must return at once and must not take it.
+//
+// Once permission is lost, nothing can be opened, updated or approved, but nothing
+// here watches for that. The panel goes on showing the session and its question until
+// the owner calls stop with the reason. So the owner must wait for the end of the
+// session's ctx, and a check that refuses for good must also end that ctx, or nobody
+// is woken, neither the owner nor nativeQuestion.wait.
 type nativeConsent struct {
 	ctx    context.Context // of companion.Run
 	closed bool            // the panel is gone or was told to quit
@@ -63,7 +69,7 @@ const (
 	nativeNothing   nativeDo = iota
 	nativeLook               // look for a microphone, open none, then call offer
 	nativeSetUp              // set up the session, and call finish when it is over
-	nativeInterrupt          // stop the current work of the session, which goes on
+	nativeInterrupt          // stop the current work of the session, which goes on if it still has permission
 	nativeQuit               // cancel the context of companion.Run
 )
 
@@ -175,8 +181,11 @@ func (c *nativeConsent) live(s *nativeSession) bool {
 // open reports whether the microphone of s may be opened now. found is what a
 // new look for the source gave, the zero Input if that failed. Anything but the
 // very source that Start was pressed for ends s. Call it right before every
-// opening, also after a mute, and open s.input with s.ctx. The panel shows the
-// session as active from here on.
+// opening, also after a mute, and open s.input with s.ctx.
+//
+// The first time, the panel starts to show the session as active, and nothing that
+// was displayed before is left. Later calls leave the display as it is, so clear
+// Muted with update.
 func (c *nativeConsent) open(s *nativeSession, found voice.Input) bool {
 	if !c.live(s) {
 		return false
@@ -186,14 +195,15 @@ func (c *nativeConsent) open(s *nativeSession, found voice.Input) bool {
 		return false
 	}
 	if !s.active {
-		s.active, c.shown.State = true, "Listening"
+		s.active, c.shown = true, companion.View{State: "Listening"}
 	}
 	return true
 }
 
 // update lets f change what is displayed about s: Transcript, Detail and Route,
 // and once it is active also State, Level, Muted and Working. view ignores all
-// else. update reports false, without calling f, if s is over.
+// else, and the first open drops what was set before it. update reports false,
+// without calling f, if s is over or has lost its permission.
 func (c *nativeConsent) update(s *nativeSession, f func(*companion.View)) bool {
 	if !c.live(s) {
 		return false
@@ -202,7 +212,8 @@ func (c *nativeConsent) update(s *nativeSession, f func(*companion.View)) bool {
 	return true
 }
 
-// stop ends the session, if there is one. It still exists until finish.
+// stop ends the session, if there is one, and shows detail as the reason. Only the
+// first reason counts. The session still exists until finish.
 func (c *nativeConsent) stop(detail string) {
 	if s := c.session; s != nil && !s.ended {
 		s.ended = true
