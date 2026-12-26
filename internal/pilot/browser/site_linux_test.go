@@ -39,6 +39,10 @@ type Site struct {
 	moved    bool   // clicks land beside the target
 	release  string // "refused" or "silent": what happens to a release on the target
 	detour   string // where every request for a document goes instead
+	results  []Result
+	leads    string     // where the armed result goes
+	cursor   [2]float64 // where the drawn cursor is
+	top      float64    // how far the page is scrolled, up to 1000
 }
 
 // Record is everything that reached the page.
@@ -71,7 +75,8 @@ func value(v any) any { return map[string]any{"result": map[string]any{"value": 
 // NewSite calls before as each command arrives, ahead of the answer.
 func NewSite(t *testing.T, before func(command string)) (*Browser, *Site) {
 	t.Helper()
-	s := &Site{pipe: openPipes(t), before: before, loader: "L", token: "T", address: "http://127.0.0.1:1/", waiting: map[string]string{}}
+	s := &Site{pipe: openPipes(t), before: before, loader: "L", token: "T", address: "http://127.0.0.1:1/", waiting: map[string]string{},
+		results: []Result{{"One", "http://127.0.0.1:1/one"}, {"Two", "http://127.0.0.1:1/two"}}}
 	b := driver(t, s.pipe.r, s.pipe.w)
 	_ = s.pipe.in.SetDeadline(time.Time{}) // a test can speak for longer
 	_ = s.pipe.out.SetDeadline(time.Time{})
@@ -135,6 +140,12 @@ func verb(m sent) string {
 	return m.Method
 }
 
+// arguments decodes what ask passes to a function of page.js.
+func arguments(expression string, out ...any) {
+	_, list, _ := strings.Cut(expression, "(...")
+	_ = json.NewDecoder(strings.NewReader(list)).Decode(&out)
+}
+
 func (s *Site) answer(m sent) any {
 	name := verb(m)
 	if m.Method == "Runtime.evaluate" && name == m.Method {
@@ -190,7 +201,7 @@ func (s *Site) act(m sent, name string) any {
 	case "Fetch.continueRequest":
 		id := m.Params["requestId"].(string)
 		s.loader, s.token, s.address = id, "", s.waiting[id]
-		s.focused, s.value, s.guard = false, "", ""
+		s.focused, s.value, s.guard, s.top = false, "", "", 0
 		if u, _ := url.Parse(s.address); u.Path == "/search" {
 			s.value = u.Query().Get("q")
 			s.record.Submitted = append(s.record.Submitted, s.value)
@@ -236,19 +247,25 @@ func (s *Site) evaluate(name, expression string) any {
 		if !strings.Contains(s.address, "/search?") {
 			return value([]any{})
 		}
-		return value([]map[string]any{{"title": "One", "url": "http://127.0.0.1:1/one"}, {"title": "Two", "url": "http://127.0.0.1:1/two"}})
-	case "arm":
-		s.guard, s.hit = "field", false
-		if strings.Contains(expression, `"kind":"result"`) {
-			s.guard = "result"
+		return value(s.results)
+	case "arm", "aim":
+		var w want
+		arguments(expression, &w)
+		if w.Kind == "result" && (w.Index >= len(s.results) || s.results[w.Index] != Result{w.Title, w.URL}) {
+			return value(map[string]any{"found": false})
 		}
-		fallthrough
-	case "aim":
+		if name == "arm" {
+			s.guard, s.hit, s.leads = w.Kind, false, w.URL
+		}
 		return value(map[string]any{"found": true, "clear": true, "x": 10, "y": 20})
 	case "article":
 		return value("An article.")
+	case "scroll":
+		return value(map[string]any{"y": s.top, "max": 1000, "w": 800, "h": 600})
+	case "cursor":
+		arguments(expression, &s.cursor[0], &s.cursor[1])
 	case "at":
-		return value(map[string]any{"x": 10, "y": 20})
+		return value(map[string]any{"x": s.cursor[0], "y": s.cursor[1]})
 	case "disarm":
 		s.guard = ""
 		return value(map[string]any{"hit": s.hit})
@@ -259,6 +276,8 @@ func (s *Site) evaluate(name, expression string) any {
 func (s *Site) mouse(m sent, name string) any {
 	on := m.Params["x"] == 10.0 && m.Params["y"] == 20.0
 	switch {
+	case name == "mouseWheel":
+		s.top = min(max(s.top+m.Params["deltaY"].(float64), 0), 1000)
 	case name == "mousePressed":
 		s.record.Presses++
 		s.down = true
@@ -278,7 +297,7 @@ func (s *Site) mouse(m sent, name string) any {
 		s.hit = true
 		s.record.Clicks++
 		if s.guard == "result" {
-			s.request("http://127.0.0.1:1/one")
+			s.request(s.leads)
 		}
 	}
 	return map[string]any{}
