@@ -285,6 +285,84 @@ func TestWhatEndsAWaitingQuestion(t *testing.T) {
 	}
 }
 
+// A result that nobody wants any more is not clicked, even if a request about a page
+// comes with those words. The browser is about to click while they are heard, so only
+// the final ones can let it. A click that was already sent is not recalled.
+func TestTakingAnOpenBack(t *testing.T) {
+	for _, tc := range []struct {
+		text, calls string // after the open
+		clicks      int
+	}{
+		{"Never mind, scroll down", "scroll true", 0},
+		{"No. Scroll down", "scroll true", 0},
+		{"no scroll down please", "scroll true", 0},
+		{"No, wait. Scroll up", "scroll false", 0},
+		{"Forget it. Scroll down", "scroll true", 0},
+		{"FORGET ABOUT THAT! Could you scroll down?", "scroll true", 0},
+		{"Hey ESC, um, okay, nevermind… please scroll down", "scroll true", 0},
+		{"Escape no — scroll down", "scroll true", 0},
+		{"Uh uh. Scroll down", "scroll true", 0}, // also means no when it is alone
+		{"Scratch that, how much does it cost?", "", 0},
+		{"Never mind. Summarize this page.", "", 0},
+		{"Wait, no, can you summarize this for me?", "", 0},
+		{"What does it say about weight? No, don't open it.", "", 0},
+		{"What does it say about weight, actually don't open that", "", 0},
+		{"What is a lamp?", "", 0},
+		{"", "", 0}, // the interim words may have been a no
+		{"Scroll down", "scroll true", 1},
+		{"Wait, scroll down", "scroll true", 1},
+		{"Actually, how much does it cost?", "read", 1},
+		{"Hey ESC, um, okay, can you summarize this for me, please?", "read", 1},
+		{"What does it say about having no battery?", "", 1},
+	} {
+		for _, sent := range []bool{false, true} {
+			t.Run(fmt.Sprint(tc.text, sent), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := readWith(t, t.Context())
+					s.say("Search for lamps")
+					ready, loaded, clicks := make(chan bool), make(chan bool), 0
+					s.act = func(ctx context.Context, call string) ([]string, error) {
+						if call != "open 1" {
+							return nil, gate.Submit(ctx)
+						}
+						<-ready
+						if err := gate.Submit(ctx); err != nil {
+							return nil, err
+						}
+						clicks++
+						<-loaded
+						return nil, gate.Check(ctx)
+					}
+					s.say("Open the second result")
+					s.expect(t, "search lamps, open 1", "lamps")
+					before, want := 0, tc.clicks
+					if sent {
+						close(ready)
+						synctest.Wait()
+						before, want = 1, 1
+					}
+					s.Onset()
+					if !sent {
+						close(ready)
+					}
+					for _, text := range []string{"no", "never mind", "how much"} {
+						s.Partial(text)
+						if s.later(); clicks != before {
+							t.Errorf("%d clicks after the interim words %q", clicks, text)
+						}
+					}
+					s.Final(tc.text)
+					close(loaded)
+					if v := s.settled(); clicks != want || v.State != "Listening" || tc.clicks == 0 && strings.Contains(v.Detail, "page says") {
+						t.Errorf("%d clicks, want %d: %+v", clicks, want, v)
+					}
+					s.expect(t, tc.calls, "")
+				})
+			})
+		}
+	}
+}
+
 var pageErrors = []error{
 	browser.ErrStale, browser.ErrClosed, browser.ErrHandoff, browser.ErrHidden, browser.ErrUnverified, context.Canceled, errors.New("private data"),
 }

@@ -3,6 +3,8 @@ package live
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"
 )
@@ -38,15 +40,23 @@ type PageBrowser interface {
 // needs a limit, and a page that is cut off could lose what takes back a quotation.
 const mostPage = 256 << 10
 
+// takenBack finds words that take an open back in a request about a page. They come
+// before it, or after a question that can end in any words. The parser reads past them,
+// because they mean nothing to the request itself. "Wait" and "actually" alone are not
+// enough. "Uh uh" can mean no, as in filler.
+var takenBack = regexp.MustCompile(`(?:^|[,.!?:] )` + softly + `(?:no|nope|nah|don't|do not|` + mind + `|uh+m*[ ,.!?]+uh+m*)\b`)
+
 // follow keeps a request about a page until that page is open, and reports whether it
 // did. The request belongs to the turn that opens the page, so whatever ends that ends
-// both. Only the latest one is kept.
+// both. Only the latest one is kept. If the same words take the open back, they replace
+// that turn like any other request, so a click that is not sent yet never is.
 func (s *Session) follow(text string) bool {
 	if !s.opening || len(text) > longest {
 		return false
 	}
 	plan := parse(text, s.query)
-	if !plan.aboutPage() {
+	said := address.ReplaceAllString(strings.ToLower(punctuated(text)), "")
+	if !plan.aboutPage() || takenBack.MatchString(said) {
 		return false
 	}
 	s.followup = &turn{plan: plan, text: shown(text)}
