@@ -217,7 +217,11 @@ func TestPilotNativeListenMute(t *testing.T) {
 				if r.ctx.Err() == nil {
 					t.Fatal("the recorder goes on")
 				}
-				f.expect(t, "stopping") // not off yet
+				now := "stopping" // not off yet
+				if tc.want == lost {
+					now = "stop, stopping" // without waiting for the recorder
+				}
+				f.expect(t, now)
 				late := func() {
 					for _, e := range []voice.Event{soundStarts, {Partial: "stop"}, {Final: "open Google"}, soundTooLong, {Level: 1}} {
 						r.emit(e)
@@ -440,7 +444,7 @@ func TestPilotNativeListenEnd(t *testing.T) {
 					f.expect(t, "onset")
 					if muted { // but the recorder has not exited
 						f.SetMuted(true)
-						f.expect(t, "stopping")
+						f.expect(t, "stop, stopping")
 					}
 					tc.end(cancel, refuse, r)
 					synctest.Wait()
