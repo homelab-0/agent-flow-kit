@@ -219,6 +219,55 @@ func TestPilotNativeSessionEarlyKey(t *testing.T) {
 	}
 }
 
+// Once the person has allowed the key test, that stays allowed, even if they end the session
+// before run has the answer. So what the guard says about an early press still counts.
+func TestPilotNativeSessionEndsOnceAllowed(t *testing.T) {
+	early := errors.New("Stop was pressed before its test was ready. Retry and wait for the prompt.")
+	for _, word := range []string{"end", "quit"} {
+		for name, want := range map[string][]error{"early key": {early}, "no early key": nil} {
+			t.Run(word+"/"+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := newSessionRig(t)
+					s.tested <- struct{}{} // the key works, but by then the session is over
+					if want != nil {
+						s.parts.guard = func(_ context.Context, prompt func(string), _ func(context.Context) error) error {
+							s.note("guard")
+							prompt(keyPrompt)
+							return early
+						}
+					}
+					opts, allowed := s.options(), false
+					run := opts.run
+					opts.run = func(ctx context.Context, in voice.Input, c nativeControls) error {
+						ask := c.Prompt
+						c.Prompt = func(ctx context.Context, text string) bool {
+							allowed = ask(ctx, text)
+							<-ctx.Done() // the answer is on its way back when word is pressed
+							return allowed
+						}
+						return run(ctx, in, c)
+					}
+					go func() { s.result <- runNativePanel(t.Context(), opts) }()
+					s.press("start " + strconv.Itoa(s.shows("Ready").ConsentID))
+					s.answer("allow")
+					if s.now(); !allowed || s.ctx.Err() != nil || len(s.errs) != 0 {
+						t.Fatalf("allowed %v, and the grant ended with %v", allowed, s.ctx.Err())
+					}
+					s.press(word)
+					err := s.returned()
+					if want == nil && err != context.Canceled || want != nil && (!errors.Is(err, early) || !errors.Is(err, context.Canceled)) {
+						t.Errorf("returned %v", err)
+					}
+					s.did("guard") // and nothing else has started
+					s.press("quit")
+					s.ended(want...)
+					s.sane()
+				})
+			})
+		}
+	}
+}
+
 // A guard that fails for another reason is heard, even if the person ends the session before
 // it has returned.
 func TestPilotNativeSessionGuardFailsLate(t *testing.T) {

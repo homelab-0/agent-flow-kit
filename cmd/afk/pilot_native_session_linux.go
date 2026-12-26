@@ -50,10 +50,10 @@ func (p nativeParts) run(ctx context.Context, in voice.Input, c nativeControls) 
 	started, refused := false, false
 	var failed error // kept apart, so that the guard returns only its own reason
 	over := p.guard(ctx, func(text string) {
-		if !c.Prompt(ctx, text) {
+		// Only the answer counts. ctx can also end right after the person has allowed this.
+		if refused = !c.Prompt(ctx, text); refused {
 			g.end(context.Canceled) // the panel has done that already. No test may follow
 		}
-		refused = ctx.Err() != nil
 	}, func(guarded context.Context) error {
 		started = true
 		// The panel only watches the grant. Closing can take seconds, so end that as soon
