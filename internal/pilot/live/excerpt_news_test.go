@@ -122,7 +122,7 @@ func TestExcerptQuotesNewsBelowAReportedDenial(t *testing.T) {
 		})
 	}
 	for _, denial := range []string{"The minister said these claims are false.", "Experts say the claims are false.", "The bank said our reports were false.", "The bank said the claims above were false.", "The bank said this was false.", "We got it wrong."} {
-		checkExcerpts(t, []excerptCase{{"held back: " + denial, "Accept cookies\n" + denial + "\n" + article, summarize, noPassage}, {"until the navigation: " + denial, "Accept cookies\n" + denial + "\nMenu\n" + newsLead, summarize, newsLead}})
+		checkExcerpts(t, []excerptCase{{"held back: " + denial, "Accept cookies\n" + denial + "\n" + article, summarize, noPassage}, {"across the navigation: " + denial, "Accept cookies\n" + denial + "\nMenu\n" + newsLead, summarize, noPassage}})
 	}
 }
 
