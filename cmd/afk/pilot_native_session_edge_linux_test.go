@@ -268,6 +268,7 @@ func TestPilotNativeSessionFindsNoModel(t *testing.T) {
 		"failed, now without whisper-cli": {func(t *testing.T, f speechFiles) {
 			f.score(t, f.measured, true, 0)
 			f.model(t, "tiny")
+			t.Setenv("PATH", f.bin) // or else one that this computer has would be next
 			remove(t, f.bin+"/whisper-cli")
 		}, errBadSpeechModel},
 		"passed, but is gone": {func(t *testing.T, f speechFiles) {
@@ -276,6 +277,7 @@ func TestPilotNativeSessionFindsNoModel(t *testing.T) {
 		}, errLostSpeechModel},
 		"passed, now without whisper-cli": {func(t *testing.T, f speechFiles) {
 			f.score(t, f.measured, false, 0)
+			t.Setenv("PATH", f.bin) // or else one that this computer has would be next
 			remove(t, f.bin+"/whisper-cli")
 		}, errLostSpeechModel},
 		"passed, then whisper-cli changed": {func(t *testing.T, f speechFiles) {
@@ -576,8 +578,11 @@ func privateStop(t *testing.T) (socket string) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	real, err := filepath.EvalSymlinks(dir)
 	base, wrong := filepath.EvalSymlinks(os.TempDir())
-	if info, gone := os.Lstat(dir); errors.Join(err, wrong, gone) != nil || filepath.Dir(real) != base || info.Mode() != os.ModeDir|0o700 {
-		t.Fatal("no private folder", real, base, err, wrong, gone)
+	above, lost := os.Stat(base)
+	// Only the setgid bit can come from the folder above, and changes nothing about who may enter.
+	if info, gone := os.Lstat(dir); errors.Join(err, wrong, lost, gone) != nil || filepath.Dir(real) != base ||
+		info.Mode()&^(above.Mode()&os.ModeSetgid) != os.ModeDir|0o700 {
+		t.Fatal("no private folder", real, base, err, wrong, lost, gone)
 	}
 	if socket = filepath.Join(real, "afk-pilot-stop.sock"); len(socket) > 107 {
 		t.Skip("TMPDIR is too long for a socket")
@@ -668,11 +673,16 @@ func TestPilotNativeSessionKeyGuard(t *testing.T) {
 			if err := ends(socket); err != nil {
 				t.Fatal(err)
 			}
-			// The key ends the recording and the grant separately. So the panel can first say, just
-			// as truly, that the microphone is closing. That is not yet the end of the session,
-			// which must be shown too while the recorder is still open.
-			const first = "Speech: Measured · tiny.en-q5_1.\nThe microphone is closing."
+			// The key ends the recording, the work and the grant separately. So the panel can first
+			// say, just as truly, that the work has stopped, that the microphone is closing, or one
+			// and then both. That is not yet the end of the session, which must be shown too while
+			// the recorder is still open.
 			const closing = "Closing.\nThe microphone is still closing."
+			const stopped, note = "Stopped. A submitted search can't be recalled.", "\nThe microphone is closing."
+			shows := func(detail string, level float64) companion.View {
+				return companion.View{State: "Interrupted", Microphone: headset.Name, Scope: consentTerms, Detail: detail, Level: level, Active: true}
+			}
+			early := []companion.View{shows(stopped, 0.5), shows("Speech: Measured · tiny.en-q5_1."+note, 0), shows(stopped+note, 0)}
 			did := func() string {
 				s.logMu.Lock()
 				defer s.logMu.Unlock()
@@ -680,11 +690,11 @@ func TestPilotNativeSessionKeyGuard(t *testing.T) {
 			}
 			opened := strings.TrimPrefix(sessionSetup, "guard, ") // the real one is not in the log
 			until("closing", func(v companion.View) bool {
-				ended := v.State == "Interrupted" && v.Detail == closing
-				if v.State == "Interrupted" && !ended && v.Detail != first || !v.Active || v.Muted ||
-					strings.Contains(v.Detail, "Mic off") || did() != opened || len(s.errs) != 0 {
+				ended, i := v == shows(closing, 0), slices.Index(early, v)
+				if !ended && i < 0 || did() != opened || len(s.errs) != 0 {
 					t.Fatalf("while the microphone closes: %+v after %q", v, did())
 				}
+				early = early[max(i+1, len(early)-1):] // only both can follow one, and nothing both
 				return ended
 			})
 			closeMic()
