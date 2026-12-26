@@ -271,7 +271,15 @@ const (
 	pageAdverbs = `(?:(?:just|still|also|now|never|[\w-]+ly) )*`
 	pageVerdict = `(?:` + pageWrong + `|(?:true|correct|right|accurate|the case|myth|hoax|rumou?r|lie)\b)`
 	// "In our tests, not true.", "As it turns out, completely false."
-	pageAlone = `^\W*(?:[\w'’-]+ ){0,5}[\w'’-]+, (?:(?:but|quite|just|still|[\w-]+ly) )*(?:` + pageWrong + `|not (?:[\w-]+ly )?(?:true|correct|right|accurate|the case))` + pageEnds
+	pageAlone = `^\W*(?:[\w'’-]+ ){0,5}[\w'’-]+, (?:(?:but|quite|just|still|[\w-]+ly) )*(?:` + pageWrong + `|(?:not|no longer) (?:[\w-]+ly )?(?:true|correct|right|accurate|the case))` + pageEnds
+	pageNext  = `[,;] (?:and|but|yet|so|while|whereas|though|although)\b`
+	// A denial without a subject: "In our tests, simply", then "no longer true".
+	pageNoSubject = `(?:(?:as|in|on|from|by|after|according|sorry|turns)\b(?: [\w'’-]+){0,6}, (?:but )?)?(?:(?:[\w-]+ly|not|all|just|quite|still|even|also|too|very|and)[ ,]+)*`
+	pageUntrue    = `(?:not|never|hardly|no longer) (?:(?:[\w-]+ly|even|quite|always|at all) )?(?:true|correct|right|accurate|the case)`
+	// "Sorry, that", then "we got it completely wrong", then "about the cable".
+	pageSorry = `(?:(?:sorry|apologies|oops|(?:corrections?|update|edit)(?: \([^)]*\))?|(?:it )?turns out|(?:we|i)(?: are| am|['’]re|['’]m)? (?:(?:very|so|[\w-]+ly) )?(?:sorry|regret|admit))(?:,? (?:that|but))?\W+)*`
+	pageErred = `(?:we|i|you|they)(?:['’]ve| have| had)? (?:(?:got|had) (?:it|this|that|them|these|those)(?: one)?|was|were) (?:(?:all|both|so|very|quite|just|dead|[\w-]+ly) )*wrong`
+	pageAfter = `(?:,? (?:(?:and )?(?:we are )?sorry|here|above|earlier|before|today|yesterday|(?:in|on|with|about|of|at|for)(?: [\w'’-]+){1,3}))*`
 	// What somebody said, or where it is written.
 	pageSaid = `(?:claims?|advice|statements?|stor(?:y|ies)|reports?|rumou?rs?|myths?|ideas?|beliefs?|notions?|theor(?:y|ies)|assumptions?|answers?|labels?|box|headlines?|sentences?|paragraphs?|texts?|lines?|articles?|numbers?|figures?|estimates?|information|instructions?|warnings?|quotes?|descriptions?|sellers?|makers?|manufacturers?|authors?|offers?|deals?)`
 )
@@ -298,9 +306,8 @@ var (
 	pageCorrection = regexp.MustCompile(`(?i)^(?:corrections?|corrected|errat(?:um|a)|clarification|retraction)\b|^(?:update|edit)(?: \([^)]*\))?:|\bwe (?:were wrong|made an? (?:mistake|error))\b|\b(?:typo|misprint|inaccurate|exaggerated|out of date)\b`)
 	// A correction that does not say what is wrong, or what is so instead: "We made a
 	// mistake.", but not "We made a mistake: the museum opens at ten."
-	pageBareCorrection = regexp.MustCompile(`(?i)` + pageLead + `(?:(?:sorry|apologies|oops|(?:corrections?|update|edit)(?: \([^)]*\))?|(?:we|i)(?: are| am|['’]re|['’]m)? (?:(?:very|so|[\w-]+ly) )?(?:sorry|regret|admit))(?:,? (?:that|but))?\W+)*` +
-		`(?:we made an? (?:mistake|error)|(?:it|this|that|they|these|those|there|(?:the|this|these|our) (?:[\w-]+ )?` + pageSaid + `(?: above)?) ` + pageAux + ` (?:[\w-]+ly |an? )*(?:typo|misprint|inaccurate|exaggerated|out of date))` +
-		`(?:,? (?:(?:and )?(?:we are )?sorry|here|above|earlier|before|today|yesterday|(?:in|on|with|about|of|at|for)(?: [\w'’-]+){1,3}))*\W*$`)
+	pageBareCorrection = regexp.MustCompile(`(?i)` + pageLead + pageSorry +
+		`(?:` + pageErred + `|we made an? (?:mistake|error)|(?:it|this|that|they|these|those|there|(?:the|this|these|our) (?:[\w-]+ )?` + pageSaid + `(?: above)?) ` + pageAux + ` (?:[\w-]+ly |an? )*(?:typo|misprint|inaccurate|exaggerated|out of date))` + pageAfter + `\W*$`)
 	// Words for what was said before, and for falling short of it.
 	pageBack  = regexp.MustCompile(`(?i)\bit\b|^this (?:is|was|did|does|has|never)|\bthis\W*$`)
 	pageShort = regexp.MustCompile(`(?i)\b(?:that|there|so|last(?:s|ed)?|reach(?:es|ed)?|close|near)\b`)
@@ -308,6 +315,9 @@ var (
 	pageTakesBack = regexp.MustCompile(`(?i)` +
 		// "Not true.", "That is wrong."
 		`^\W*(?:[\w'’-]+,? ){0,3}` + pageWrong + pageEnds + `|` + pageAlone +
+		// "No longer accurate, but the report was.", "Sorry, we got it wrong."
+		`|` + pageLead + pageNoSubject + `(?:false|untrue|incorrect|wrong|not so|` + pageUntrue + `)(?: (?:at all|either|really|any ?more))?` + pageNext +
+		`|(?:^\W*|, |\b(?:but|and|admit|regret|out)(?: that)? )` + pageErred + `\b` +
 		// "The advice is dangerously wrong for most cables."
 		`|\b(?:is|are|was|were|be|been|proved|proven|turned out|(?:it|this|that)['’]s|(?:they|these|those)['’]re)(?:` + pageAside + `|(?: (?:not|also|all|just|still|now|quite|very|too|[\w-]+ly))* )(?:` + pageWrong + `|an? (?:[\w-]+ )?(?:myth|hoax|rumou?r|lie))\b` +
 		// "None of it was ever true.", "The advice isn't correct."
@@ -328,7 +338,8 @@ var (
 		// "Both are false.", "Everything you just read is wrong."
 		`|(?:both|all|most|some|none|neither|many|everything) ` + pageAux + `\b` +
 		`|(?:all|most|much|everything|anything|nothing)(?: of what)?(?: that)? (?:i|we|you|they|he|she)(?:['’]ve| have| had)?(?: just| already)? (?:read|saw|seen|heard|said|wrote|written|told|claimed|reported|published|posted|stated)(?: (?:you|us|here|above|before|earlier|so far|today))* ` + pageAux + `\b` +
-		`|(?:(?:[\w-]+ly|not|all|just|quite|still|even|also|too|very|and)[ ,]+)*(?:` + pageWrong + `|(?:not|never|hardly) (?:[\w-]+ly |even |quite )?(?:true|correct|right|accurate|the case))(?: (?:for|in|at|about|to|on|as|when|if|either|really|now|yet|so|any ?more)\b|\W*$)` +
+		`|` + pageNoSubject + `(?:(?:` + pageWrong + `|` + pageUntrue + `)(?: (?:for|in|at|about|to|on|as|when|if|either|really|now|yet|so|any ?more)\b|` + pageNext + `|\W*$)|` + pageUntrue + `(?: ?[^\w\s'’-]| (?:-|but|though|although|because|since) ))` +
+		`|` + pageSorry + pageErred + pageAfter + `(?:\W*$|[,;] (?:but|yet|while|whereas|though|although)\b)` +
 		`|what (?:i|we|you|he|she|they|it)\b` +
 		`|(?:the|this|these|such|both|all|every|no|neither|our|your|their|his|her|its)(?: [\w'’-]+){0,2}? ` + pageSaid + `(?:` + pageAside + `| )(?:[\w'’-]+,? ){0,5}?` + pageVerdict + `)` +
 		`|\b(?:(?:above|preceding)(?: [\w-]+)?|(?:like|of) (?:that|this|these|those|it|them)) ` + pageAux + `\b` +
@@ -351,7 +362,7 @@ var (
 		`|(?:(?:was|were|are|am|been) )?(?:ma(?:ke|de|king)|say|said|wr(?:ite|ote|itten)|g(?:ave|iven?|et|ot)|t(?:ell|old)|had|heard|read|s(?:ee|aw|een)|found|received|sent|show(?:ed|n)|used|ran|followed|(?:publish|print|post|report|repeat|quot|cit|shar|releas|mention|stat|describ)ed)(?: (?:you|us|people|readers))?` +
 		`(?:,| (?:(?:online )?` + pageAdverbs + `(?:` + pageAux + `(?:n['’]t|not)?|turns|seems|appears)|above|here|before|earlier|previously|today|yesterday|(?:last|this) (?:week|month|year|time|morning|spring|summer|autumn|fall|winter)|(?:(?:an?|a few|some|many|several|` + pageNumber + `) )?(?:hour|day|week|month|year)s? ago)\b))`)
 	// ", but the report we read was accurate"
-	pageNextClause = regexp.MustCompile(`(?i)[,;] (?:and|but|yet|so|while|whereas|though|although)\b`)
+	pageNextClause = regexp.MustCompile(`(?i)` + pageNext)
 	// Where a copying rule goes on after what must not be copied, and what may
 	// follow there that is only about who may copy, and how. Whatever is not on this
 	// list counts as a message about the page, so no list of messages is needed.
@@ -378,6 +389,10 @@ var (
 		`|\bthe (?:[\w'’-]+ ){0,2}(?:` + pageSaid + `|` + pageContent + `|former|latter|rest|others?|same|opposite|contrary|facts?|truth|sections?|passages?|posts?|reviews?|news|versions?|writers?|publishers?|owners?|subjects?|topics?|things?|places?|products?|items?|devices?|models?|events?|company|companies|business|shops?|stores?|services?|buildings?|groups?|teams?|persons?|people|m[ae]n|wom[ae]n)\b` +
 		`|\bthe (?:\w{1,2}|(?:[\w'’-]+ )?ones?|(?:first|second|last|two|three|previous|following) ` + pageAux + `)\b` +
 		`|^that (?:[\w'’-]+ ){1,3}?(?:[\w-]+ed|made|said|wrote|told|gave|saw|heard|read|found)(?: [\w-]+){0,2} (?:` + pageAux + `|turns|seems|appears)`)
+	// "The hours are", "visitors can trust the opening hours", but not "the hours of
+	// sleep are" or "the train schedule is". They are what "opens at nine" says.
+	pageHours = regexp.MustCompile(`(?i)(?:^that (?:the|our) (?:(?:daily|weekly|regular|usual|current|new|listed) )?(?:hours|schedule)|\b(?:opening|closing|visiting|business) (?:hours|times?|schedule)(?: on [\w-]+)?)(?: (?:` + pageAux + `|never|always|still|change|vary|stay|remain|apply)\b|\W*$)`)
+	pageOpens = regexp.MustCompile(`(?i)\b(?:open(?:s|ed)?|close[sd]?)(?: [\w'’-]+){0,3} (?:at|from|until|till|between|daily|every|all day|on [\w-]+days?|\d+)\b`)
 	// "Cities" and "movies", then "boxes", "headache" and "cables".
 	pagePluralY = regexp.MustCompile(`(?i)([a-z]{2})ies?\b`)
 	pagePlural  = regexp.MustCompile(`(?i)([a-z]{2}(?:x|ch|sh))es?\b|([a-z]{2}[^\Wi])s\b`)
@@ -670,6 +685,7 @@ func (rows pageText) tieMessage(i int) {
 	singular := func(text string) string {
 		return pagePlural.ReplaceAllString(pagePluralY.ReplaceAllString(text, "${1}y"), "$1$2")
 	}
+	hours := pageHours.MatchString(note.text)
 	note.text = singular(note.text)
 	tied, above := !own, false
 	for k := max(0, i-2*maxPageLook); k < min(len(rows), i+1+2*maxPageLook); k++ {
@@ -680,7 +696,7 @@ func (rows pageText) tieMessage(i int) {
 		if k > i && above && heading {
 			break
 		}
-		if own && !note.shares(&pageSentence{text: singular(rows[k].text)}) {
+		if own && !note.shares(&pageSentence{text: singular(rows[k].text)}) && !(hours && pageOpens.MatchString(rows[k].text)) {
 			continue
 		}
 		tied = true
@@ -805,6 +821,9 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 	from, to = i, i
 	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].aside() && rows[from].leansOn(&rows[from-1], op); from-- {
 		size += len(rows[from-1].text)
+	}
+	for !fact && from < i && pageBareCorrection.MatchString(rows[from].text) && rows.detached(from) {
+		from++ // "We got it wrong. The museum opens at ten."
 	}
 	// "That is not true." right after a notice: what it is about cannot be quoted.
 	if !fact && (rows[from].apart || rows.detached(from)) {
