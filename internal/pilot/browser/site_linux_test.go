@@ -27,6 +27,7 @@ type Site struct {
 	loader   string
 	token    string
 	address  string
+	script   string // the address that page.js gives, if it is not the same one
 	focused  bool
 	value    string
 	guard    string // the kind of target that is armed
@@ -238,7 +239,7 @@ func (s *Site) evaluate(name, expression string) any {
 		if strings.Contains(s.address, "/sorry/") {
 			gate = "a check from the search site"
 		}
-		return value(map[string]any{"ready": "complete", "url": s.address, "type": "text/html", "status": 200, "gate": gate})
+		return value(map[string]any{"ready": "complete", "url": cmp.Or(s.script, s.address), "type": "text/html", "status": 200, "gate": gate})
 	case "field":
 		return value(map[string]any{"n": 1, "safe": true, "focused": s.focused, "value": s.value})
 	case "clear":
