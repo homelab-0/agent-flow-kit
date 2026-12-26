@@ -37,6 +37,10 @@ type nativePanelOptions struct {
 	// It returns once all of that has ended, with the microphone closed. That includes the
 	// cleanup, whose error it returns too. It returns the end of a context itself, not
 	// wrapped, and wraps errors in nativeShown if the person should read their text.
+	//
+	// It can end the grant itself with context.Canceled, to close at once for its own Stop
+	// key or a failure. What it returns says which: context.Canceled, alone or joined, is
+	// for the key.
 	run func(ctx context.Context, in voice.Input, c nativeControls) error
 }
 
@@ -120,6 +124,15 @@ func nativeTexts(err, over error) (texts []string) {
 	return texts
 }
 
+// nativeStopped reports whether err is or joins the plain end of a context. One that is
+// wrapped may be of something else, such as the cleanup.
+func nativeStopped(err error) bool {
+	if several, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(several.Unwrap(), nativeStopped)
+	}
+	return err == context.Canceled
+}
+
 // nativeOver says why a grant is over, without a word about the microphone.
 func nativeOver(why error) string {
 	switch why {
@@ -179,6 +192,9 @@ type nativePanelSession struct {
 	status live.Status
 	mic    nativeMic
 	why    string // it ended, once it has
+	// Its grant was cancelled, but not by a press: the session did that, or the panel is
+	// going. Until the session returns, why only says that it closes.
+	unsaid bool
 
 	stop  func()
 	mute  func(bool)
@@ -188,6 +204,7 @@ type nativePanelSession struct {
 	open  bool          // mute(false), which is due
 	muted bool          // what the person wants
 	again bool          // Unmute was pressed, and the recorder for that has not started yet
+	stale bool          // a mute cuts off the recorder that was looked for last, even if that still starts
 	// No recorder runs, because of a mute or because the last one has exited. The next one
 	// says so before it starts.
 	off bool
@@ -282,7 +299,7 @@ func (p *nativePanel) action(word string) {
 			s.poke()
 		case s == nil || !s.active || s.ended:
 		case word == "mute":
-			s.muted, s.again, s.cut, s.open = true, false, true, false
+			s.muted, s.again, s.stale, s.cut, s.open = true, false, true, true, false
 			s.off = s.off || s.mic.State == nativeMicOff
 			s.poke()
 		case word == "unmute" && s.muted:
@@ -341,6 +358,11 @@ func (s *nativePanelSession) live() {
 		if len(texts) > 0 {
 			p.failed = nativeShown{strings.Join(texts, " "), err}
 		}
+		if s.unsaid {
+			if s.why = "The session ended."; nativeStopped(err) {
+				s.why = "Stopped."
+			}
+		}
 		p.reason = nativeLines(s.why, nativeLines(texts...), "Mic off.")
 		p.current = nil
 		p.consent.finish(s.nativeSession, nativeLines(p.reason, "Looking for a microphone."))
@@ -353,6 +375,7 @@ func (s *nativePanelSession) settle() {
 	c := s.panel.consent
 	if !s.ended {
 		if over := granted(s.grant); over != nil {
+			s.unsaid = over == context.Canceled
 			c.stop(nativeOver(over))
 		}
 	}
@@ -436,6 +459,13 @@ func (s *nativePanelSession) due() func() {
 	return nil
 }
 
+// renew notes that the next recorder to start is one that no mute has cut off, because
+// the last one is gone or another one is looked for. That takes an unmute that relay has
+// passed on: the listener looks for a mute once more after Open, before it reports a start.
+func (s *nativePanelSession) renew() {
+	s.stale = s.stale && (s.muted || s.open)
+}
+
 func (s *nativePanelSession) controls() nativeControls {
 	p, c := s.panel, s.panel.consent
 	// Each change is only for the time that the session has permission.
@@ -469,7 +499,9 @@ func (s *nativePanelSession) controls() nativeControls {
 		Open: func(found voice.Input) (ok bool) {
 			change(func() {
 				if s.stop != nil && (s.active || c.asked == nil) {
-					ok = c.open(s.nativeSession, found)
+					if ok = c.open(s.nativeSession, found); ok {
+						s.renew()
+					}
 				}
 			})
 			return ok
@@ -477,11 +509,16 @@ func (s *nativePanelSession) controls() nativeControls {
 		Mic: func(now nativeMic) {
 			p.change(func() {
 				if p.current == s { // it also counts while the session ends
-					// A late level is of the recorder that the mute cuts off. So is a start from
-					// before relay has passed on the mute and the unmute.
-					started := now.State == nativeMicStarting || now.State == nativeMicOn && s.mic.State == nativeMicOff
-					s.again = s.again && (s.open || !started)
-					s.mic, s.off = now, now.State == nativeMicOff
+					// A late level is of the recorder that the mute cuts off. So is a stale start, and
+					// any from before relay has passed on the mute and the unmute.
+					switch {
+					case s.open:
+					case now.State == nativeMicStarting && !s.stale, now.State == nativeMicOn && s.mic.State == nativeMicOff:
+						s.again = false
+					}
+					if s.mic, s.off = now, now.State == nativeMicOff; s.off {
+						s.renew()
+					}
 				}
 			})
 		},
