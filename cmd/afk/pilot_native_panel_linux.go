@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/companion"
@@ -136,6 +137,16 @@ func nativeLines(parts ...string) string {
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
 }
 
+// nativeNoted adds a note about the microphone to a remark. It comes after a short one. The
+// panel cuts off the end of a long one, and shows even less of it without scrolling, so
+// there the note comes first.
+func nativeNoted(detail, note string) string {
+	if utf8.RuneCountInString(detail) > 300 || strings.Count(detail, "\n") > 5 {
+		return nativeLines(note, detail)
+	}
+	return nativeLines(detail, note)
+}
+
 // nativePanel runs sessions for one companion.Run, one at a time.
 //
 // mu guards everything below it, including the fields of session. Every change goes
@@ -176,7 +187,7 @@ type nativePanelSession struct {
 	cut   bool          // mute(true) is due, and comes before
 	open  bool          // mute(false), which is due
 	muted bool          // what the person wants
-	again bool          // Unmute was pressed, and no recorder has started since
+	again bool          // Unmute was pressed, and the recorder for that has not started yet
 	// No recorder runs, because of a mute or because the last one has exited. The next one
 	// says so before it starts.
 	off bool
@@ -230,6 +241,10 @@ func (p *nativePanel) action(word string) {
 		var refused error
 		asked := false
 		var started *nativeSession
+		var key *nativeQuestion // the key test, if that is open
+		if s := p.current; s != nil && !s.active {
+			key = p.consent.asked
+		}
 		do, started = p.consent.press(word, func() (context.Context, context.CancelFunc, error) {
 			asked = true
 			if g, refused = newGrant(p.ctx, p.opts.clock); refused != nil {
@@ -248,6 +263,9 @@ func (p *nativePanel) action(word string) {
 			}
 		}
 		s := p.current
+		if key != nil && !key.allowed && p.consent.asked != key {
+			s.unset("The Stop key was not set up.")
+		}
 		switch {
 		case do == nativeSetUp:
 			s = &nativePanelSession{nativeSession: started, panel: p, grant: g, wake: make(chan struct{}, 1),
@@ -340,7 +358,7 @@ func (s *nativePanelSession) settle() {
 	}
 	v := companion.View{State: s.status.State, Transcript: s.status.Transcript, Detail: s.status.Detail, Route: s.status.Route,
 		Muted: s.off, Working: s.status.State == "Working"}
-	note := ""
+	note, state := "", "" // state replaces one that claims to listen
 	switch {
 	case s.ended:
 		if s.why == "" {
@@ -360,15 +378,19 @@ func (s *nativePanelSession) settle() {
 	case s.off && !s.again:
 		note = "The microphone is closed."
 	case s.mic.State == nativeMicOff || s.mic.State == nativeMicStarting:
-		note = "The microphone is opening."
-		if v.State == "Listening" || v.State == "Hearing" {
-			v.State = "Starting"
-		}
+		note, state = "The microphone is opening.", "Starting"
+	case s.again: // the recorder that the mute cuts off can still be open, but its words are lost
+		note, state = "The microphone is restarting. Wait before you speak.", "Starting"
+	case s.mic.State == nativeMicStopping:
+		note, state = "The microphone is closing.", "Interrupted"
+	}
+	if state != "" && (v.State == "Listening" || v.State == "Hearing") {
+		v.State = state
 	}
 	if s.mic.State == nativeMicOn {
 		v.Level = s.mic.Level
 	}
-	v.Detail = nativeLines(v.Detail, note)
+	v.Detail = nativeNoted(v.Detail, note)
 	c.shown = v
 }
 
@@ -455,11 +477,22 @@ func (s *nativePanelSession) controls() nativeControls {
 		Mic: func(now nativeMic) {
 			p.change(func() {
 				if p.current == s { // it also counts while the session ends
+					// A late level is of the recorder that the mute cuts off. So is a start from
+					// before relay has passed on the mute and the unmute.
+					started := now.State == nativeMicStarting || now.State == nativeMicOn && s.mic.State == nativeMicOff
+					s.again = s.again && (s.open || !started)
 					s.mic, s.off = now, now.State == nativeMicOff
-					s.again = s.again && (s.off || now.State == nativeMicStopping)
 				}
 			})
 		},
+	}
+}
+
+// unset ends the setup without a Stop key. If something else has ended the permission
+// already, settle says that instead. A reason that is shown stays.
+func (s *nativePanelSession) unset(why string) {
+	if !s.ended && granted(s.grant) == nil {
+		s.panel.consent.stop(why)
 	}
 }
 
@@ -481,7 +514,7 @@ func (s *nativePanelSession) prompt(ctx context.Context, text string) (ok bool) 
 				return
 			}
 		}
-		c.stop("The Stop key could not be set up.")
+		s.unset("The Stop key could not be set up.")
 	})
 	if q == nil {
 		return false
@@ -491,8 +524,8 @@ func (s *nativePanelSession) prompt(ctx context.Context, text string) (ok bool) 
 	p.change(func() {
 		if ok = c.use(q, ""); ok {
 			s.setup = text
-		} else if !s.ended {
-			c.stop("The Stop key was not set up.")
+		} else {
+			s.unset("The Stop key was not set up.")
 		}
 	})
 	return ok
