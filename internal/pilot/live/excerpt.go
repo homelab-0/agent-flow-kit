@@ -34,6 +34,8 @@ type pageSentence struct {
 	held     int   // how many sentences above is somebody's denial that may be about it, if any
 	above    int   // how many sentences above is a denial to quote with it, if any
 	below    int   // how many sentences below is one, if any
+	ties     int   // how many sentences above, all in a row, are not quoted without this one
+	rule     bool  // forbids copying the page, whether that limits something or not
 	denies   bool  // is somebody's denial that may be news
 	cut      bool  // is a denial with a statement somewhere above it
 	admitted bool  // is below an omitted correction that may be about it
@@ -715,6 +717,7 @@ func (rows pageText) markFooters() {
 		if rights == nil {
 			continue
 		}
+		rows[i].rule = true
 		rows[i].unclear = rights[1]+rights[2] != "" && !rows.namesThePage(i, rights[2] != "")
 		if i > 0 && rows[i-1].limits { // rules in a row stay together
 			rows[i].limits, rows[i].unclear = true, rows[i].unclear || rows[i-1].unclear
@@ -729,12 +732,35 @@ func (rows pageText) markFooters() {
 // markLists ties a correction to the whole list above it, however long that is. A
 // line with one sentence that can be quoted may be an item, and is tied only once.
 // What somebody else said, or an admission, may as well end an ordinary story, so
-// lines that may be one only need to be quoted along with it.
+// lines that may be one only need to be quoted along with it. If another one follows,
+// they need both, unless the first is an admission. What the page itself says about
+// several claims is about all of the lines above, no matter what else is among them,
+// but for a list with a correction of its own and a heading below that.
 func (rows pageText) markLists() {
-	top := 0 // below the last correction
+	// The first lines below the last correction of each kind: one by the page itself, one
+	// after which no line above needs a second, and any. They only move down, so no line
+	// is looked at more than once for each.
+	own, once, top := 0, 0, 0
+	starts := make([]int, len(rows)) // of each sentence in the text
+	tie := func(k, i int) {
+		switch size := starts[i] - starts[k] + len(rows[i].text); {
+		case rows[k].words < 4 || len(rows[k].text) > maxPageSentence: // not quoted anyway
+		case size <= maxPagePassage:
+			rows[k].limit = max(rows[k].limit, i-k)
+		default:
+			rows[k].under = k + 1 // no quotation can have both
+		}
+	}
 	for i := range rows {
 		row := &rows[i]
-		if !row.newLine || strings.HasSuffix(row.text, ":") {
+		if i > 0 {
+			starts[i] = starts[i-1] + len(rows[i-1].text) + 1
+		}
+		if !row.newLine || pageNavigation.MatchString(row.text) {
+			own, once, top = i+1, i+1, i+1
+			continue
+		}
+		if strings.HasSuffix(row.text, ":") {
 			continue
 		}
 		said := row.reported()
@@ -745,27 +771,43 @@ func (rows pageText) markLists() {
 		if !theirs && (!several && !admits && !plural || !row.retracts()) {
 			continue
 		}
-		from, story := top, top
-		if said.above || !several {
-			from, story = rows.listAbove(top, i)
+		if several && !said.above {
+			for k, headed := i-1, false; k >= own; k-- {
+				if headed = headed || rows[k].heads(); headed && rows[k].ties > 0 {
+					k -= rows[k].ties // another list, which has its own
+					continue
+				}
+				tie(k, i)
+			}
+			own, once, top = i+1, i+1, i+1
+			continue
+		}
+		from, story := rows.listAbove(top, i)
+		if rows[story].heads() {
+			once = story
 		}
 		if !several && !admits && !theirs { // "The reports were false." may be about any text
 			from = i
+		} else {
+			ours := said.text == ""
+			for ; once < top; once++ {
+				line := &rows[once]
+				if tied := line.limit+line.under > 0; line.below > 0 || tied && ours || !tied && line.item() {
+					tie(once, i)
+				}
+			}
+			if ours { // which is enough
+				once = i + 1
+			}
 		}
 		for k := story; k < from; k++ {
 			rows[k].below = i - k
 			row.cut = true
 		}
-		size := len(row.text)
-		for k := i - 1; k >= from && rows[k].newLine && !pageNavigation.MatchString(rows[k].text); k-- {
-			switch size += len(rows[k].text) + 1; {
-			case rows[k].words < 4 || len(rows[k].text) > maxPageSentence: // not quoted anyway
-			case size <= maxPagePassage:
-				rows[k].limit = max(rows[k].limit, i-k)
-			default:
-				rows[k].under = k + 1 // no quotation can have both
-			}
+		for k := from; k < i; k++ {
+			tie(k, i)
 		}
+		row.ties = i - from
 		top = i + 1
 	}
 }
@@ -782,7 +824,7 @@ func (rows pageText) listAbove(top, i int) (from, story int) {
 			signs++
 		}
 		switch {
-		case !row.complete && pageListHead.MatchString(row.text):
+		case row.heads():
 			return k, k
 		case row.is(clueNotice) || row.words < 4 && !row.item():
 		case !row.item():
@@ -795,6 +837,11 @@ func (rows pageText) listAbove(top, i int) (from, story int) {
 		return k + 1, k + 1
 	}
 	return from, k + 1
+}
+
+// heads reports whether a line may be the heading of a list of claims.
+func (s *pageSentence) heads() bool {
+	return !s.complete && pageListHead.MatchString(s.text)
 }
 
 // item reports whether a line looks like one of a list: it has a bullet or a
@@ -890,7 +937,8 @@ func (rows pageText) markReported() {
 
 // quote returns the passage as an answer. When it may be about a denial elsewhere,
 // that goes with it: in one piece if there is room, or else before it as a passage
-// of its own. Both together are no longer than one may be.
+// of its own. Both together are no longer than one may be. A copying rule between them
+// is about neither, so it is left out.
 func (rows pageText) quote(from, to int) (text string, ok bool) {
 	const says, elsewhere, end = "The page says “", " Elsewhere on the page: “", "”"
 	denial, ok := rows.denialOf(from, to)
@@ -901,9 +949,9 @@ func (rows pageText) quote(from, to int) (text string, ok bool) {
 	if !ok {
 		return "", false
 	}
-	low, high := min(from, first), max(to, last)
+	low, high, next := min(from, first), max(to, last), min(to, last)+1
 	// The denial may be far away, so first see whether what is in between has room.
-	if rows[low : high+1].quotable() {
+	if rows[low:high+1].quotable() && !slices.ContainsFunc(rows[next:max(next, from, first)], func(row pageSentence) bool { return row.rule }) {
 		if other, ok := rows.denialOf(low, high); ok && other < 0 {
 			return says + rows[low:high+1].join() + end, true
 		}
@@ -934,11 +982,12 @@ func (rows pageText) denialOf(from, to int) (denial int, ok bool) {
 }
 
 // rebuttal returns the sentences to quote for the denial in i. "None of it was
-// true, she said." needs the statement above it. It fails if that is out of reach.
+// true, she said." needs the statement above it, which is never a copying rule. It
+// fails if that is out of reach.
 func (rows pageText) rebuttal(i int) (from, to int, ok bool) {
 	from = i
 	named := rows[i].reported().named
-	for size := len(rows[i].text); size <= maxPagePassage && from > 0 && !rows[from-1].aside() &&
+	for size := len(rows[i].text); size <= maxPagePassage && from > 0 && !rows[from-1].aside() && !rows[from-1].rule &&
 		(!named || rows[from].leansOn(&rows[from-1], summarize)); from-- {
 		size += len(rows[from-1].text)
 		named = named || rows[from-1].complete && rows[from-1].words >= 4
@@ -1172,8 +1221,10 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].aside() && rows[from].above != 1 && rows[from].leansOn(&rows[from-1], op); from-- {
 		size += len(rows[from-1].text)
 	}
-	// "That is not true." right after a notice: what it is about cannot be quoted.
-	if !fact && (rows[from].apart || rows.detached(from) || rows[from].admitted) {
+	// "That is not true." right after a notice: what it is about cannot be quoted. A
+	// copying rule in between would look like it.
+	if !fact && (rows[from].apart || rows.detached(from) || rows[from].admitted ||
+		rows[from].rule && rows[from].limit == 0 && rows[from].below > 0 && from > 0 && rows[from-1].below > 0) {
 		return 0, 0, false
 	}
 	if op == price && rows[from:i+1].quotable() {
@@ -1215,7 +1266,7 @@ func (rows pageText) detached(i int) bool {
 	}
 	for k := i - 1; k >= max(0, i-2*maxPageLook); k-- {
 		notice := rows[k].is(clueNotice)
-		if notice || rows[k].footer || rows[k].limits || rows[k].limit > 0 {
+		if notice || rows[k].footer || rows[k].limits || rows[k].limit > 0 || rows[k].rule && rows[i].cut {
 			// Other denials are more likely to start something new after a notice.
 			return !notice || rows[i].is(clueTakesBack) || pageBareCorrection.MatchString(rows[i].text)
 		}

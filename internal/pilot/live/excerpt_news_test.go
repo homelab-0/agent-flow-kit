@@ -297,3 +297,74 @@ func TestExcerptJoinsADenialWhileThereIsRoom(t *testing.T) {
 	last := "Most of it" + strings.Repeat(" really", 8) + " was false, she said."
 	checkExcerpts(t, []excerptCase{{"many", strings.Repeat(one+"\n", 60) + above + "\n" + last, summarize, above + " " + last}})
 }
+
+// A line in a list may report a denial of its own. What the page says about the whole
+// list still counts for all of it, however far up.
+func TestExcerptKeepsADenialOfAListAcrossAReportedOne(t *testing.T) {
+	const one, two = "Police said the reports were false.", "The bank said the stories were untrue."
+	sentences := strings.ReplaceAll(strings.ReplaceAll(newsPast, "- ", ""), "\n", ".\n")
+	for _, own := range []string{"None of these claims is true.", "Do not believe these claims.", "All of them are wrong.", "We got it wrong.", "None of these claims is true, the minister said."} {
+		for _, mid := range []string{one, "- " + strings.TrimSuffix(one, "."), "The reports were false.", "The mayor said the rumours were false.", one + "\n" + newsList + two, "Police said most of the reports were false.", "We got it wrong."} {
+			if whole := mid == "We got it wrong." || strings.Contains(mid, "most of"); whole && strings.Contains(own, "minister") || own == mid {
+				continue // the first list has a correction that is as good
+			}
+			for _, list := range []string{newsPast, sentences} {
+				short, long := list+mid+"\n"+newsList+own, strings.Repeat(list, 6)+mid+"\n"+newsList+own
+				checkExcerpts(t, []excerptCase{{"next section: " + short, long + "\nMenu\n" + newsLead, summarize, newsLead}})
+				for _, op := range []operation{summarize, pageQuestion} {
+					want := noPassage
+					if text := plain(short); len(text) <= maxPagePassage {
+						want = text
+					}
+					checkExcerpts(t, []excerptCase{
+						{"short: " + short, short, op, want},
+						{"long: " + short, long, op, noPassage},
+						{"long below: " + short, list + mid + "\n" + strings.Repeat(newsList, 7) + own, op, noPassage},
+					})
+				}
+			}
+		}
+	}
+	// A denial that is not about all of the page leaves the news above the first one alone.
+	story := strings.Replace(newsLead, ". ", ".\n", 1) + "\n" + newsRest + "\n"
+	checkExcerpts(t, []excerptCase{
+		{"two reports", story + one + "\n" + story + two, summarize, newsWith(one, newsLead)},
+		{"two about all of it", story + "Most of the reports were false, police said.\n" + story + "These claims are false, the minister said.", summarize, noPassage},
+		{"lists with headings", newsList + "None of it was true, she said.\nHere are the claims:\n" + strings.Repeat(newsList, 7) + "None of these claims is true.", summarize, plain(newsList + "None of it was true, she said.")},
+		{"report as an item", "- " + one + "\n" + strings.Repeat(newsList, 7) + "We got it wrong.", summarize, noPassage},
+		{"many reports", strings.Repeat(newsList+one+"\n", 60) + "None of these claims is true.", summarize, noPassage},
+		{"many short lines", newsList + strings.Repeat("Home\n"+one+"\nNews\n", 60) + "None of these claims is true.\nMenu\n" + newsLead, summarize, newsLead},
+		{"a list of its own", story + one + "\nHere are the claims:\n" + strings.Repeat(newsList, 7) + "None of it was true, she said.", summarize, newsWith(one, newsLead)},
+	})
+}
+
+// A copying rule is not what "it" was, and neither is it part of the news.
+func TestExcerptKeepsACopyingRuleOutOfADenial(t *testing.T) {
+	const cookies, bank, river = "Accept cookies\n", "The bank said the reports were false.", "The river rose on Monday. Ferries left on time."
+	below := "\n" + strings.Replace(river, ". ", ".\n", 1)
+	for _, op := range []operation{summarize, pageQuestion} {
+		news := river
+		if op == pageQuestion {
+			news, _, _ = strings.Cut(river, " Ferries")
+		}
+		for _, rule := range []string{"You cannot copy this.", "Do not reproduce this content.", "Do not copy this article without permission."} {
+			for _, claim := range []string{"The cable is safe to touch.", "Visitors may share our pictures."} {
+				for _, denial := range []string{"It was not true, she said.", "The bank said it was not true.", "The claim has been withdrawn.", "It was withdrawn."} {
+					for _, gap := range []string{"\n", " ", "\nBy Ann Lee\n"} {
+						checkExcerpts(t, []excerptCase{{claim + rule + gap + denial, claim + "\n" + cookies + rule + gap + denial + below, op, noPassage}})
+					}
+				}
+			}
+			for _, bar := range []string{"Home\nNews\nSport\n", "Home\nNews\nSport\nWeather\nTravel\n"} {
+				checkExcerpts(t, []excerptCase{
+					{"footer: " + bar + rule, cookies + bank + "\n" + bar + "Do not reproduce this content." + below, op, newsWith(bank, news)},
+					{"rule for a permission: " + bar + rule, "You may copy our pictures.\n" + cookies + bank + "\n" + bar + rule + below, op, newsWith(bank, news)},
+				})
+			}
+		}
+		checkExcerpts(t, []excerptCase{
+			{"rule below the news", strings.Repeat(newsPage("It was cold.")+"\n", 2) + "Home\nNews\nSport\nDo not reproduce this content.\nThese claims are false, the minister said.", op, noPassage},
+			{"no rule", cookies + bank + "\nHome\nNews\nSport" + below, op, bank + " Home News Sport " + news},
+		})
+	}
+}
