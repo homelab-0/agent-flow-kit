@@ -48,14 +48,8 @@ func (s *Session) update(t turn, f func()) bool {
 
 // finish ends t with a reply. keep, if any, records what t has verified.
 func (s *Session) finish(t turn, reply string, keep func()) {
-	s.update(t, func() {
-		if keep != nil {
-			keep()
-		}
-		s.asking = false // or the next turn would forget the search before it
-		s.invalidate()
-		s.publish("Listening", after(t.missed, reply))
-	})
+	reply = after(t.missed, reply)
+	s.tell(t, reply, reply, keep)
 }
 
 // execute carries out one turn. A browser action is tried once, whatever comes of it.
@@ -77,11 +71,16 @@ func (s *Session) execute(t turn) {
 	case clarify:
 		s.finish(t, "What should I search for?", nil)
 	default:
+		// Only chat goes to Answer, not a request for something this can't do yet.
+		if t.plan.op == ask && s.options.Answer != nil && len(spokenWords(t.text)) > 0 {
+			s.converse(t)
+			return
+		}
 		s.finish(t, "I can search Google and open a result.", nil)
 	}
 }
 
-// act calls the browser once the turn is not on hold and still permitted.
+// act calls something outside once the turn is not on hold and still permitted.
 func act(ctx context.Context, action func(context.Context) error) error {
 	if err := gate.Wait(ctx); err != nil {
 		return err

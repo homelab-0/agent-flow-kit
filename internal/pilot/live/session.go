@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	gate "github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
@@ -33,8 +34,9 @@ type Browser interface {
 }
 
 // Status is what a panel shows. State is a state of companion.View. Detail can
-// quote a page, so both texts are only for display.
-type Status struct{ State, Transcript, Detail string }
+// quote a page or an answer, so all texts are only for display. Route is what
+// Answer named, or empty.
+type Status struct{ State, Transcript, Detail, Route string }
 
 type Options struct {
 	Browser Browser // required
@@ -46,6 +48,18 @@ type Options struct {
 	// ctx ends. An answer that comes later counts for nothing, and the next
 	// question does not wait for it, so two calls can overlap briefly.
 	ConfirmSearch func(ctx context.Context, query string) bool
+	// Answer is for words that are not a request. Without it, the session says what
+	// it can do instead.
+	Answer Answer
+	// Speak reads replies and answers aloud. Without it, they are only shown. It gets
+	// plain prose, which can quote a page or an answer, and must not interpret it. It
+	// must stay on this machine, unless the person has agreed to that before.
+	//
+	// It is called without the state lock, and never again before the last call has
+	// returned. It must be silent for as long as turn.State reports the hold of ctx,
+	// go on after it, and stop and return soon after ctx ends. It returns nil only
+	// if it has read all of text.
+	Speak func(ctx context.Context, text string) error
 	// Publish gets every new status, in order. It is called under the state lock,
 	// so it must return at once and must not call the session.
 	Publish func(Status)
@@ -54,12 +68,17 @@ type Options struct {
 type turn struct {
 	ctx    context.Context
 	plan   intent
+	text   string // as it is shown
 	missed string // comes before everything that is shown about this turn
 }
 
 // Session turns what a person says into browser actions. There is one writer to
 // the browser and one replaceable pending turn. Cancellation never queues behind
-// recognition, an approval or the browser.
+// recognition, an approval, the browser, an answer or a readback.
+//
+// The microphone can pick up a readback. So words that are heard during one, or soon
+// after, are compared with it, and may only be a request if they are clearly not an
+// echo. A clear Stop always counts.
 //
 // Onset, JoinedOnset, Partial and Final must come from one source, in order. Every
 // sound starts with Onset and ends with one Final, which is empty if the sound held
@@ -86,6 +105,13 @@ type Session struct {
 	status  Status
 	query   string   // the last approved search, which a correction refers to
 	titles  []string // its verified results, unless they are known to be gone
+	history []Exchange
+
+	playing   bool      // Speak has not returned
+	reading   bool      // the current turn has started to read aloud
+	voice     []string  // the words that were read aloud last
+	tail      time.Time // until then, a new sound can be an echo of them
+	reference []string  // what the sound being heard can be an echo of
 }
 
 // New starts a session that ends with parent. Its turns keep the values of parent,
@@ -101,7 +127,7 @@ func New(parent context.Context, o Options) *Session {
 	return s
 }
 
-// Close cancels everything and waits until the browser action has returned.
+// Close cancels everything and waits until Browser, Answer and Speak have returned.
 // Nothing is published after it. A call of ConfirmSearch that ignores its
 // context can still be running.
 func (s *Session) Close() {
@@ -110,17 +136,18 @@ func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invalidate()
-	s.hearing, s.missed, s.query, s.titles = false, "", "", nil
+	s.hearing, s.missed, s.query, s.titles, s.history = false, "", "", nil, nil
+	s.voice, s.reference = nil, nil
 	s.before, s.status = Status{}, Status{}
 }
 
-// invalidate ends the current turn, whether it is waiting, being approved or in
-// the browser.
+// invalidate ends the current turn, whether it is waiting, being approved, in the
+// browser, being answered or read aloud.
 func (s *Session) invalidate() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.cancel, s.hold = nil, nil
+	s.cancel, s.hold, s.reading = nil, nil, false
 	select {
 	case <-s.next:
 	default:
@@ -148,7 +175,8 @@ const (
 // Stop cancels everything and forgets the last search and its results. The next
 // final words are no request, even if a sound starts in between, because they can
 // include what was said before the Stop. They may have been a new search, so what
-// comes after them can't refer to the old one.
+// comes after them can't refer to the old one. Answers that were already complete
+// stay in the history, which can start nothing.
 //
 // The same goes for a Stop that is found only in final words, such as "never
 // mind". Nothing from before it can follow then, so the next request is discarded
@@ -185,7 +213,10 @@ func (s *Session) onset(joined bool) {
 		return
 	}
 	if !s.hearing {
-		s.before = s.status
+		s.before, s.reference = s.status, nil
+		if s.playing || time.Now().Before(s.tail) {
+			s.reference = s.voice
+		}
 	} else if !joined {
 		s.invalidate()
 		s.query, s.titles = "", nil
@@ -200,10 +231,21 @@ func (s *Session) onset(joined bool) {
 
 // revoke ends the current turn because of what is being heard.
 func (s *Session) revoke() {
-	if s.cancel != nil {
+	if s.reading { // what was shown until now is still true
+		s.invalidate()
+		s.before.State = "Listening"
+		s.before.Detail += brokeOff
+	} else if s.cancel != nil {
 		s.invalidate()
 		s.before = Status{State: "Listening", Detail: "I stopped because I heard something else. Please ask again."}
 	}
+}
+
+// resume goes on as before a sound that meant nothing.
+func (s *Session) resume() {
+	s.status = s.before
+	s.publish(s.status.State, s.status.Detail)
+	s.hold.Set(false)
 }
 
 // Partial gets the words so far. They can only end work, never start it.
@@ -221,7 +263,9 @@ func (s *Session) Partial(text string) {
 	if !s.hearing {
 		return
 	}
-	s.revoke()
+	if !s.familiar(text) {
+		s.revoke()
+	}
 	s.status.Transcript = shown(text)
 	s.publish("Hearing", s.missed)
 }
@@ -234,8 +278,8 @@ func shown(text string) string {
 }
 
 // Final gets all words of a sound. Any words end the current turn. Only a sound
-// without words lets it go on. Words that are too long to read also forget the last
-// search and its results.
+// without words, or an echo of its own readback, lets it go on. Words that are too
+// long to read also forget the last search and its results.
 func (s *Session) Final(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -270,9 +314,8 @@ func (s *Session) Final(text string) {
 		if words {
 			s.revoke()
 		}
-		s.status = s.before
-		s.publish(s.status.State, s.status.Detail)
-		s.hold.Set(false)
+		s.resume()
+	case !stops && s.overheard(text, missed):
 	default:
 		s.request(text, missed)
 	}
@@ -301,7 +344,7 @@ func (s *Session) request(text, missed string) {
 	ctx, s.hold = gate.New(ctx)
 	s.cancel, s.asking = cancel, plan.op == search
 	s.publish("Thinking", missed)
-	s.next <- turn{ctx, plan, missed} // invalidate has made room
+	s.next <- turn{ctx, plan, s.status.Transcript, missed} // invalidate has made room
 }
 
 // after returns detail, following what has to be said about missed words, if anything.
