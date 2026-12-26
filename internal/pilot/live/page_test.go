@@ -307,6 +307,10 @@ func TestTakingAnOpenBack(t *testing.T) {
 		{"Wait, no, can you summarize this for me?", "", 0},
 		{"What does it say about weight? No, don't open it.", "", 0},
 		{"What does it say about weight, actually don't open that", "", 0},
+		{"What does it say about weight? Open the first result instead.", "", 0},
+		{"What does it say about weight open the first result", "", 0},
+		{"What does it say about weight? Not that one.", "", 0},
+		{"What does it say about weight wait no don't open it", "", 0},
 		{"What is a lamp?", "", 0},
 		{"", "", 0}, // the interim words may have been a no
 		{"Scroll down", "scroll true", 1},
@@ -314,6 +318,8 @@ func TestTakingAnOpenBack(t *testing.T) {
 		{"Actually, how much does it cost?", "read", 1},
 		{"Hey ESC, um, okay, can you summarize this for me, please?", "read", 1},
 		{"What does it say about having no battery?", "", 1},
+		{"What does it say about weight, size and battery life?", "", 1},
+		{"What does this page say about the U.S. warranty?", "", 1},
 	} {
 		for _, sent := range []bool{false, true} {
 			t.Run(fmt.Sprint(tc.text, sent), func(t *testing.T) {

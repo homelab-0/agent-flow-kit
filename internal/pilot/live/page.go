@@ -49,14 +49,17 @@ var takenBack = regexp.MustCompile(`(?:^|[,.!?:] )` + softly + `(?:no|nope|nah|d
 // follow keeps a request about a page until that page is open, and reports whether it
 // did. The request belongs to the turn that opens the page, so whatever ends that ends
 // both. Only the latest one is kept. If the same words take the open back, they replace
-// that turn like any other request, so a click that is not sent yet never is.
+// that turn like any other request, so a click that is not sent yet never is. So does a
+// question whose subject runs on like a query that would not be searched, because nobody
+// can tell what the rest asks for. "Battery life" is one word there, as in a plain list.
 func (s *Session) follow(text string) bool {
 	if !s.opening || len(text) > longest {
 		return false
 	}
 	plan := parse(text, s.query)
 	said := address.ReplaceAllString(strings.ToLower(punctuated(text)), "")
-	if !plan.aboutPage() || takenBack.MatchString(said) {
+	_, about, _ := strings.Cut(ending(text), " about ")
+	if !plan.aboutPage() || takenBack.MatchString(said) || runsOn(strings.ReplaceAll(about, "battery life", "battery")) {
 		return false
 	}
 	s.followup = &turn{plan: plan, text: shown(text)}
