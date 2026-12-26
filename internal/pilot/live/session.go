@@ -78,7 +78,8 @@ type turn struct {
 //
 // The microphone can pick up a readback. So words that are heard during one, or soon
 // after, are compared with it, and may only be a request if they are clearly not an
-// echo. A clear Stop always counts.
+// echo. A clear Stop always counts. A possible one, such as an echo and then "stop"
+// without a pause, ends the turn too and starts nothing.
 //
 // Onset, JoinedOnset, Partial and Final must come from one source, in order. Every
 // sound starts with Onset and ends with one Final, which is empty if the sound held
@@ -191,6 +192,7 @@ func (s *Session) stopLocked() {
 	s.invalidate()
 	s.hearing, s.stopped, s.missed = false, true, ""
 	s.query, s.titles = "", nil
+	s.status.Route = ""
 	s.publish("Interrupted", stopReply)
 }
 
@@ -221,6 +223,7 @@ func (s *Session) onset(joined bool) {
 		s.invalidate()
 		s.query, s.titles = "", nil
 		s.missed = lostReply
+		s.status.Route = ""
 		s.before = Status{State: "Listening", Detail: lostReply}
 	}
 	s.hearing = true
@@ -231,6 +234,9 @@ func (s *Session) onset(joined bool) {
 
 // revoke ends the current turn because of what is being heard.
 func (s *Session) revoke() {
+	if s.cancel != nil {
+		s.status.Route = "" // before keeps it if it keeps the text that came from there
+	}
 	if s.reading { // what was shown until now is still true
 		s.invalidate()
 		s.before.State = "Listening"

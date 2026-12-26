@@ -137,14 +137,14 @@ func (s *Session) converse(t turn) {
 // unanswered says why there is no answer. It never quotes the error.
 func unanswered(err error, begun bool) string {
 	switch {
+	case begun: // whatever the reason, what was heard is not the whole answer
+		return "The answer broke off. Please don't rely on what I read out."
 	case errors.Is(err, ErrDeclined):
 		return "Nothing sent."
 	case errors.Is(err, ErrPreviewTooLong):
 		return "The preview is too long to approve. Try a shorter question."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "The request timed out."
-	case begun:
-		return "The answer broke off. Please don't rely on what I read out."
 	}
 	return "I couldn't get an answer. You can still ask me to search Google."
 }

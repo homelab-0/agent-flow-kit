@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -143,10 +144,21 @@ func alike(a, b string) bool {
 	return a == b || len(a) >= 4 && strings.HasPrefix(b, a)
 }
 
+// halting finds the words for Stop among words with one space between them. Other
+// words may contain them: "stopwatch", "quietly".
+var halting = regexp.MustCompile(`(?:^| )(?:` + quit + `|pause|quiet|` + mind + `)(?: |$)`)
+
+// mayStop reports whether a person may have said Stop anywhere in text. The parser
+// needs a pause or a request before it, and an echo is neither. The readback may have
+// had the same word itself. Its echo can't be told from a Stop, so it counts too.
+func mayStop(text string) bool {
+	return halting.MatchString(strings.Join(spokenWords(punctuated(text)), " "))
+}
+
 // familiar reports whether interim words may leave the current turn alone, because
 // they seem to be its own readback. Anything else that is going on ends as usual.
 func (s *Session) familiar(text string) bool {
-	if !s.reading || len(text) > longest {
+	if !s.reading || len(text) > longest || mayStop(text) {
 		return false
 	}
 	heard := spokenWords(text)
@@ -157,20 +169,30 @@ func (s *Session) familiar(text string) bool {
 // overheard deals with final words that may come from a readback, and reports
 // whether it did. They never start anything. A likely echo of the current turn
 // lets it go on, and a late one changes nothing. If a person may have said some of
-// it, the turn ends, and the reply asks to say it again. The reply is not read
-// aloud, or it could cause the next echo.
+// it, above all a Stop, the turn ends, and the reply asks to say it again. The
+// reply is not read aloud, or it could cause the next echo.
 func (s *Session) overheard(text, missed string) bool {
 	if len(s.reference) == 0 {
 		return false
 	}
-	op, heard := parse(text, s.query).op, spokenWords(text)
+	plan, heard := parse(text, s.query), spokenWords(text)
+	op := plan.op
 	like, short := compare(s.reference, heard, op == ask), len(heard) <= fragment
+	// With a word of the readback, a word for Stop is not chat, however little else
+	// is alike. Nor is it what to search for, if "search for" may be the echo.
+	halts := false
+	switch op {
+	case ask, clarify:
+		halts = like >= touching && mayStop(text)
+	case search:
+		halts = like >= touching && stops(plan.query)
+	}
 	// A search still has to be approved, and "search for" is in a question that is
 	// read aloud. So a short one may share a word with it. Nothing else may.
-	if like < mixed && !(short && (op == ask || op != search && like == touching)) {
+	if !halts && like < mixed && !(short && (op == ask || op != search && like == touching)) {
 		return false
 	}
-	if op == ask && (like == same && !short || s.reading && short && like >= touching) {
+	if !halts && op == ask && (like == same && !short || s.reading && short && like >= touching) {
 		if !s.reading {
 			s.revoke()
 		}
