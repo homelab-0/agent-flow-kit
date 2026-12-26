@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.48.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.47.0...v0.48.0) (2026-12-26)
+
+
+### Features
+
+* **pilot:** add the Wayland panel for session controls and approvals ([#552](https://github.com/homelab-0/agent-flow-kit/issues/552)) ([58f73c2](https://github.com/homelab-0/agent-flow-kit/commit/58f73c295f5fdfad71290d2176115ef3fad04d3d))
+* **pilot:** answer a page question while a result is opening ([#576](https://github.com/homelab-0/agent-flow-kit/issues/576)) ([14c9c89](https://github.com/homelab-0/agent-flow-kit/commit/14c9c8921a173e8c96ded690c6064142382b3198))
+* **pilot:** bind Start and search approval to the current session ([#578](https://github.com/homelab-0/agent-flow-kit/issues/578)) ([ab431a2](https://github.com/homelab-0/agent-flow-kit/commit/ab431a2b5789fc01a4c75d857a25d2b616468ac4))
+* **pilot:** check the target again before clicking a search result ([#544](https://github.com/homelab-0/agent-flow-kit/issues/544)) ([2f155d7](https://github.com/homelab-0/agent-flow-kit/commit/2f155d7977250553a8392b9010f23941d2d599db))
+* **pilot:** discard stale speech after a microphone gap or sleep ([#542](https://github.com/homelab-0/agent-flow-kit/issues/542)) ([222aefc](https://github.com/homelab-0/agent-flow-kit/commit/222aefc63d1959a6a76bd95961d523245b168afd))
+* **pilot:** handle chat and spoken replies in a live session ([#567](https://github.com/homelab-0/agent-flow-kit/issues/567)) ([60bdb8e](https://github.com/homelab-0/agent-flow-kit/commit/60bdb8e1f6649ebd18632a0bcb3fab5d9a8365df))
+* **pilot:** launch Chromium in a temporary profile on Linux ([#570](https://github.com/homelab-0/agent-flow-kit/issues/570)) ([7913ea5](https://github.com/homelab-0/agent-flow-kit/commit/7913ea5a85d9bc920bdc2d486a8495d5fe412489))
+* **pilot:** limit browser actions to the session that opened it ([#579](https://github.com/homelab-0/agent-flow-kit/issues/579)) ([014d20a](https://github.com/homelab-0/agent-flow-kit/commit/014d20ac0cb0510e4189fbe14323a29f9387b7da))
+* **pilot:** manage listening sessions from the Linux panel ([#583](https://github.com/homelab-0/agent-flow-kit/issues/583)) ([5f9eeae](https://github.com/homelab-0/agent-flow-kit/commit/5f9eeaeda7aeb45b37f78d2aebec75747ebfecfb))
+* **pilot:** manage the companion panel process on Linux ([#541](https://github.com/homelab-0/agent-flow-kit/issues/541)) ([cfcb4a3](https://github.com/homelab-0/agent-flow-kit/commit/cfcb4a3d5c3c32f1e584c3634a995c126728951c))
+* **pilot:** measure time asleep for session time limits ([#538](https://github.com/homelab-0/agent-flow-kit/issues/538)) ([c6d5e4b](https://github.com/homelab-0/agent-flow-kit/commit/c6d5e4b2b87c65fc64ab401270a7e9ac1ad91c34))
+* **pilot:** open, read and scroll a verified search result ([#566](https://github.com/homelab-0/agent-flow-kit/issues/566)) ([c6d2ff1](https://github.com/homelab-0/agent-flow-kit/commit/c6d2ff191ec31ae6603026b78a0254bdf562ccc3))
+* **pilot:** run a voice session under the tested Stop key ([#592](https://github.com/homelab-0/agent-flow-kit/issues/592)) ([81eb21a](https://github.com/homelab-0/agent-flow-kit/commit/81eb21adea869282cc741fb4a574a00b11ee0555))
+* **pilot:** run the Wayland panel in its own process ([#572](https://github.com/homelab-0/agent-flow-kit/issues/572)) ([06a5ee3](https://github.com/homelab-0/agent-flow-kit/commit/06a5ee36c545a82098af69b2266bc722c32c4bb1))
+* **pilot:** select local speech tools for one listening session ([#581](https://github.com/homelab-0/agent-flow-kit/issues/581)) ([ce87551](https://github.com/homelab-0/agent-flow-kit/commit/ce87551076ce5a6e5d059943f1d012726b9aa2f3))
+* **pilot:** stop listening on mute and recheck the microphone on resume ([#580](https://github.com/homelab-0/agent-flow-kit/issues/580)) ([3aa16c5](https://github.com/homelab-0/agent-flow-kit/commit/3aa16c54532046f4f3049569567d831bf2b3f41f))
+* **pilot:** submit one confirmed search through the page field ([#561](https://github.com/homelab-0/agent-flow-kit/issues/561)) ([1d8680a](https://github.com/homelab-0/agent-flow-kit/commit/1d8680a9ad65a5f9fc2a856fe5953ec0abd68b46))
+
+
+### Fixes
+
+* **pilot:** cancel guarded work if the stop shortcut loses its socket ([#510](https://github.com/homelab-0/agent-flow-kit/issues/510)) ([49a4051](https://github.com/homelab-0/agent-flow-kit/commit/49a40516750939c630f78bc6b3ec6e8deb6e8913))
+* **pilot:** check permission again after a brief hold ([#550](https://github.com/homelab-0/agent-flow-kit/issues/550)) ([4f2ecc7](https://github.com/homelab-0/agent-flow-kit/commit/4f2ecc75632b78eb0018bf36d7be854a5f4a4b50))
+* **pilot:** clear setup messages when listening starts ([#582](https://github.com/homelab-0/agent-flow-kit/issues/582)) ([225bec1](https://github.com/homelab-0/agent-flow-kit/commit/225bec1d69f48b5e1b14cbcd4cd47f980f266765))
+* **pilot:** discard stalled recordings and separate microphone timeouts ([#518](https://github.com/homelab-0/agent-flow-kit/issues/518)) ([53fd4f0](https://github.com/homelab-0/agent-flow-kit/commit/53fd4f042e016356771bdd1a8f47aa5c055d110c))
+* **pilot:** discard waiting browser commands when the connection closes ([#545](https://github.com/homelab-0/agent-flow-kit/issues/545)) ([b681735](https://github.com/homelab-0/agent-flow-kit/commit/b6817358e258da0a99cc14ca363870458a487bca))
+* **pilot:** end readback when a remark ends in Stop ([#588](https://github.com/homelab-0/agent-flow-kit/issues/588)) ([e0e2599](https://github.com/homelab-0/agent-flow-kit/commit/e0e25993c637f64fc5f4a2a297998fe4adfd8e6c))
+* **pilot:** exclude a failed speech model after a move or copy ([#585](https://github.com/homelab-0/agent-flow-kit/issues/585)) ([fbe4301](https://github.com/homelab-0/agent-flow-kit/commit/fbe4301694035995909f33ea8eddeec3e332a34c))
+* **pilot:** forget old results after Stop or missed speech ([#559](https://github.com/homelab-0/agent-flow-kit/issues/559)) ([844c20c](https://github.com/homelab-0/agent-flow-kit/commit/844c20c9962c168de967edba9cfd9886c985b99d))
+* **pilot:** keep a recording on the microphone selected at the start ([#517](https://github.com/homelab-0/agent-flow-kit/issues/517)) ([1b08611](https://github.com/homelab-0/agent-flow-kit/commit/1b08611512737f6f18bdd588224c345906083252))
+* **pilot:** keep a reported denial with the passage it qualifies ([#584](https://github.com/homelab-0/agent-flow-kit/issues/584)) ([0d17ce1](https://github.com/homelab-0/agent-flow-kit/commit/0d17ce12d1175a4dfbb9a95934cfe128a6dd6b4c))
+* **pilot:** keep article openings and skip fees in price quotes ([#536](https://github.com/homelab-0/agent-flow-kit/issues/536)) ([06c9120](https://github.com/homelab-0/agent-flow-kit/commit/06c9120aec6d1784720c1f3c1618d9320d3009c7))
+* **pilot:** keep corrections with multi-sentence list items ([#597](https://github.com/homelab-0/agent-flow-kit/issues/597)) ([3bdb4fc](https://github.com/homelab-0/agent-flow-kit/commit/3bdb4fc29f88556fa728c61f68446655d1a2f217))
+* **pilot:** keep nearby retractions in page summaries ([#535](https://github.com/homelab-0/agent-flow-kit/issues/535)) ([6e592e8](https://github.com/homelab-0/agent-flow-kit/commit/6e592e83264f8df7f7444aa37fbcbbca1c28380d))
+* **pilot:** keep permission checks in force through holds and shutdown ([#548](https://github.com/homelab-0/agent-flow-kit/issues/548)) ([85ffccd](https://github.com/homelab-0/agent-flow-kit/commit/85ffccda836a8ba4910ecdaf0514dc94d2ef62f8))
+* **pilot:** keep separate remarks out of search requests ([#527](https://github.com/homelab-0/agent-flow-kit/issues/527)) ([ca9a743](https://github.com/homelab-0/agent-flow-kit/commit/ca9a74325db930afca7f2b320254f1f2e9b9c69f))
+* **pilot:** keep short approvals readable on small screens ([#568](https://github.com/homelab-0/agent-flow-kit/issues/568)) ([f63deb6](https://github.com/homelab-0/agent-flow-kit/commit/f63deb6c287abe0f97c19c9d48b1999365515bdb))
+* **pilot:** keep the first reason a browser action was refused ([#593](https://github.com/homelab-0/agent-flow-kit/issues/593)) ([ba66b74](https://github.com/homelab-0/agent-flow-kit/commit/ba66b74373c9b51d4e46ff3d37d94cb076cfade1))
+* **pilot:** make more blank characters visible in approval prompts ([#523](https://github.com/homelab-0/agent-flow-kit/issues/523)) ([31b298e](https://github.com/homelab-0/agent-flow-kit/commit/31b298ebffca7f2c8310dd12d3a3598611549c07))
+* **pilot:** mention whisper-cli when no speech model passed ([#590](https://github.com/homelab-0/agent-flow-kit/issues/590)) ([eac605b](https://github.com/homelab-0/agent-flow-kit/commit/eac605bb05a7530197aa3fd2f5b606ef64680232))
+* **pilot:** recheck permission before each browser write ([#546](https://github.com/homelab-0/agent-flow-kit/issues/546)) ([7309079](https://github.com/homelab-0/agent-flow-kit/commit/7309079e491ce1a3c423ea4ab929fccb73b5d3b4))
+* **pilot:** recheck the click target after a pause and disarm on failure ([#549](https://github.com/homelab-0/agent-flow-kit/issues/549)) ([242d1f4](https://github.com/homelab-0/agent-flow-kit/commit/242d1f48cfac1c9a4090d75052712c50c0d7adc7))
+* **pilot:** recognize Stop after a correction or before a remark ([#537](https://github.com/homelab-0/agent-flow-kit/issues/537)) ([91d9bc8](https://github.com/homelab-0/agent-flow-kit/commit/91d9bc8598b6c9fa111592abc92f3758b60164f5))
+* **pilot:** reject incomplete replies and revoke undelivered approvals ([#531](https://github.com/homelab-0/agent-flow-kit/issues/531)) ([d37c6f9](https://github.com/homelab-0/agent-flow-kit/commit/d37c6f965e91e455f04347e0cb2b2ec8f93ecdc0))
+* **pilot:** return caller cancellation after the listener shuts down ([#540](https://github.com/homelab-0/agent-flow-kit/issues/540)) ([905f19e](https://github.com/homelab-0/agent-flow-kit/commit/905f19e3f811285c8a5eca61d1529c01ff65789c))
+* **pilot:** show leading, repeated and trailing spaces in approvals ([#556](https://github.com/homelab-0/agent-flow-kit/issues/556)) ([9af56c1](https://github.com/homelab-0/agent-flow-kit/commit/9af56c1c7bd603a21f96db12d24bb9e30ac4eea6))
+* **pilot:** show repeated line breaks in the approval text ([#563](https://github.com/homelab-0/agent-flow-kit/issues/563)) ([453f67a](https://github.com/homelab-0/agent-flow-kit/commit/453f67a34aed311bf649f7e1f5919848ec7f6562))
+* **pilot:** show the whole request before enabling Allow ([#565](https://github.com/homelab-0/agent-flow-kit/issues/565)) ([f6badb5](https://github.com/homelab-0/agent-flow-kit/commit/f6badb595864e48a2c1cffce970632820b377a98))
+* **pilot:** show when the microphone is restarting or closing ([#591](https://github.com/homelab-0/agent-flow-kit/issues/591)) ([0a83659](https://github.com/homelab-0/agent-flow-kit/commit/0a83659e6a9bb291a1837c228933a85ec987923b))
+* **pilot:** show when the Stop key has finished closing a session ([#594](https://github.com/homelab-0/agent-flow-kit/issues/594)) ([c9a524f](https://github.com/homelab-0/agent-flow-kit/commit/c9a524fe8c74f40a6c2d6de169e54a94cc301b3f))
+* **pilot:** skip a press when another page has been allowed to load ([#554](https://github.com/homelab-0/agent-flow-kit/issues/554)) ([c93b655](https://github.com/homelab-0/agent-flow-kit/commit/c93b65519113873e484dc0a1329b4b599fe4127d))
+* **pilot:** skip direct vendor usage checks during route review ([#505](https://github.com/homelab-0/agent-flow-kit/issues/505)) ([e931c28](https://github.com/homelab-0/agent-flow-kit/commit/e931c28120acb921aaf611cfd102c35ec8fa0808))
+* **pilot:** stop a readback when a command follows its echo ([#573](https://github.com/homelab-0/agent-flow-kit/issues/573)) ([0f9a9a6](https://github.com/homelab-0/agent-flow-kit/commit/0f9a9a6100c10c68c8d011619bc671c2044f3e8a))
+* **pilot:** stop pending work when mute cuts off speech ([#589](https://github.com/homelab-0/agent-flow-kit/issues/589)) ([98508f3](https://github.com/homelab-0/agent-flow-kit/commit/98508f37cd6ffbfb13469d0caaa83bd843e4122f))
+* **pilot:** stop recording before waiting for transcription to finish ([#555](https://github.com/homelab-0/agent-flow-kit/issues/555)) ([99a8eb5](https://github.com/homelab-0/agent-flow-kit/commit/99a8eb56f08391e07d7c8a477bb9b3a82927c462))
+* **pilot:** tie Start to the terms shown on the panel ([#560](https://github.com/homelab-0/agent-flow-kit/issues/560)) ([087ebc8](https://github.com/homelab-0/agent-flow-kit/commit/087ebc8eb5f1def9291ebcdfe0e8324ef1a3cd02))
+
 ## [0.47.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.46.0...v0.47.0) (2026-12-24)
 
 
