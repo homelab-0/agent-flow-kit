@@ -651,6 +651,7 @@ func TestExcerptOfMixedPricesAndLabels(t *testing.T) {
 // More counts, and more amounts whose cents or thousands are apart.
 func TestExcerptCountLayouts(t *testing.T) {
 	for _, page := range []string{
+		"$5. 25 shipping crates left", "$5 25 shipping crates left", "$5.\n25 shipping crates left",
 		"Kestrel 99.99 USD, 25 more in stock", "Kestrel 99.99 € 25 more in stock", "Kestrel $1,299.00 25 more in stock", "Kestrel $1 299.00 25 more in stock", "Kestrel $99.5 25 more in stock", "Kestrel $99 99 25 more in stock", "Kestrel 99 dollars. 30 more in stock.", "Kestrel $99.99. 100 more in stock.", "Kestrel $99. 250 more in stock.",
 		"Kestrel $99.99 25 million sold", "Kestrel $99. 25 million sold.", "Kestrel $99. 250 million sold.", "Kestrel $99 25 million sold", "Kestrel $99 50 gift cards left", "Kestrel $99. 50 gift cards left.", "Kestrel $99.99 24 delivery slots left", "Kestrel $99.99. 25 off the line today.", "Kestrel $99, 30 off the line today.", "Kestrel $99. 30 more to choose from.", "Kestrel $99. 50 discount codes left.",
 		"Kestrel $99\n25\nmore in stock", "Kestrel $99.\n25\nmore in stock", "Kestrel $5 99 25 more in stock",
@@ -666,6 +667,7 @@ func TestExcerptCountLayouts(t *testing.T) {
 		checkExcerpts(t, []excerptCase{{page, page + "\nMouse $20", price, amount}})
 	}
 	for _, page := range []string{
+		"$5.\n99 shipping", "$5.\n25 shipping crates", "$5 25 shipping charges left to pay",
 		"$5\n99 shipping", "$5,\n99 shipping", "$5\n.\n99 shipping", "$5\n. 99 shipping", "$5. 99 shipping", "$5, 99 express delivery.", "$5. 99 delivery to Canada", "$1. 299.00 shipping", "$5 .99 shipping", "$5.\n99 for shipping", "5 €\n99 shipping", "USD 5 99 shipping",
 		"$1\n299\n00 shipping", "$1\n299.00 shipping", "$1 299 delivery", "$1,299 99 delivery", "$1 299.00 off", "$1 000 gift cards", "$50 00 gift cards", "$5 99 off", "$20.\n50 off", "$20 OFF", "$19.99 off", "$5.99 shipping", "$5.99 more for free shipping", "$5.\n99\nmore for free shipping", "$5 99 more than the mouse", "$12 500 million in sales", "$120 00 before.",
 	} {
@@ -679,7 +681,7 @@ func TestExcerptCountLayouts(t *testing.T) {
 // What follows an amount is read up to the number and the words that matter,
 // however many numbers there are.
 func TestExcerptReadsFewNumbersAfterAnAmount(t *testing.T) {
-	for _, pattern := range []*regexp.Regexp{pagePrice.after, pageNumberNext, pageNewClause, pageNextNumber, pageCount, pageCountedThings, pageCentsOnly, pageCentsOrCount, pageMoreStock} {
+	for _, pattern := range []*regexp.Regexp{pagePrice.after, pageNumberNext, pageNewClause, pageNextNumber, pageCount, pageCountedThings, pageStock, pageCentsOnly, pageCentsOrCount, pageMoreStock} {
 		for _, part := range []string{" 25", ". 25", " 250.00", "z", " more at our z", " more for z", " off z", " shipping z"} {
 			text := strings.NewReader(part + strings.Repeat(part[len(part)-1:], 64) + strings.Repeat(part, 4096))
 			size := text.Len()
@@ -960,6 +962,9 @@ func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
 // "We got it wrong." after a notice is not quoted, and neither is what follows,
 // which may be what was wrong. A heading starts something new.
 func TestExcerptHoldsBackWhatAnAdmissionMayBeAbout(t *testing.T) {
+	for _, text := range []string{"Our earlier story was wrong. We are sorry. We said this cable is safe to touch.", "None of these claims is true: We said this cable is safe to touch. The plug can be opened at home."} {
+		checkExcerpts(t, []excerptCase{{text, "Accept cookies\nKestrel News\n" + text, summarize, noPassage}})
+	}
 	const box, fact = "The box is made of paper.\n", "The lake is deep in the north."
 	for _, admission := range []string{"We got it wrong.", "We were wrong.", "Sorry, we got it wrong.", "We made a mistake.", "We made an error."} {
 		for _, claim := range []string{"We said this cable is safe to touch.", "An earlier version of this page said the museum opens at nine."} {

@@ -136,9 +136,9 @@ const pageRaised = `(?:raised|in (?:sales|revenue|funding|funds|profits?|damages
 // come before it.
 var (
 	// Things that are counted, whatever their first word.
-	pageCountedThings = regexp.MustCompile(`(?i)^` + pageKinds + ` (?:(?:` + pageFees + `|discount|coupon|voucher|credit|cashback|gift|off the) (?:time )?(?:slots|windows|labels|codes|cards|options|boxes|bags|vans|trucks|drivers|partners|points|spots|locations|notes|tokens|line|shelf|press)\b` +
-		// "25 shipping crates left", but not "25 shipping charges left to pay"
-		`|` + pageFees + ` (?:crates|containers|cartons|pallets|parcels|envelopes|tubes|drums|sacks) (?:are )?(?:still )?(?:left|remaining|in stock)\b)`)
+	pageCountedThings = regexp.MustCompile(`(?i)^` + pageKinds + ` (?:` + pageFees + `|discount|coupon|voucher|credit|cashback|gift|off the) (?:time )?(?:slots|windows|labels|codes|cards|options|boxes|bags|vans|trucks|drivers|partners|points|spots|locations|notes|tokens|line|shelf|press)\b`)
+	// "25 shipping crates left" signals stock even when the count wraps to a new line.
+	pageStock = regexp.MustCompile(`(?i)^` + pageKinds + ` ` + pageFees + ` (?:crates|containers|cartons|pallets|parcels|envelopes|tubes|drums|sacks) (?:are )?(?:still )?(?:left|remaining|in stock)\b`)
 	// A fee or an old price, which nobody counts.
 	pageCentsOnly = regexp.MustCompile(`(?i)^(?:(?: (?:for|in))?` + pageKinds + ` ` + pageFees + `(?: (?:to|for|per|and|or|is|applies|costs?|fees?|charges?|on|in|within|with|at|across|via|by|anywhere|worldwide|nationwide|only|extra|when|if|over|under|included)\b|[^\w -]|$)` +
 		`| (?:list price|rrp|msrp)\b| (?:before|previously|originally)(?:[.,;!)]|$))`)
@@ -165,6 +165,8 @@ func pageCounts(lead, amount, rest string, wrapped bool) bool {
 		tail, clause := rest[len(next[0]):], !wrapped && pageNewClause.MatchString(rest)
 		cents := next[1] != "" || pageAdd.MatchString(lead) || pageLikeCents(amount, next[2])
 		switch {
+		case pageStock.MatchString(tail):
+			return true
 		case pageCountedThings.MatchString(tail):
 			if clause {
 				return true
@@ -873,15 +875,14 @@ func (rows pageText) detached(i int) bool {
 	return false
 }
 
-// admitted reports whether an admission above sentence i, "We made a mistake.", may
-// be about it. The admission was left out, or the summary would start with it or
-// above it. A notice in between changes nothing, and a heading starts something new.
+// An omitted correction may apply to the sentences that follow. A heading
+// starts a new subject, but a site notice does not.
 func (rows pageText) admitted(i int) bool {
 	line := false
 	for k := i - 1; k >= max(0, i-2*maxPageLook); k-- {
 		switch {
 		case rows[k].aside():
-		case rows[k].is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(rows[k].text):
+		case rows[k].is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(rows[k].text), rows.detached(k):
 			return !line || !rows[k].complete
 		case rows[k].newLine && !rows[k].complete && !strings.HasSuffix(rows[k].text, "."):
 			if rows[k].words < 4 {
