@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
@@ -79,13 +80,13 @@ func TestNoPressAfterADocumentIsLetThrough(t *testing.T) {
 					s.request(t, "1", "S", "main", "GET", site)
 					eventually(t, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.latest == "loader 1" })
 				}
-				checks := 0
+				var checks atomic.Int32
 				ctx := turn.WithCheck(t.Context(), func() error {
 					// The third arm is the last command before the press.
 					if did := s.log(); len(did) != 7 || did[6] != "arm" {
 						return nil
 					}
-					if checks++; checks != c.check {
+					if int(checks.Add(1)) != c.check {
 						return nil
 					}
 					load()
