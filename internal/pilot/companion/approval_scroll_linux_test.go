@@ -1,6 +1,7 @@
 package companion
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -143,6 +144,108 @@ func TestPanelLeadsBackToSkippedText(t *testing.T) {
                             question.contentY = place;
                         }
 `)
+}
+
+// Text a pixel or two taller than its area can still be moved, and a lost
+// surface starts the reading again. At 310.5 px of text in 309 px, a view left
+// at 1.5 has to lead back to the top. So any excess shows the button, while the
+// end of the text keeps its own tolerance.
+func TestPanelLeadsBackFromTheSmallestScroll(t *testing.T) {
+	once(t, `
+                        id: more
+                        readonly property bool below: question.contentY + question.height < question.contentHeight - 2
+                        // Any excess can be scrolled, so it needs a way back even
+                        // where below ignores it.
+                        readonly property bool scrolls: question.contentHeight > question.height
+`, `
+                        text: scrolls || !root.whole ? root.readNote : ""
+`)
+	// The bar and the button go by it, and nothing else may hide them.
+	if n := strings.Count(panelSource, "\n                        visible: more.scrolls\n"); n != 2 {
+		t.Errorf("%d items show when the text scrolls", n)
+	}
+}
+
+// A short question that does not fit has no note below it, so the reason takes
+// the place of the title. No place or size may depend on that: one that did
+// could change fits, and so itself.
+func TestPanelSaysWhyAShortQuestionIsOff(t *testing.T) {
+	once(t, `
+    readonly property bool cramped: whole && !fits && !more.scrolls && !!panel.screen && column.height + 28 + panel.margins.bottom > panel.screen.height
+`, `
+                        id: asking
+                        visible: !root.cramped
+                        x: 12
+                        y: 10
+                        text: "Pilot needs your approval"
+                        color: root.warn
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        visible: root.cramped
+                        x: 12
+                        y: asking.y
+                        width: parent.width - 24
+                        height: asking.height
+                        text: root.readNote
+                        color: root.warn
+                        // One line, smaller if it has to be.
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 8
+                    }
+`, `
+                        y: asking.y + asking.height + 6
+`)
+	if n := strings.Count(panelSource, "cramped"); n != 3 {
+		t.Errorf("cramped is in %d places, want its definition and the two labels", n)
+	}
+	if n := strings.Count(panelSource, "asking."); n != 4 {
+		t.Errorf("%d uses of the place of the title", n)
+	}
+}
+
+// The area of the question is limited, cuts off what it does not show, and has
+// nothing drawn over it. The other checks count what is in view by its place.
+func TestPanelShowsTheQuestionUncovered(t *testing.T) {
+	once(t, `
+                        id: question
+                        x: 12
+                        y: asking.y + asking.height + 6
+                        width: parent.width - 24
+                        height: Math.min(contentHeight, Math.max(60, (panel.screen ? panel.screen.height : 720) - 380), 360)
+                        contentHeight: root.both ? stored.y + stored.height : wording.height
+                        // Another layout moves the text, so readTo is wrong.
+                        onContentHeightChanged: root.unreadText()
+                        onWidthChanged: root.unreadText()
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+                        Label {
+                            id: normal
+`, "\n    onFitsChanged: redraw()\n")
+	// The other checks could not tell code in a block comment from the rest.
+	if strings.Contains(panelSource, "/*") {
+		t.Error("found a block comment")
+	}
+	_, box, ok := strings.Cut(panelSource, "\n                    visible: root.view.approval !== \"\"\n")
+	box, _, end := strings.Cut(box, "\n                // Says why Start is off.")
+	if !ok || !end {
+		t.Fatal("no box with the question")
+	}
+	for _, bad := range []string{"opacity", " z:", "scale:", "rotation:", "transform:", "layer."} {
+		if strings.Contains(box, bad) {
+			t.Errorf("found %q around the question", bad)
+		}
+	}
+	// In the order they are drawn: the title or the reason, the question with
+	// its two versions, the note, the bar and the buttons.
+	want := "Label Label Flickable Label Label Rectangle Label Label Label Rectangle Action Row Action Action"
+	var items []string
+	for _, m := range regexp.MustCompile(`\b([A-Z]\w*) \{`).FindAllStringSubmatch(box, -1) {
+		items = append(items, m[1])
+	}
+	if got := strings.Join(items, " "); got != want {
+		t.Errorf("the box draws %s, want %s", got, want)
+	}
 }
 
 // Neither version may be cut short, hidden or left out for a screen reader.

@@ -105,6 +105,11 @@ ShellRoot {
             return "Some text was skipped. Allow needs all of it shown.";
         return more.below ? "Scroll to the end to allow." : "End of request.";
     }
+    // A question that does not scroll has no note, so when the screen has no
+    // room for the panel the reason takes the place of the title. It goes by
+    // the screen too, because fits is also off until a new size is on screen.
+    // Only what is visible may use this: a size could change fits, and so this.
+    readonly property bool cramped: whole && !fits && !more.scrolls && !!panel.screen && column.height + 28 + panel.margins.bottom > panel.screen.height
     // The question for a screen reader, which can read it without scrolling.
     readonly property string request: both ? normal.text + "\n" + view.approval + "\n" + exact.text + "\n" + order : view.approval
 
@@ -821,11 +826,24 @@ ShellRoot {
                     border.color: root.warn
                     Label {
                         id: asking
+                        visible: !root.cramped
                         x: 12
                         y: 10
                         text: "Pilot needs your approval"
                         color: root.warn
                         font.weight: Font.DemiBold
+                    }
+                    Label {
+                        visible: root.cramped
+                        x: 12
+                        y: asking.y
+                        width: parent.width - 24
+                        height: asking.height
+                        text: root.readNote
+                        color: root.warn
+                        // One line, smaller if it has to be.
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 8
                     }
                     Flickable {
                         id: question
@@ -892,7 +910,9 @@ ShellRoot {
                     Label {
                         id: more
                         readonly property bool below: question.contentY + question.height < question.contentHeight - 2
-                        readonly property bool scrolls: question.contentHeight > question.height + 2
+                        // Any excess can be scrolled, so it needs a way back even
+                        // where below ignores it.
+                        readonly property bool scrolls: question.contentHeight > question.height
                         x: 12
                         y: question.y + question.height + 6
                         width: parent.width - 24 - (scrolls ? onward.width + 8 : 0)
