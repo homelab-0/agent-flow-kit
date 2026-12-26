@@ -70,6 +70,7 @@ type nativeListener struct {
 	muted   bool
 	cut     context.CancelFunc // ends the newest recording, or the lookup before it
 	changed chan struct{}      // muted may have changed. It has room for one
+	pending bool               // the last Onset has no Final, Dropped or next Onset. See mark
 }
 
 // newNativeListener opens nothing. Run does. show gets every change in order, from
@@ -84,6 +85,8 @@ func newNativeListener(in voice.Input, t voice.Transcriber, s nativeTurns, show 
 // can be called from anywhere, also before Run. The microphone is closed once show
 // gets nativeMicOff, not when this returns. Every mute counts, even if it is taken
 // back at once: it cuts off the sound being heard, and the input is checked again.
+// Words that are lost like that may have been a Stop. So Run ends all work then,
+// without waiting for the recorder. A mute at a quiet moment ends none.
 func (l *nativeListener) SetMuted(muted bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -131,7 +134,7 @@ func (l *nativeListener) arm(ctx context.Context) (context.Context, context.Canc
 		l.mu.Lock()
 		if !l.muted {
 			rec, stop := context.WithCancel(ctx)
-			l.cut = stop
+			l.cut, l.pending = stop, false
 			l.mu.Unlock()
 			return rec, stop, nil
 		}
@@ -141,6 +144,25 @@ func (l *nativeListener) arm(ctx context.Context) (context.Context, context.Canc
 		case <-l.changed:
 		}
 	}
+}
+
+// mark notes that a sound starts or that its words are known, and reports whether
+// rec goes on. Once rec has ended, it changes nothing. So whether a mute has cut off
+// a sound is certain from then on, even if a callback is still running.
+func (l *nativeListener) mark(rec context.Context, starts, resolved bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if rec.Err() != nil {
+		return false
+	}
+	l.pending = (l.pending || starts) && !resolved
+	return true
+}
+
+func (l *nativeListener) unresolved() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pending
 }
 
 // record listens until rec ends. It returns nil if that was because of a mute.
@@ -165,7 +187,6 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 	levels := make(chan float64, 1) // the newest that was not shown yet
 	done := make(chan struct{})
 	// These belong to the listener until done is closed.
-	var unresolved bool // the last Onset has no Final, Dropped or next Onset
 	var refused, failed error
 	go func() {
 		defer close(done)
@@ -174,17 +195,21 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 			return // muted by show
 		}
 		err := l.listen(rec, l.transcriber, func(e voice.Event) {
-			if rec.Err() != nil {
+			if !l.mark(rec, e.Onset, false) {
 				return
 			}
 			if refused = turn.Check(ctx); refused != nil {
 				l.session.Stop() // the recorder can take a while to exit
+				l.mark(rec, false, true)
 				stop()
+				return
+			}
+			// A mute can have come during the check. Then these words are lost too.
+			if !l.mark(rec, false, e.Final != "" || e.Dropped) {
 				return
 			}
 			switch {
 			case e.Onset:
-				unresolved = true
 				if e.Joined {
 					l.session.JoinedOnset()
 				} else {
@@ -193,10 +218,8 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 			case e.Partial != "":
 				l.session.Partial(e.Partial)
 			case e.Final != "":
-				unresolved = false
 				l.session.Final(e.Final)
 			case e.Dropped:
-				unresolved = false
 				if e.TooLong {
 					l.abandon()
 				} else {
@@ -224,6 +247,9 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 			l.session.Stop() // without waiting for the recorder
 			over = nil
 		case <-closing:
+			if ctx.Err() == nil && l.unresolved() { // or else over sees to it
+				l.session.Stop()
+			}
 			l.show(nativeMic{State: nativeMicStopping})
 			closing, heard = nil, nil
 		case level := <-heard:
@@ -244,8 +270,8 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 	if failed != nil {
 		return failed
 	}
-	if unresolved {
-		l.abandon()
+	if l.unresolved() {
+		l.abandon() // again, because the next words count only from here on
 	}
 	return nil
 }
