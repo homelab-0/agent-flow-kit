@@ -47,12 +47,13 @@ func (p nativeParts) run(ctx context.Context, in voice.Input, c nativeControls) 
 	if in.ID == "" || in.Name == "" {
 		return errNativeMicChanged
 	}
-	started := false
+	started, refused := false, false
 	var failed error // kept apart, so that the guard returns only its own reason
 	over := p.guard(ctx, func(text string) {
 		if !c.Prompt(ctx, text) {
 			g.end(context.Canceled) // the panel has done that already. No test may follow
 		}
+		refused = ctx.Err() != nil
 	}, func(guarded context.Context) error {
 		started = true
 		// The panel only watches the grant. Closing can take seconds, so end that as soon
@@ -78,8 +79,10 @@ func (p nativeParts) run(ctx context.Context, in voice.Input, c nativeControls) 
 		}
 	case started:
 		failed = nativeJoin(nativeKeyLost(over), failed)
+	case refused: // the guard complains about an early press even if there is no test any more
+		failed = ctx.Err()
 	default: // all texts of the guard are fixed and say what to do
-		failed = nativeShown{nativeSentence(over), over}
+		failed = nativeJoin(ctx.Err(), nativeShown{nativeSentence(over), over})
 	}
 	return failed
 }
@@ -203,6 +206,13 @@ func (p nativeParts) work(guarded context.Context, g *grant, in voice.Input, c n
 		}
 		return found, nil
 	}
+	// This is the first to be undone, once nativeWhy has the reason. No recorder runs any
+	// more, but the rest can take seconds, and the panel would offer to mute and unmute.
+	undo = append(undo, func() error {
+		g.look() // it may know a better reason
+		g.end(context.Canceled)
+		return nil
+	})
 	c.Bind(talk.Stop, l.SetMuted)
 	publish(live.Status{State: "Listening"}) // before anything is heard, so it hides no reply
 	if err := l.Run(ctx); unfound == nil {
@@ -228,9 +238,10 @@ func nativeWhy(ctx context.Context, g *grant, failed error) error {
 }
 
 // nativeEnded reports whether err says no more than that ctx has ended. Something left
-// behind is reported apart from that.
+// behind is reported apart from that. What nativeSay has found to be a failure stays one,
+// even if it wraps the end of some context.
 func nativeEnded(ctx context.Context, err error) bool {
-	if ctx.Err() == nil || err == nil {
+	if _, failed := err.(nativeShown); failed || ctx.Err() == nil || err == nil {
 		return false
 	}
 	if several, ok := err.(interface{ Unwrap() []error }); ok {
