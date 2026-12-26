@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/live"
@@ -70,7 +69,7 @@ func openNativeBrowser(ctx context.Context, launch func(context.Context) (native
 	// The computer can have slept since the last command of the launch.
 	if err := g.permits(ctx); err != nil {
 		if left := driver.Cleanup(); left != nil {
-			err = fmt.Errorf("%w: %w", err, left)
+			err = errors.Join(err, left) // on lines of their own, because err can be a sentence
 		}
 		return nil, nil, err
 	}
@@ -86,7 +85,14 @@ func (g *grant) permits(ctx context.Context) error {
 	if err := granted(ctx); err != nil {
 		return err // it knows why, while turn.Check would only say that ctx has ended
 	}
-	return turn.Check(ctx)
+	err := turn.Check(ctx)
+	// The grant, or one that it was made from, can end between the two questions. If that
+	// is what ended ctx, say why. This only looks up the first reason. Asking granted again
+	// would read the clock again, and a later sleep could hide what refused first.
+	if why := context.Cause(ctx); why != nil && why == context.Cause(g) && err == ctx.Err() {
+		return why
+	}
+	return err
 }
 
 // grantedBrowser asks before each action. The driver gets the caller's own context and

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -307,6 +308,105 @@ func TestPilotNativeListenMuteDuringCallback(t *testing.T) {
 				f.expect(t, "stopping") // the lost sound counts only once
 				f.newest().end <- nil
 			})
+		})
+	}
+}
+
+// Of all that can come together while a recorder exits, Run returns the first of a
+// refusal that a callback has seen, the end of ctx, a refusal, and a failure of the
+// microphone. A mute hides none of them.
+func TestPilotNativeListenPrecedence(t *testing.T) {
+	refusal, broken := errors.New("permission ended"), errors.New("unplugged")
+	for _, tc := range []struct {
+		name                      string
+		seen, end, refused, fails bool
+		want                      error
+	}{
+		{"seen refusal", true, false, false, false, refusal}, // permission has returned
+		{"seen refusal, failure", true, false, false, true, refusal},
+		{"seen refusal, end, failure", true, true, false, true, refusal},
+		{"end, failure", false, true, false, true, context.Canceled},
+		{"end, refusal, failure", false, true, true, true, context.Canceled},
+		{"refusal, failure", false, false, true, true, refusal},
+		{"failure", false, false, false, true, broken},
+	} {
+		for _, mute := range []bool{false, true} {
+			t.Run(fmt.Sprint(tc.name, ", muted ", mute), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					var refused atomic.Bool
+					f := standIn(nil)
+					f.linger = true
+					r := f.start(t, turn.WithCheck(ctx, func() error {
+						if refused.Load() {
+							return refusal
+						}
+						return nil
+					}))
+					r.emit(soundStarts)
+					if tc.seen {
+						refused.Store(true)
+						r.emit(voice.Event{Level: 1})
+						refused.Store(false)
+					}
+					if mute {
+						f.SetMuted(true)
+						synctest.Wait()
+					}
+					if tc.end {
+						cancel()
+					}
+					refused.Store(tc.refused)
+					synctest.Wait()
+					err := r.ctx.Err()
+					if tc.fails {
+						err = broken
+					}
+					r.end <- err
+					f.ended(t, tc.want)
+					if log := f.logged(); !strings.HasSuffix(log, "off, stop, final <>") {
+						t.Fatal(log)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A mute also ends the question for the default input. That is no failure, and no
+// words are lost.
+func TestPilotNativeListenMuteEndsLookup(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			f := standIn(nil)
+			answers := f.lookup
+			var asked atomic.Int32
+			f.lookup = func(ctx context.Context) (voice.Input, error) {
+				if asked.Add(1) > 1 {
+					return answers(ctx)
+				}
+				f.note("asks")
+				<-ctx.Done()
+				f.note("gives up")
+				return voice.Input{}, ctx.Err()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() { f.result <- f.Run(ctx) }()
+			f.expect(t, "asks")
+			f.SetMuted(true)
+			if !back {
+				f.expect(t, "gives up")
+				time.Sleep(time.Hour)
+				f.expect(t, "")
+			}
+			f.SetMuted(false)
+			synctest.Wait()
+			if log := strings.TrimPrefix(f.logged(), "gives up, "); log != "lookup, starting, record" {
+				t.Fatal(log)
+			}
+			cancel()
+			f.ended(t, context.Canceled)
 		})
 	}
 }
