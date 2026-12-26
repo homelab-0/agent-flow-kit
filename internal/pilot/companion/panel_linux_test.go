@@ -117,6 +117,7 @@ func TestPanelAnswersOnlyWhatWasDrawn(t *testing.T) {
 `)
 	// Nothing else may say that the panel is shown or start the delay.
 	once(t, `"shown"`, "arm.restart()", "drawn = true", "seen = true", "armed = root.seen")
+	once(t, `send("allow "`)
 	if strings.Contains(panelSource, "armed = true") {
 		t.Error("only the delay may enable the answers")
 	}
@@ -148,6 +149,7 @@ func TestPanelDropsHeldPresses(t *testing.T) {
 
 // The buttons that close the microphone must work, and not open it by accident.
 func TestPanelStopAndMute(t *testing.T) {
+	once(t, "            if (word)\n                root.send(word);\n")
 	once(t, `
                         label: "Stop"
                         word: "stop"
