@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/live"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
+)
+
+type nativeMicState int
+
+const (
+	nativeMicOff      nativeMicState = iota // no recorder is running
+	nativeMicStarting                       // a recorder is about to open the input
+	nativeMicOn                             // the input delivers sound
+	nativeMicStopping                       // it is closing, but can still be open
+)
+
+// nativeMic is what a panel shows about the microphone. Only nativeMicOn has a Level.
+type nativeMic struct {
+	State nativeMicState
+	Level float64
+}
+
+// nativeTurns is the part of live.Session that a nativeListener uses.
+type nativeTurns interface {
+	Onset()
+	JoinedOnset()
+	Partial(string)
+	Final(string)
+	Stop()
+}
+
+var _ nativeTurns = (*live.Session)(nil)
+
+var (
+	errNativeMicChanged = errors.New("the default microphone is not the one you agreed to. Check it, then start again")
+	errNativeMicEnded   = errors.New("the microphone stopped. Check that it is connected, then start again")
+)
+
+// nativeListener passes what one microphone hears to a session, until its context
+// ends or something fails. It never moves to another microphone, and never starts
+// again by itself after a failure.
+//
+// The caller has consent for exactly this Input, runs nothing else that feeds the
+// session, and handles Quit, the Stop key and the browser. It can call the session's
+// Stop at any time. As always, the next final words are no request then, even if
+// they come after an unmute, unless a sound was cut off in between.
+//
+// The default input is checked before each recording, not during one. If it changes
+// later, the recorder stays with the consented one. And voice.Input.Listen returns only
+// the end of its context if it fails just after a mute. Then the failure shows up when
+// the person unmutes, if it persists.
+type nativeListener struct {
+	in          voice.Input
+	transcriber voice.Transcriber
+	session     nativeTurns
+	show        func(nativeMic)
+
+	// Tests replace these before Run. They follow voice.DefaultInput and
+	// voice.Input.Listen. In particular, listen returns the error of its context
+	// itself, not wrapped, if and only if that is what ended it.
+	lookup func(context.Context) (voice.Input, error)
+	listen func(context.Context, voice.Transcriber, func(voice.Event)) error
+
+	mu      sync.Mutex
+	muted   bool
+	cut     context.CancelFunc // ends the newest recording, or the lookup before it
+	changed chan struct{}      // muted may have changed. It has room for one
+}
+
+// newNativeListener opens nothing. Run does. show gets every change in order, from
+// the goroutine of Run. It must return soon, because Run waits for it, but the
+// listener's callbacks don't. No lock is held, so it can call SetMuted.
+func newNativeListener(in voice.Input, t voice.Transcriber, s nativeTurns, show func(nativeMic)) *nativeListener {
+	return &nativeListener{in: in, transcriber: t, session: s, show: show,
+		lookup: voice.DefaultInput, listen: in.Listen, changed: make(chan struct{}, 1)}
+}
+
+// SetMuted closes the microphone, or lets Run open it again. It returns at once and
+// can be called from anywhere, also before Run. The microphone is closed once show
+// gets nativeMicOff, not when this returns. Every mute counts, even if it is taken
+// back at once: it cuts off the sound being heard, and the input is checked again.
+func (l *nativeListener) SetMuted(muted bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.muted = muted
+	if muted && l.cut != nil {
+		l.cut()
+	}
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Run listens until ctx ends, permission does, or something fails, and says which.
+// It never returns nil. No recorder is running by then, and the session has stopped
+// all work but can go on. Call it once. To start again, ask the person first and
+// then make a new listener.
+//
+// ctx has the deadline and the permission check of the session. A check that refuses
+// without ending ctx is only noticed at the next event, of which there are about ten
+// a second, or when the person unmutes. The end of ctx is noticed at once. It and a
+// refusal come before any other error.
+func (l *nativeListener) Run(ctx context.Context) error {
+	defer l.abandon()
+	for {
+		rec, stop, err := l.arm(ctx)
+		if err != nil {
+			return err
+		}
+		err = l.record(ctx, rec, stop)
+		stop()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// arm waits until the microphone is not muted, and returns a context that the next
+// mute ends. It covers the lookup too, so an answer from before a mute is not used.
+func (l *nativeListener) arm(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	for {
+		if err := turn.Check(ctx); err != nil {
+			return nil, nil, err
+		}
+		l.mu.Lock()
+		if !l.muted {
+			rec, stop := context.WithCancel(ctx)
+			l.cut = stop
+			l.mu.Unlock()
+			return rec, stop, nil
+		}
+		l.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-l.changed:
+		}
+	}
+}
+
+// record listens until rec ends. It returns nil if that was because of a mute.
+func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFunc) error {
+	in, err := l.lookup(rec)
+	// That can take seconds. Permission can have ended, or the person muted.
+	if over := turn.Check(ctx); over != nil {
+		return over
+	}
+	switch {
+	case err != nil && err == rec.Err():
+		return nil
+	case err != nil:
+		return err
+	case in != l.in || in.ID == "":
+		return errNativeMicChanged
+	case rec.Err() != nil:
+		return nil
+	}
+
+	l.show(nativeMic{State: nativeMicStarting})
+	levels := make(chan float64, 1) // the newest that was not shown yet
+	done := make(chan struct{})
+	// These belong to the listener until done is closed.
+	var unresolved bool // the last Onset has no Final, Dropped or next Onset
+	var refused, failed error
+	go func() {
+		defer close(done)
+		defer stop() // whatever comes after this is late
+		if rec.Err() != nil {
+			return // muted by show
+		}
+		err := l.listen(rec, l.transcriber, func(e voice.Event) {
+			if rec.Err() != nil {
+				return
+			}
+			if refused = turn.Check(ctx); refused != nil {
+				l.session.Stop() // the recorder can take a while to exit
+				stop()
+				return
+			}
+			switch {
+			case e.Onset:
+				unresolved = true
+				if e.Joined {
+					l.session.JoinedOnset()
+				} else {
+					l.session.Onset()
+				}
+			case e.Partial != "":
+				l.session.Partial(e.Partial)
+			case e.Final != "":
+				unresolved = false
+				l.session.Final(e.Final)
+			case e.Dropped:
+				unresolved = false
+				if e.TooLong {
+					l.abandon()
+				} else {
+					l.session.Final("")
+				}
+			default:
+				select {
+				case <-levels:
+				default:
+				}
+				levels <- e.Level // never waits, since nothing else sends
+			}
+		})
+		if err == nil {
+			failed = errNativeMicEnded
+		} else if err != rec.Err() {
+			failed = err // even if the person muted at the same moment
+		}
+	}()
+
+	over, closing, heard := ctx.Done(), rec.Done(), (<-chan float64)(levels)
+	for ended := false; !ended; {
+		select {
+		case <-over:
+			l.session.Stop() // without waiting for the recorder
+			over = nil
+		case <-closing:
+			l.show(nativeMic{State: nativeMicStopping})
+			closing, heard = nil, nil
+		case level := <-heard:
+			if rec.Err() == nil {
+				l.show(nativeMic{State: nativeMicOn, Level: level})
+			}
+		case <-done:
+			ended = true
+		}
+	}
+	l.show(nativeMic{})
+	if refused != nil {
+		return refused
+	}
+	if err := turn.Check(ctx); err != nil {
+		return err
+	}
+	if failed != nil {
+		return failed
+	}
+	if unresolved {
+		l.abandon()
+	}
+	return nil
+}
+
+// abandon is for a sound whose words will never come. They may have been a Stop, so
+// all work ends, and the last search is forgotten. The session's Stop also ignores the
+// next final words, because they can be from before it. Here nothing from before
+// can follow, so empty ones take their place. Otherwise the person's next request
+// would be lost as well.
+func (l *nativeListener) abandon() {
+	l.session.Stop()
+	l.session.Final("")
+}
