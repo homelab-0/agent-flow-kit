@@ -79,8 +79,8 @@ func playChromium(dir string) {
 }
 
 // standIn makes Launch start this test binary, away from this machine's desktop. The
-// returned function lists the commands it got, and is nil if it was not started. In
-// the end no process, pipe, goroutine or file of a browser may be left.
+// returned function lists the commands it got, as received does. In the end no process,
+// pipe, goroutine or file of a browser may be left.
 func standIn(t *testing.T, act string) func() []string {
 	t.Helper()
 	privateSession(t)
@@ -106,12 +106,27 @@ func standIn(t *testing.T, act string) func() []string {
 		})
 	})
 	return func() []string {
-		data, err := os.ReadFile(filepath.Join(dir, "commands"))
+		got, err := received(filepath.Join(dir, "commands"))
 		if err != nil {
-			return nil
+			t.Error(err)
 		}
-		return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		return got
 	}
+}
+
+// received lists the lines in the log of a stand-in, which opens it soon after it starts.
+// Without a log it is nil. Without a command in the log it is empty, but not nil.
+func received(log string) ([]string, error) {
+	data, err := os.ReadFile(log)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case len(data) == 0:
+		return []string{}, nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), nil
 }
 
 // pipeCount is how many pipe ends this process has open.
@@ -255,14 +270,18 @@ func TestLaunchedProcess(t *testing.T) {
 			"DBUS_SESSION_BUS_ADDRESS=disabled:", "XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"), "WAYLAND_DISPLAY=wayland-test"}; !slices.Equal(got, want) {
 			t.Errorf("environment %q", got)
 		}
-		if dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid)); err != nil || dir != home {
+		resolved, err := filepath.EvalSymlinks(b.dir) // as /proc shows it, if TMPDIR leads through a link
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid)); err != nil || dir != filepath.Join(resolved, "home") {
 			t.Errorf("working directory %q %v", dir, err)
 		}
 		if group, err := syscall.Getpgid(pid); err != nil || group != pid {
 			t.Errorf("group %d of %d, %v", group, pid, err)
 		}
 		files := openFiles(t, pid)
-		if files["0"] != os.DevNull || files["1"] != os.DevNull || files["2"] != filepath.Join(b.dir, "log") {
+		if files["0"] != os.DevNull || files["1"] != os.DevNull || files["2"] != filepath.Join(resolved, "log") {
 			t.Errorf("standard files %q", files)
 		}
 		for fd, link := range files {
