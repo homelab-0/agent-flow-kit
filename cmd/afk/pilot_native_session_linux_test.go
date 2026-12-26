@@ -427,7 +427,7 @@ func TestPilotNativeSessionEnds(t *testing.T) {
 		why  string // empty if the panel is over too
 	}{
 		"end":          {func(s *sessionRig) { s.press("end") }, context.Canceled, "Ended."},
-		"key":          {func(s *sessionRig) { s.stopKey(nil) }, context.Canceled, "Closing."},
+		"key":          {func(s *sessionRig) { s.stopKey(nil) }, context.Canceled, "Stopped."},
 		"key lost":     {func(s *sessionRig) { s.stopKey(errKeyLost) }, errKeyLost, "The Stop key stopped working"},
 		"browser lost": {func(s *sessionRig) { s.crash() }, browser.ErrClosed, "The Pilot browser is closed."},
 		"slept":        {func(s *sessionRig) { s.clock.sleep(time.Second); time.Sleep(time.Second) }, context.Canceled, "The computer slept"},
