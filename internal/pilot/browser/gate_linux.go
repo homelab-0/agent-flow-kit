@@ -42,8 +42,9 @@ type Browser struct {
 	target  string // the page, and also the ID of its main frame
 	session string
 	permit  *permit
-	older   string // the last document allowed under a permit that has ended
-	pause   bool   // a challenge has the page until an action takes over
+	older   string   // the last document allowed under a permit that has ended
+	pause   bool     // a challenge has the page until an action takes over
+	list    *listing // what the last Home or Search that began has found. Nil before the first.
 
 	// These are about the running action, and only change while it has a permit.
 	// latest is the last document allowed, and accepted the last one that arrive

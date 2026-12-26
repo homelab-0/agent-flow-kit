@@ -1,5 +1,6 @@
 // Runs in an isolated world: page scripts cannot see or patch any of this.
-// It reads the page, draws the cursor and guards one click. Go decides.
+// It reads the page, draws the cursor, guards one click and selects the text of the
+// search field. Go decides.
 (token) => {
   const box = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 }
   const shown = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) && box(el)
@@ -21,14 +22,27 @@
     return {ready: document.readyState, url: location.href, type: document.contentType, status: nav?.responseStatus || 0, gate: gate()}
   }
 
+  // Enter can use a submit button even if it is outside the form. Its
+  // overrides could send the query somewhere the form itself would not.
+  // A frame other than this one has no permit for the results.
+  function submitsHere(form) {
+    const target = form.getAttribute('target') || document.querySelector('base[target]')?.getAttribute('target')
+    if (target && target.toLowerCase() !== '_self') return false
+    for (const button of document.querySelectorAll('button, input[type=submit], input[type=image]')) {
+      if (button.form === form && button.matches('[formtarget], [formaction], [formmethod]')) return false
+    }
+    return true
+  }
+
   // The one search field, in a same-origin GET form and nothing sensitive.
   function field() {
     const all = [...document.querySelectorAll('form input[name=q], form textarea[name=q]')].filter(shown)
     if (all.length !== 1) return {n: all.length}
     const el = all[0], form = el.closest('form')
     const action = new URL(form.getAttribute('action') || '', document.baseURI)
-    const safe = (form.getAttribute('method') || 'get').toLowerCase() === 'get' && action.origin === location.origin &&
-      action.pathname === '/search' && !form.querySelector('input[type=password], input[type=file]') &&
+    // The form attribute can make the field part of another form.
+    const safe = el.form === form && (form.getAttribute('method') || 'get').toLowerCase() === 'get' && action.origin === location.origin &&
+      action.pathname === '/search' && submitsHere(form) && !form.querySelector('input[type=password], input[type=file]') &&
       (el.localName === 'textarea' || ['text', 'search'].includes(el.type)) && !el.disabled && !el.readOnly
     return {n: 1, el, safe, value: el.value, focused: document.activeElement === el}
   }
@@ -49,6 +63,10 @@
   const paid = u => /(^|\.)(googleadservices\.com|doubleclick\.net)$/.test(u.hostname) || u.origin === location.origin && u.pathname === '/aclk'
   const labelled = el => el.textContent.length < 40 && label.test(squash(el.textContent).replace(/ /g, '')) || label.test(squash(el.getAttribute('aria-label'))) ||
     ['::before', '::after'].some(p => label.test(getComputedStyle(el, p).content))
+  // Named inputs can hide a form's properties, even in an isolated world, and a loop
+  // that follows such an input would never end.
+  const above = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get
+  const parent = el => above.call(el)
   function links() {
     const root = document.querySelector('#search')
     if (!root) return []
@@ -59,11 +77,11 @@
     })
     // The widest block that holds this result and no other.
     const holds = new Map(), blocks = []
-    for (const a of all) for (let el = a; el !== root; el = el.parentElement) holds.set(el, (holds.get(el) || 0) + 1)
+    for (const a of all) for (let el = a; el !== root; el = parent(el)) holds.set(el, (holds.get(el) || 0) + 1)
     const marked = new Set()
     for (const a of all) {
       let block = a
-      while (block.parentElement !== root && holds.get(block.parentElement) === 1) block = block.parentElement
+      while (parent(block) !== root && holds.get(parent(block)) === 1) block = parent(block)
       blocks.push(block)
       if ([block, ...block.querySelectorAll('*')].slice(0, 400).some(labelled)) marked.add(a)
     }
@@ -72,7 +90,7 @@
       const el = text.currentNode.parentElement
       if (!label.test(squash(text.currentNode.data)) || !shown(el) || blocks.some(b => b.contains(el))) continue
       let group = el
-      while (group !== root && !holds.get(group)) group = group.parentElement
+      while (group !== root && !holds.get(group)) group = parent(group)
       for (const a of all) if (group.contains(a)) marked.add(a)
     }
     const spot = new Map(all.map(a => [a, a.querySelector('h3').getBoundingClientRect()]))
@@ -178,6 +196,7 @@
   globalThis.afk = {
     token, state, aim, arm, disarm, cursor, at,
     field: () => { const f = field(); return {n: f.n, safe: !!f.safe, value: f.value || '', focused: !!f.focused} },
+    clear: () => { const f = field(); if (!f.safe || !f.focused) return false; f.el.select(); return true },
     results: () => links().map(({title, url}) => ({title, url})),
   }
   return true
