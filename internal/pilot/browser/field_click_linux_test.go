@@ -28,7 +28,6 @@ func TestHoldDuringTheFieldClick(t *testing.T) {
 		{"release, revoked", "mouseReleased", 300 * time.Millisecond, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			ctx, hold := turn.New(ctx)
@@ -41,7 +40,7 @@ func TestHoldDuringTheFieldClick(t *testing.T) {
 			})
 			done := make(chan error, 1)
 			go func() { _, err := b.Search(ctx, "mice"); done <- err }()
-			<-held
+			receive(t, held)
 			time.Sleep(tc.long)
 			select {
 			case err := <-done:
@@ -64,7 +63,7 @@ func TestHoldDuringTheFieldClick(t *testing.T) {
 			} else {
 				cancel()
 			}
-			err := <-done
+			err := receive(t, done)
 			if tc.resume && err != nil || !tc.resume && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
@@ -98,7 +97,6 @@ func TestHeldFieldClickNeedsProof(t *testing.T) {
 		{"focus lost", false, short, nil, func(s *Site) { s.focused = false }, ErrUnverified, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ctx, hold := turn.New(t.Context())
 			held := make(chan struct{})
 			var once sync.Once
@@ -112,13 +110,13 @@ func TestHeldFieldClickNeedsProof(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() { _, err := b.Search(ctx, "mice"); done <- err }()
-			<-held
+			receive(t, held)
 			time.Sleep(tc.long)
 			if tc.after != nil {
 				site.change(func() { tc.after(site) })
 			}
 			hold.Set(false)
-			if err := <-done; !errors.Is(err, tc.want) {
+			if err := receive(t, done); !errors.Is(err, tc.want) {
 				t.Errorf("%v, want %v", err, tc.want)
 			}
 			if got := site.Seen(); got.Down || got.Presses != 1 || got.Away != tc.away || len(got.Typed) != 0 || len(got.Submitted) != 0 || !hold.Unsent() {
@@ -158,7 +156,6 @@ func TestStopDuringTheHeldFieldClick(t *testing.T) {
 func TestHoldRacesTheFieldClick(t *testing.T) {
 	for n := range 12 {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
-			t.Parallel()
 			ctx, hold := turn.New(t.Context())
 			b, site := NewSite(t, func(command string) {
 				if command == "mousePressed" {
