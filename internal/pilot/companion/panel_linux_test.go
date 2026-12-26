@@ -137,13 +137,16 @@ func TestPanelDropsHeldPresses(t *testing.T) {
             }
             onClicked: if (button.enabled && began === button.subject && surface === root.surface) button.press()
 `, `
-        if (next.scope !== view.scope || next.microphone !== view.microphone)
-            terms++;
+            unreadTerms();
+            redraw(); // the same words under a new number may need no new frame
 `, `
-                        word: "start"
+    function unreadTerms() {
+        terms++;
+`, `
                         filled: true
                         hue: root.accent
                         subject: root.terms
+                        enabled: root.canStart
 `)
 }
 

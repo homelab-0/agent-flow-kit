@@ -69,8 +69,8 @@ func TestPanelHasToAppearInTime(t *testing.T) {
 	silentEnds := silent.levels(silentBegan, limit)
 	unseenBegan := time.Now()
 	unseen := open(t, "unseen")
-	unseen.send(t, View{Transcript: "start"})
-	unseen.want(t, "start") // it is connected, but a button is not enough
+	unseen.send(t, View{Transcript: "mute"})
+	unseen.want(t, "mute") // it is connected, but a button is not enough
 	unseenEnds := unseen.levels(unseenBegan, limit)
 	for name, ends := range map[string]<-chan ending{"never connects": silentEnds, "never says shown": unseenEnds} {
 		e, ok := <-ends
@@ -97,8 +97,8 @@ func TestPanelHasToAppearInTime(t *testing.T) {
 
 	// Each of these goes through run's loop, where a timer could still end it.
 	for range 10 {
-		shown.send(t, View{Transcript: "start"})
-		shown.want(t, "start")
+		shown.send(t, View{Transcript: "mute"})
+		shown.want(t, "mute")
 	}
 	shown.send(t, View{ApprovalID: 1, Approval: "send", Transcript: "allow"})
 	shown.want(t, "allow 1")

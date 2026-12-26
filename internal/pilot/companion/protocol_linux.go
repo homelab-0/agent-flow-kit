@@ -19,9 +19,9 @@ const (
 	frameGap     = 30 * time.Millisecond
 )
 
-// The words the panel can send. "allow" and "decline" carry the number of
-// the question they answer.
-var actions = map[string]bool{"start": true, "mute": true, "unmute": true, "stop": true, "end": true, "quit": true}
+// The words the panel can send as they are. "allow" and "decline" carry the
+// number of the question they answer, and "start" that of the terms it accepts.
+var actions = map[string]bool{"mute": true, "unmute": true, "stop": true, "end": true, "quit": true}
 
 // A caller runs one writeViews and one readActions for each connection, with a
 // new question that both share. It must:
@@ -31,6 +31,7 @@ var actions = map[string]bool{"start": true, "mute": true, "unmute": true, "stop
 //     the question can change after its answer was accepted. Before acting on
 //     an answer, check under its own lock that ctx is live and that this ID and
 //     text are still the ones being asked.
+//   - do the same with each consent ID and its terms, see run.
 
 // writeViews sends the sprites and then each view, one JSON line at a time. It
 // returns nil once ctx ends between writes, without sending a view that was
@@ -114,7 +115,8 @@ func readActions(ctx context.Context, c *net.UnixConn, shown chan struct{}, aske
 			shown = nil
 			action("shown")
 		}
-		if verb, id, ok := strings.Cut(word, " "); ok && (verb == "allow" || verb == "decline") && asked.answer(verb, id) {
+		verb, id, ok := strings.Cut(word, " ")
+		if ok && ((verb == "allow" || verb == "decline") && asked.answer(verb, id) || verb == "start" && asked.start(id)) {
 			if ctx.Err() == nil {
 				action(word)
 			}
@@ -128,9 +130,10 @@ func readActions(ctx context.Context, c *net.UnixConn, shown chan struct{}, aske
 }
 
 type message struct {
-	View  View `json:"view"`
-	Ask   int  `json:"ask"`
-	Whole bool `json:"whole"` // the approval can be allowed
+	View    View       `json:"view"`
+	Consent startOffer `json:"consent"`
+	Ask     int        `json:"ask"`
+	Whole   bool       `json:"whole"` // the approval can be allowed
 	// Order repeats an approval that has right-to-left letters or blanks that
 	// can go unnoticed, see storedOrder.
 	Order string `json:"order"`
@@ -141,6 +144,52 @@ type message struct {
 	sending, failed func()
 }
 
+// startOffer is what the panel is told about the Start, or Retry, of a view.
+type startOffer struct {
+	ID    int  `json:"id"`
+	Whole bool `json:"whole"` // it can be accepted
+}
+
+// offer is what a Start stands for.
+type offer struct {
+	id                       int
+	state, scope, microphone string
+	ok                       bool // the view can offer it
+}
+
+func offered(v View) offer {
+	o := offer{v.ConsentID, v.State, v.Scope, v.Microphone, v.offersStart()}
+	if o.state == "" {
+		o.state = "Ready"
+	}
+	return o
+}
+
+// consent checks each consent ID the way question checks an approval ID, whose
+// lock it shares. An ID stands for one offer without a break: any change to it,
+// such as a question or a session in between, ends it for good.
+type consent struct {
+	first offer // as it was when the ID was new
+	now   offer
+	last  int  // the highest ID so far
+	turn  int  // counts the changes of ID
+	sent  int  // the turn last sent to the panel, 0 if that can't be accepted
+	ok    bool // it may be accepted, whatever the panel says
+}
+
+func (c *consent) set(v View) {
+	c.now = offered(v)
+	switch {
+	case c.now.id != c.first.id:
+		c.first = c.now
+		c.turn++
+		c.ok = c.now.ok && c.now.id > c.last
+		c.last = max(c.last, c.now.id)
+	case c.now != c.first:
+		c.ok = false // for good, even if the first terms come back
+	}
+}
+
 // question checks each approval ID, so an answer pressed for one can
 // never count for the next, nor for other words under the same ID.
 //
@@ -149,6 +198,9 @@ type message struct {
 // under that ID can be allowed. Any other question can just be declined. No
 // answer counts before the question is handed to the writer, and only one after.
 // That does not mean that the panel received or drew it.
+//
+// It checks each Start as well, see consent. Neither kind of ID counts for the
+// other, and a Start counts only while there is no question.
 //
 // The zero value is ready to use. Never use it for a second connection, whose
 // panel was sent nothing. answer may run at the same time as the rest.
@@ -162,11 +214,14 @@ type question struct {
 	sent  int  // the turn last sent to the panel, 0 if that can't be answered
 	ok    bool // it may be allowed, whatever the panel says
 	done  bool
+
+	terms consent
 }
 
 func (q *question) set(v View) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.terms.set(v)
 	q.text = v.Approval
 	switch {
 	case v.ApprovalID != q.id:
@@ -181,7 +236,7 @@ func (q *question) set(v View) {
 
 // message is what the panel gets for v, the view last passed to set. A view with
 // another approval keeps its own ID and text, and nothing can be answered while
-// it is the last one sent.
+// it is the last one sent. The same goes for one with other terms and Start.
 func (q *question) message(v View) message {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -189,16 +244,24 @@ func (q *question) message(v View) message {
 	if v.ApprovalID != q.id || v.Approval != q.text || q.text == "" {
 		turn, whole = 0, false
 	}
+	start := startOffer{v.ConsentID, q.terms.ok}
+	terms := q.terms.turn
+	if offered(v) != q.terms.now {
+		start.Whole, terms = false, 0
+	}
 	v = v.clean()
-	return message{View: v, Ask: v.ApprovalID, Whole: whole, Order: storedOrder(v.Approval), sending: func() {
+	return message{View: v, Consent: start, Ask: v.ApprovalID, Whole: whole, Order: storedOrder(v.Approval), sending: func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		q.sent = turn
+		q.sent, q.terms.sent = turn, terms
 	}, failed: func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		if q.sent == turn { // not a newer question
 			q.sent = 0
+		}
+		if q.terms.sent == terms {
+			q.terms.sent = 0
 		}
 	}}
 }
@@ -211,6 +274,18 @@ func (q *question) answer(verb, id string) bool {
 		return false
 	}
 	q.done = true
+	return true
+}
+
+// start reports whether a Start counts, which uses up the offer.
+func (q *question) start(id string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	c := &q.terms
+	if !c.ok || c.sent != c.turn || id != strconv.Itoa(c.now.id) {
+		return false
+	}
+	c.ok = false
 	return true
 }
 

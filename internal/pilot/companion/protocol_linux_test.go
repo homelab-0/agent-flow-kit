@@ -144,7 +144,7 @@ func result(t *testing.T, done <-chan error) error {
 
 func TestOnlyKnownWordsAreActions(t *testing.T) {
 	w := connect(t)
-	w.press(t, "start,rm -rf,START,mute,unmute,quit now,stop now,,allow,decline,allow 1,end,quit", "start", "mute", "unmute", "end", "quit")
+	w.press(t, "start,rm -rf,START,mute,unmute,quit now,stop now,,allow,decline,allow 1,end,quit", "mute", "unmute", "end", "quit")
 }
 
 func TestShownIsReportedOnce(t *testing.T) {
@@ -255,7 +255,7 @@ func TestUnfinishedLastLineIsIgnored(t *testing.T) {
 func TestLinesCanEndInCRLF(t *testing.T) {
 	w := connect(t)
 	w.deliver(t, View{ApprovalID: 7, Approval: "send"})
-	w.press(t, "start\r,allow 7\r\r,allow\r 7,allow 7\r", "start", "allow 7")
+	w.press(t, "mute\r,allow 7\r\r,allow\r 7,allow 7\r", "mute", "allow 7")
 }
 
 func TestDamagedAnswersAreRefused(t *testing.T) {
@@ -580,7 +580,7 @@ func TestNothingPassesAfterCancel(t *testing.T) {
 	if err := result(t, w.wrote); err != nil {
 		t.Errorf("the writer returned %v", err)
 	}
-	fmt.Fprint(w.panel, "allow 1\ndecline 1\nstart\nstop\n")
+	fmt.Fprint(w.panel, "allow 1\ndecline 1\nmute\nstop\n")
 	w.panel.Close()
 	if err := result(t, w.read); err == nil || len(w.actions) != 0 {
 		t.Errorf("%v, %d actions", err, len(w.actions))
@@ -588,7 +588,7 @@ func TestNothingPassesAfterCancel(t *testing.T) {
 
 	// An action can cancel too. What was already sent behind it is dropped.
 	ours, panel := pair(t)
-	fmt.Fprint(panel, "quit\nstart\nstop\n")
+	fmt.Fprint(panel, "quit\nmute\nstop\n")
 	panel.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

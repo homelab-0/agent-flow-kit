@@ -142,7 +142,7 @@ func TestLossKeepsItsReason(t *testing.T) {
 
 // A cut-off word is no press, but the connection is gone all the same.
 func TestCutOffWordIsNoAction(t *testing.T) {
-	for _, word := range []string{"allow 1", "decline 1", "stop", "start"} {
+	for _, word := range []string{"allow 1", "decline 1", "stop", "mute"} {
 		o := own(t, nil)
 		o.views <- View{}
 		o.wait(t, "shown") // a failed write could overtake it
@@ -157,16 +157,16 @@ func TestCutOffWordIsNoAction(t *testing.T) {
 // too late.
 func TestNothingFollowsALoss(t *testing.T) {
 	o := own(t, func(o *owner, word string) {
-		if word == "start" {
+		if word == "mute" {
 			time.Sleep(200 * time.Millisecond) // the next view fails meanwhile
 		}
 	})
-	o.views <- View{ApprovalID: 1, Approval: "send", Transcript: "start,mute,allow 1,refuse"}
-	o.wait(t, "start")
+	o.views <- View{ApprovalID: 1, Approval: "send", Transcript: "mute,unmute,allow 1,refuse"}
+	o.wait(t, "mute")
 	if err := o.feed(t, View{}); err == nil {
 		t.Error("no error")
 	}
-	if got := o.words(); !slices.Equal(got, []string{"shown", "start", "quit"}) {
+	if got := o.words(); !slices.Equal(got, []string{"shown", "mute", "quit"}) {
 		t.Errorf("got %q", got)
 	}
 }
@@ -174,14 +174,14 @@ func TestNothingFollowsALoss(t *testing.T) {
 // An action may send views, also when the panel is lost under it.
 func TestLossDuringAnAction(t *testing.T) {
 	o := own(t, func(o *owner, word string) {
-		if word == "start" {
+		if word == "mute" {
 			for range 200 {
 				o.views <- View{Transcript: "die"}
 				time.Sleep(time.Millisecond)
 			}
 		}
 	})
-	o.views <- View{Transcript: "start"}
+	o.views <- View{Transcript: "mute"}
 	select {
 	case err := <-o.done:
 		if err == nil || !strings.Contains(err.Error(), "exit status 7") {
@@ -190,7 +190,7 @@ func TestLossDuringAnAction(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("deadlock")
 	}
-	if got := o.words(); !slices.Equal(got, []string{"shown", "start", "quit"}) {
+	if got := o.words(); !slices.Equal(got, []string{"shown", "mute", "quit"}) {
 		t.Errorf("got %q", got)
 	}
 }
@@ -198,14 +198,14 @@ func TestLossDuringAnAction(t *testing.T) {
 // readActions still passes on "shown" once the grant has ended, but run does not.
 func TestActionCanEndTheGrant(t *testing.T) {
 	o := own(t, func(o *owner, word string) {
-		if word == "start" {
+		if word == "mute" {
 			o.end()
 		}
 	})
 	if err := o.feed(t, View{Transcript: "early"}); err != nil {
 		t.Error(err)
 	}
-	if got := o.words(); !slices.Equal(got, []string{"start"}) {
+	if got := o.words(); !slices.Equal(got, []string{"mute"}) {
 		t.Errorf("got %q", got)
 	}
 }
