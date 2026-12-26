@@ -234,7 +234,8 @@ func shown(text string) string {
 }
 
 // Final gets all words of a sound. Any words end the current turn. Only a sound
-// without words lets it go on.
+// without words lets it go on. Words that are too long to read also forget the last
+// search and its results.
 func (s *Session) Final(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -283,6 +284,8 @@ func (s *Session) request(text, missed string) {
 	s.invalidate() // also decides what a correction can refer to
 	s.status = Status{Transcript: shown(text)}
 	if len(text) > longest {
+		// Like lost words, these may have been a new search or a Stop.
+		s.query, s.titles = "", nil
 		s.publish("Listening", after(missed, "That was too long. Please say it in fewer words."))
 		return
 	}

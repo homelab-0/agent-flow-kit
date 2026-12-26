@@ -65,6 +65,127 @@ func TestLostSoundForgetsTheOldSearch(t *testing.T) {
 	}
 }
 
+// Words that are too long to read may also have been a new search or a Stop. They
+// end all work and are not shown, but the next words are a request again.
+func TestUnreadableWordsForgetTheOldSearch(t *testing.T) {
+	long := strings.Repeat("search for mice ", 100)
+	for name, text := range map[string]string{
+		"new search":     long,
+		"last word":      long + "Stop.",
+		"one byte over":  "Open the second result" + strings.Repeat(" ", 1003),
+		"few characters": strings.Repeat("é", 513),
+		"after spaces":   strings.Repeat(" ", 1024) + "Stop.",
+		"hidden":         strings.Repeat("\u200b", 342), // not a space
+	} {
+		for stage, request := range map[string]string{"results": "", "question": "Search for desks", "search": "Search for desks", "open": "Open the first result"} {
+			for _, interim := range []string{"", text} {
+				t.Run(fmt.Sprintf("%s/%s/%v", name, stage, interim != ""), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						s := collect(t)
+						s.listen("Search for lamps")
+						var work context.Context
+						late := make(chan bool, 1)
+						if stage == "question" {
+							s.answer = func(ctx context.Context, _ string) bool { work = ctx; return <-late }
+						} else if stage != "results" {
+							s.act = func(ctx context.Context, _ string) ([]string, error) {
+								work = ctx
+								<-late
+								return []string{"Late", "Stale"}, nil
+							}
+						}
+						if request != "" {
+							s.listen(request)
+						}
+						s.receive()
+						since := len(s.shown)
+						s.Onset()
+						s.Partial(interim)
+						s.JoinedOnset()
+						s.Final(text)
+						if work != nil && work.Err() == nil {
+							t.Fatal("still going on")
+						}
+						late <- true
+						prompt := Status{State: "Listening", Detail: "That was too long. Please say it in fewer words."}
+						if v := s.settled(); v != prompt {
+							t.Errorf("%+v", v)
+						}
+						s.act = nil
+						s.answer = func(_ context.Context, q string) bool { return q != "socks" }
+						s.Onset()
+						s.Final(strings.Repeat(" ", 1500)) // a noise, which shows the last reply again
+						if v := s.settled(); v != prompt {
+							t.Errorf("%+v", v)
+						}
+						for _, v := range s.shown[since:] {
+							if v.Transcript != "" {
+								t.Errorf("%+v", v)
+							}
+						}
+						for _, turn := range []struct{ text, calls, asked, detail string }{
+							{"Open the second result", "", "", "Which result?"},
+							{"Focus on wireless ones", "", "", "What should I search for?"},
+							{"Search for socks", "", "socks", "I didn't search."},
+							{"Search for mice", "search mice", "mice", "I found 2 results for mice."},
+							{"Focus on wireless ones", "search wireless mice", "wireless mice", "2 results"},
+							{"Open the second result", "open 1", "", "Radio"},
+						} {
+							if v := s.listen(turn.text); v.State != "Listening" || !strings.Contains(v.Detail, turn.detail) {
+								t.Errorf("%q: %+v", turn.text, v)
+							}
+							s.expect(t, turn.calls, turn.asked)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// Up to the limit, words are read. Spaces and hesitation are never too long, but
+// they don't bring back what was forgotten either.
+func TestLongButReadableWords(t *testing.T) {
+	spaces := strings.Repeat(" ", 1500)
+	for _, tc := range []struct{ text, detail string }{
+		{"hello there" + spaces[:1013], "I can search"},
+		{strings.Repeat("é", 512), "I can search"},
+		{spaces, "I found 2 results for lamps."},
+		{strings.Repeat("um ", 500), "I found 2 results for lamps."},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			s := collect(t)
+			s.listen("Search for lamps")
+			s.Onset()
+			s.Final(tc.text)
+			if v := s.settled(); v.State != "Listening" || !strings.HasPrefix(v.Detail, tc.detail) {
+				t.Errorf("%d bytes: %+v", len(tc.text), v)
+			}
+			s.listen("Open the second result")
+			s.expect(t, "search lamps, open 1", "lamps")
+		})
+	}
+	for name, forget := range map[string]func(s *conversation){
+		"lost":    func(s *conversation) { s.Onset(); s.Onset() },
+		"stopped": func(s *conversation) { s.Stop(); s.Onset() },
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			s := collect(t)
+			s.listen("Search for lamps")
+			s.receive()
+			forget(s)
+			s.Final(spaces)
+			if v := s.settled(); v.Transcript != "" || v.Detail != lostReply && v.Detail != stopReply {
+				t.Errorf("%s: %+v", name, v)
+			}
+			if v := s.listen("Open the second result"); !strings.Contains(v.Detail, "Which result?") {
+				t.Errorf("%s: %+v", name, v)
+			}
+			s.expect(t, "", "")
+		})
+	}
+}
+
 // Whatever was going on is over at once, not only when the new words are known. A
 // late approval or result changes nothing, and nothing is tried again.
 func TestLostSoundEndsTheWork(t *testing.T) {
@@ -489,6 +610,9 @@ func TestRandomLostAndJoinedSounds(t *testing.T) {
 				}
 				time.Sleep(time.Duration(events.Intn(5)) * time.Millisecond)
 			}
+			// Close doesn't wait for the person, so the last question must be answered
+			// before the bubble ends. The last event may only be asking it now.
+			time.Sleep(20 * time.Millisecond)
 			if calls, _ := s.receive(); strings.Contains(calls, "two at once") {
 				t.Errorf("seed %d: %s", seed, calls)
 			}

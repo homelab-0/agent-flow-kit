@@ -242,7 +242,7 @@ func TestSoundThatReplacesAnother(t *testing.T) {
 }
 
 // Nothing but a clear request reaches the browser, and no unclear one changes
-// what was found.
+// what was found, unless it is too long to read.
 func TestClarificationSendsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := collect(t)
@@ -251,7 +251,7 @@ func TestClarificationSendsNothing(t *testing.T) {
 		for _, text := range []string{
 			"Search for", "Search my email for invoices", "Search for me@example.org", "Hotel options", "Search for ke\u200byboards",
 			"yes", "um", "Scroll down", "Read this page", "What does it say about price?", "Open the second result and sign in",
-			"Search for " + strings.Repeat("a", 300), strings.Repeat("search for mice ", 100),
+			"Search for " + strings.Repeat("a", 300),
 		} {
 			if v := s.listen(text); v.State != "Listening" {
 				t.Errorf("%q: %+v", text, v)
