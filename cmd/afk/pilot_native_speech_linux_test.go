@@ -557,3 +557,118 @@ func TestPilotNativeSpeechReadsWithTheLocalReader(t *testing.T) {
 		t.Errorf("%q, can speak %v", quiet.label, quiet.speak != nil)
 	}
 }
+
+// Without permission there is no reason to wait for the end of a hold.
+func TestPilotNativeSpeechRefusesDuringAHold(t *testing.T) {
+	for _, tc := range revoked {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, clock := newTestGrant(t, t.Context())
+				s := openInertSpeech(t, g, &inertReader{begun: func() { t.Error("started to read") }})
+				ctx, hold := turn.New(tc.ctx(t, g, clock))
+				hold.Set(true)
+				got := make(chan error, 1)
+				go func() { got <- s.speak(ctx, "hello") }()
+				synctest.Wait()
+				if len(got) != 1 {
+					t.Error("waited for the hold")
+				}
+				hold.Set(false)
+				if err := <-got; !errors.Is(err, speechWant(tc.want)) {
+					t.Errorf("%v, want %v", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A refusal that leaves the turn alive ends the reading at once, not when the text or the
+// session is over. Permission is asked for after a hold, and never inside it.
+func TestPilotNativeSpeechRefusalStopsReadingAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _ := newTestGrant(t, t.Context())
+		r := &inertReader{finish: make(chan struct{})}
+		s := openInertSpeech(t, g, r)
+		refusal := errors.New("refused")
+		var refused error
+		asked := 0
+		ctx, hold := turn.New(turn.WithCheck(g, func() error { asked++; return refused }))
+		got := make(chan error, 1)
+		go func() { got <- s.speak(ctx, "hello") }()
+		synctest.Wait()
+		for range 2 {
+			before := asked
+			hold.Set(true)
+			synctest.Wait()
+			if !r.silent || asked != before {
+				t.Errorf("silent %v, asked %d times during a hold", r.silent, asked-before)
+			}
+			hold.Set(false)
+			synctest.Wait()
+			if r.silent || asked == before || len(got) != 0 {
+				t.Fatalf("silent %v, asked %d times after a hold", r.silent, asked-before)
+			}
+		}
+		hold.Set(true)
+		synctest.Wait()
+		refused = refusal
+		began := time.Now()
+		hold.Set(false)
+		synctest.Wait()
+		if len(got) != 1 {
+			t.Error("still reading")
+		}
+		if err := <-got; err != refusal || ctx.Err() != nil || time.Since(began) != 0 {
+			t.Errorf("%v after %v, turn %v", err, time.Since(began), ctx.Err())
+		}
+	})
+}
+
+// stubbornReader looks at the state three times, whatever it is told.
+type stubbornReader struct {
+	inertReader
+	look func(i int, ctx context.Context, held bool)
+}
+
+func (r *stubbornReader) ReadPausable(ctx context.Context, _ string, state func() (bool, <-chan struct{})) error {
+	for i := range 3 {
+		held, _ := state()
+		r.look(i, ctx, held)
+	}
+	return nil
+}
+
+// A refusal is final. A reader that has not stopped yet is told to stay silent, even if
+// permission would be given again, and can't turn the refusal into a success.
+func TestPilotNativeSpeechRefusalIsFinal(t *testing.T) {
+	g, _ := newTestGrant(t, t.Context())
+	refusal := errors.New("refused")
+	var once error
+	asked := 0
+	ctx := turn.WithCheck(g, func() error { asked++; err := once; once = nil; return err })
+	after := 0
+	r := &stubbornReader{look: func(i int, reading context.Context, held bool) {
+		if refused := i > 0; held != refused || (reading.Err() != nil) != refused {
+			t.Errorf("look %d: held %v, %v", i, held, reading.Err())
+		}
+		switch i {
+		case 0:
+			once = refusal
+		case 1:
+			after = asked
+		case 2:
+			if asked != after {
+				t.Error("asked again after a refusal")
+			}
+		}
+	}}
+	s, err := openSpeech(g,
+		func(func() error) (nativeRecognizer, string, error) { return new(inertRecognizer), "Inert", nil },
+		func() (nativeReader, error) { return r, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.speak(ctx, "hello"); err != refusal || ctx.Err() != nil {
+		t.Errorf("%v, turn %v", err, ctx.Err())
+	}
+}
