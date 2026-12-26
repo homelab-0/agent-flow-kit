@@ -54,7 +54,7 @@ func (s *Session) finish(t turn, reply string, keep func()) {
 		}
 		s.asking = false // or the next turn would forget the search before it
 		s.invalidate()
-		s.publish("Listening", reply)
+		s.publish("Listening", after(t.missed, reply))
 	})
 }
 
@@ -62,7 +62,7 @@ func (s *Session) finish(t turn, reply string, keep func()) {
 func (s *Session) execute(t turn) {
 	switch t.plan.op {
 	case home:
-		if !s.update(t, func() { s.publish("Working", "Opening Google") }) {
+		if !s.update(t, func() { s.publish("Working", after(t.missed, "Opening Google")) }) {
 			return
 		}
 		if err := act(t.ctx, s.options.Browser.Home); err != nil {
@@ -95,7 +95,9 @@ func (s *Session) search(t turn) {
 		s.finish(t, "I can't ask you to confirm a search, so I didn't search.", nil)
 		return
 	}
-	if !s.update(t, func() { s.publish("Thinking", fmt.Sprintf("Waiting for your approval to search Google for %q", query)) }) {
+	if !s.update(t, func() {
+		s.publish("Thinking", after(t.missed, fmt.Sprintf("Waiting for your approval to search Google for %q", query)))
+	}) {
 		return
 	}
 	if !s.confirm(t) {
@@ -105,7 +107,7 @@ func (s *Session) search(t turn) {
 	// The approval may have come late, or during a sound that takes it back.
 	if !s.update(t, func() {
 		s.asking, s.query, s.titles = false, query, nil
-		s.publish("Working", "Searching Google for "+query)
+		s.publish("Working", after(t.missed, "Searching Google for "+query))
 	}) {
 		return
 	}
@@ -147,7 +149,7 @@ func (s *Session) open(t turn) {
 	if !s.update(t, func() {
 		if listed = t.plan.index < len(s.titles); listed {
 			title = plain(s.titles[t.plan.index])
-			s.publish("Working", "Opening "+title)
+			s.publish("Working", after(t.missed, "Opening "+title))
 		}
 	}) {
 		return
