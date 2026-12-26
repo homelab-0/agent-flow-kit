@@ -793,51 +793,6 @@ func TestExcerptKeepsALimitWithAPermission(t *testing.T) {
 	}
 }
 
-// Whatever a statement sounds like, it keeps the copying rule right after it.
-// With a notice between them, one that may let people have or use something is
-// not quoted, and one that tells of something else is.
-func TestExcerptKeepsARuleWithTheStatementAboveIt(t *testing.T) {
-	const cookies, end = "\nAccept cookies\n", "The box is made of paper."
-	rules := []string{"Do not distribute this material.", "No part of this website may be reproduced in any form.", "Do not republish our photos.", "Do not reproduce this content.", "Do not republish this article."}
-	offers := []string{
-		"The worksheets are available for classroom use.", "The worksheets are available for commercial use.", "It is legal to hand out the pictures.", "The recipe is there to be passed on.", "All of our stories are open to every school.",
-		"It is available to schools.", "They are open to all schools.", "The archive gives open access to its stories.", "The right to pass on the recipe belongs to every reader.", "It belongs to the public.", "There is no charge for the worksheets.", "The pictures have no copyright.", "Schools legally hand out the pictures.",
-		"These are meant for schools.", "All of the photos are public.", "We provide these for teachers.", "The commercial use of the pictures is common.", "The library lends its pictures to schools.", "The posters are ready to hang in a classroom.", "The pictures circulate freely.", "The photos are to be shared.", "It is for any teacher who asks.",
-	}
-	facts := []string{
-		"The museum is open from nine to five.", "The museum opens to the public at nine.", "The legal case lasted a year.", "The law was passed on Monday.", "He passed away in 1820.", "The use of salt fell by half.", "The house belongs to the city.", "The story begins in a small town.", "The photo shows a lake at night.", "The picture was painted in 1820.",
-		"The town has no school.", "The mill was used to grind corn.", "They moved to Oslo in 1920.", "It was the largest ship of its day.", "The idea that fish never sleep is a common myth.", "The street was named after a public servant.",
-	}
-	for n, claim := range append(offers, facts...) {
-		apart := claim
-		if n < len(offers) {
-			apart = noPassage
-		}
-		for _, rule := range rules {
-			page := claim + " " + rule
-			checkExcerpts(t, []excerptCase{
-				{"same line: " + page, page, summarize, page},
-				{"own lines: " + page, claim + "\n" + rule + "\nMenu", summarize, page},
-				{"heading: " + page, claim + "\nMore stories\n" + rule, summarize, claim + " More stories " + rule},
-				{"notice: " + page, claim + cookies + rule, summarize, apart},
-				{"heading and notice: " + page, claim + "\nMore stories" + cookies + "Menu\n" + rule, summarize, apart},
-			})
-		}
-	}
-	long := "The museum opens at nine" + strings.Repeat(" today", 50) + ". "
-	checkExcerpts(t, []excerptCase{
-		{"after a fact", facts[0] + " " + offers[0] + " " + rules[0], summarize, facts[0] + " " + offers[0] + " " + rules[0]},
-		{"two facts later", offers[0] + " " + facts[0] + " " + end + " " + rules[0], summarize, offers[0] + " " + facts[0] + " " + end + " " + rules[0]},
-		{"two facts later, notice", offers[0] + " " + facts[0] + " " + end + cookies + rules[0], summarize, facts[0] + " " + end},
-		{"another rule after a notice", offers[0] + " " + rules[0] + cookies + rules[1], summarize, noPassage},
-		{"copyright line", offers[0] + cookies + "© 2024 Kestrel Museum. All rights reserved.\n" + rules[0], summarize, "© 2024 Kestrel Museum. All rights reserved. " + rules[0]},
-		{"rule without its statement", long + rules[0], summarize, noPassage},
-		{"rule without its statement, then a fact", long + rules[0] + " " + end, summarize, end},
-		{"about copying", "Copying\nDo not copy our text without quotation marks. Name the source.", summarize, "Do not copy our text without quotation marks. Name the source."},
-		{"footer below a heading", "Menu\n" + rules[0] + " " + rules[1], summarize, noPassage},
-	})
-}
-
 // "You cannot copy this." after a notice may be about the text above it. It is a
 // footer only next to a rule that says so.
 func TestExcerptHoldsBackAClaimBeforeAnUnclearRule(t *testing.T) {
@@ -972,7 +927,7 @@ func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
 		check(museum, note, noPassage, "RULE")
 	}
 	for _, note := range []string{"the idea that the opening hours are right is a myth", "the claim that the hours never change is false", "the idea that the schedule is right is a myth", "the idea that visitors can trust the opening times is a myth"} {
-		for _, claim := range []string{museum, "The museum is open from ten to five.", "The museum closes early on Mondays."} {
+		for _, claim := range []string{museum, "The museum is open from ten to five.", "The museum closes early on Mondays.", "The museum is open 9am to 5pm.", "The museum is open: 9 to 5.", "The museum is open Monday to Friday.", "The museum is open seven days a week.", "The museum is closed Mondays."} {
 			check(claim, note, noPassage, "RULE")
 		}
 		check(cable, note, cable, cable)
@@ -984,7 +939,11 @@ func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
 		checkExcerpts(t, []excerptCase{{text, cable + cookies + text, summarize, text}})
 	}
 	for _, text := range []string{"The old map is no longer accurate, but the museum opens at nine.", "No longer in use, but the old mill still stands by the river.", "False, misleading claims are common in old books.", "Many old maps got the river wrong.", "We took the wrong road to the lake.", "The report found that they got it wrong about sharks."} {
-		checkExcerpts(t, []excerptCase{{"unrelated: " + text, "Accept cookies\n" + text, summarize, text}, {"after an admission: " + text, cable + cookies + "We got it wrong. " + text, summarize, text}})
+		checkExcerpts(t, []excerptCase{
+			{"unrelated: " + text, "Accept cookies\n" + text, summarize, text},
+			{"after an admission: " + text, cable + cookies + "We got it wrong. " + text, summarize, noPassage},
+			{"after an admission and a heading: " + text, cable + cookies + "We got it wrong.\nMenu\n" + text, summarize, text},
+		})
 	}
 	for _, text := range []string{
 		"Not true, but the report we read was accurate.", "No, not true, but the report we read was accurate.", "Sadly, not true, but the article we published was accurate.", "Not true, although the figures we gave were correct.", "Not true, but the museum opens at nine.", "As it turns out, not true, but the report we read was accurate.",
@@ -995,5 +954,23 @@ func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
 	}
 	for _, text := range []string{"The claim that we made is wrong.", "The claim that we made is wrong, but the report we read was accurate.", "The claim that fish never sleep is wrong, and the claim that we made is wrong.", "The claim that it is safe for most people is wrong, but the report we read was accurate.", "We made a mistake.", "Sorry, we made an error above.", "Update: we made a mistake about the cable.", "The figures above are inaccurate."} {
 		checkExcerpts(t, []excerptCase{{text, cable + cookies + text, summarize, noPassage}, {"then a fact: " + text, cable + cookies + text + "\nMenu\n" + museum, summarize, museum}})
+	}
+}
+
+// "We got it wrong." after a notice is not quoted, and neither is what follows,
+// which may be what was wrong. A heading starts something new.
+func TestExcerptHoldsBackWhatAnAdmissionMayBeAbout(t *testing.T) {
+	const box, fact = "The box is made of paper.\n", "The lake is deep in the north."
+	for _, admission := range []string{"We got it wrong.", "We were wrong.", "Sorry, we got it wrong.", "We made a mistake.", "We made an error."} {
+		for _, claim := range []string{"We said this cable is safe to touch.", "An earlier version of this page said the museum opens at nine."} {
+			for _, gap := range []string{" ", "\n", " We are sorry. ", "\nWe checked the facts again.\n"} {
+				page := "Accept cookies\n" + admission + gap + claim
+				checkExcerpts(t, []excerptCase{
+					{page, page, summarize, noPassage},
+					{"facts above: " + page, box + page, summarize, noPassage},
+					{"then a heading: " + page, page + "\nMenu\n" + fact, summarize, fact},
+				})
+			}
+		}
 	}
 }

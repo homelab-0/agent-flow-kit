@@ -392,7 +392,7 @@ var (
 	// "The hours are", "visitors can trust the opening hours", but not "the hours of
 	// sleep are" or "the train schedule is". They are what "opens at nine" says.
 	pageHours = regexp.MustCompile(`(?i)(?:^that (?:the|our) (?:(?:daily|weekly|regular|usual|current|new|listed) )?(?:hours|schedule)|\b(?:opening|closing|visiting|business) (?:hours|times?|schedule)(?: on [\w-]+)?)(?: (?:` + pageAux + `|never|always|still|change|vary|stay|remain|apply)\b|\W*$)`)
-	pageOpens = regexp.MustCompile(`(?i)\b(?:open(?:s|ed)?|close[sd]?)(?: [\w'’-]+){0,3} (?:at|from|until|till|between|daily|every|all day|on [\w-]+days?|\d+)\b`)
+	pageOpens = regexp.MustCompile(`(?i)\b(?:open(?:s|ed)?|close[sd]?)(?: [\w'’-]+){0,3}:? (?:at|from|until|till|between|daily|every|all day|seven days|on [\w-]+days?|(?:mon|tues|wednes|thurs|fri|satur|sun|week)days?|\d+(?:[ap]m)?)\b`)
 	// "Cities" and "movies", then "boxes", "headache" and "cables".
 	pagePluralY = regexp.MustCompile(`(?i)([a-z]{2})ies?\b`)
 	pagePlural  = regexp.MustCompile(`(?i)([a-z]{2}(?:x|ch|sh))es?\b|([a-z]{2}[^\Wi])s\b`)
@@ -822,11 +822,8 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 	for size := 0; size <= maxPagePassage && from > 0 && !rows[from-1].aside() && rows[from].leansOn(&rows[from-1], op); from-- {
 		size += len(rows[from-1].text)
 	}
-	for !fact && from < i && pageBareCorrection.MatchString(rows[from].text) && rows.detached(from) {
-		from++ // "We got it wrong. The museum opens at ten."
-	}
 	// "That is not true." right after a notice: what it is about cannot be quoted.
-	if !fact && (rows[from].apart || rows.detached(from)) {
+	if !fact && (rows[from].apart || rows.detached(from) || rows.admitted(from)) {
 		return 0, 0, false
 	}
 	if op == price && rows[from:i+1].quotable() {
@@ -871,6 +868,26 @@ func (rows pageText) detached(i int) bool {
 		if notice || rows[k].footer || rows[k].limits || rows[k].limit > 0 {
 			// Other denials are more likely to start something new after a notice.
 			return !notice || rows[i].is(clueTakesBack) || pageBareCorrection.MatchString(rows[i].text)
+		}
+	}
+	return false
+}
+
+// admitted reports whether an admission above sentence i, "We made a mistake.", may
+// be about it. The admission was left out, or the summary would start with it or
+// above it. A notice in between changes nothing, and a heading starts something new.
+func (rows pageText) admitted(i int) bool {
+	line := false
+	for k := i - 1; k >= max(0, i-2*maxPageLook); k-- {
+		switch {
+		case rows[k].aside():
+		case rows[k].is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(rows[k].text):
+			return !line || !rows[k].complete
+		case rows[k].newLine && !rows[k].complete && !strings.HasSuffix(rows[k].text, "."):
+			if rows[k].words < 4 {
+				return false
+			}
+			line = true // on a page without full stops, a sentence
 		}
 	}
 	return false
