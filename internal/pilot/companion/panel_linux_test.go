@@ -37,7 +37,8 @@ func TestPanelCountsFrames(t *testing.T) {
 		"function unread() {\n        needed = prepared + 1;\n        swapped = false;\n        seen = false;\n        armed = false;\n")
 }
 
-// These checks cover the source. Scrolling also needs a running panel.
+// These checks cover the source. Scrolling also needs a running panel, see
+// approval_scroll_linux_test.go for what Allow waits for.
 func TestPanelWaitsForBothVersions(t *testing.T) {
 	once(t,
 		"order = message.order;",
@@ -45,7 +46,7 @@ func TestPanelWaitsForBothVersions(t *testing.T) {
 		"text: root.order\n",
 		"contentHeight: root.both ? stored.y + stored.height : wording.height\n",
 		"readonly property bool below: question.contentY + question.height < question.contentHeight - 2\n",
-		`text: !root.whole ? "This cannot be approved here." : question.contentHeight <= question.height + 2 ? "" : more.below ? "Scroll to the end to allow." : "End of request."`+"\n",
+		"text: scrolls || !root.whole ? root.readNote : \"\"\n",
 		`text: "2. Stored order, with codes for line breaks, extra spaces and non-English characters"`+"\n",
 		// A new question starts at its top, and its buttons wait again.
 		`
@@ -106,8 +107,9 @@ func TestPanelAnswersOnlyWhatWasDrawn(t *testing.T) {
 `, `
                             label: "Allow once"
                             hue: root.accent
-                            subject: root.turn
-                            enabled: root.armed && root.whole && !more.below
+                            subject: root.reading
+                            enabled: root.armed && root.whole && root.readArmed && !more.below
+                            Accessible.description: root.readNote + "\n" + root.request
                             onPressed: root.send("allow " + root.ask)
 `, `
                             label: "Decline"

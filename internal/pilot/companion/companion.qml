@@ -23,8 +23,8 @@ ShellRoot {
     property bool whole: false // this exact approval can be allowed
     property string order: "" // the approval in ASCII, if its normal layout can mislead
     readonly property bool both: order !== ""
-    property bool armed: false // the approval has been readable for a moment
-    property bool seen: false // the approval has been drawn as it is now
+    property bool armed: false // that was a moment ago, so it can be declined
+    property bool seen: false // the approval has been drawn since it last changed
     property bool swapped: false // its first frame has gone to the compositor
     property int prepared: 0 // frames begun, see drew
     property int synced: 0 // those known to have a copy of the panel
@@ -42,6 +42,15 @@ ShellRoot {
     property bool termsSeen: false // the terms have been drawn as they are now
     property bool termsSwapped: false // their first frame has gone to the compositor
     property int termsNeeded: 1 // the first frame with the present terms and surface
+    property int reading: 0 // counts whatever means that Allow has to wait again
+    property real readTo: 0 // the approval has been drawn from its top to here
+    property bool readSeen: false // all of it has, and its end still is
+    property bool readArmed: false // its end has been in view for a moment
+    property bool lookSwapped: false // the first frame of this look has gone out
+    property int lookNeeded: 1 // the first frame that counts for this look
+    property real lookTop: 0 // what every frame since this look began has in view
+    property real lookEnd: Infinity
+    readonly property int strip: 40 // more than the height of a line
     property real level: 0
     property double since: Date.now()
     property double now: Date.now()
@@ -81,6 +90,35 @@ ShellRoot {
     onReadableChanged: {
         unreadTerms();
         redraw();
+    }
+
+    // The surface has room for the whole panel and fits the screen, so all that
+    // the question's own scroll area shows is on it.
+    readonly property bool fits: sheet.height >= column.height + 27 && !!panel.screen && sheet.height + panel.margins.bottom <= panel.screen.height
+    readonly property bool atEnd: fits && !more.below
+    readonly property string readNote: {
+        if (!whole)
+            return "This cannot be approved here.";
+        if (!fits)
+            return "Allow is off because this does not fit on the screen.";
+        if (question.contentY > readTo)
+            return "Some text was skipped. Allow needs all of it shown.";
+        return more.below ? "Scroll to the end to allow." : "End of request.";
+    }
+    // The question for a screen reader, which can read it without scrolling.
+    readonly property string request: both ? normal.text + "\n" + view.approval + "\n" + exact.text + "\n" + order : view.approval
+
+    onFitsChanged: redraw()
+    onAtEndChanged: waitAgain()
+    onOrderChanged: unreadText()
+    onSurfaceChanged: unreadText()
+    onTurnChanged: {
+        unreadText();
+        // A flick or a drag of the old question must not move the new one.
+        // Without its grab the pointer has to be pressed again.
+        question.cancelFlick();
+        question.enabled = false;
+        question.enabled = true;
     }
 
     readonly property color panelColor: "#171e28"
@@ -209,6 +247,71 @@ ShellRoot {
         termsArmed = false;
     }
 
+    // Allow needs the whole question to have been drawn, from its top to its end
+    // without a gap. That says what was drawn, not that anyone read it.
+    //
+    // It goes by looks of two frames each, as in drew. A look counts only what
+    // all its frames have in view, because a swap does not say which frame it
+    // was. If that joins what has been drawn before, readTo moves down. A jump,
+    // or scrolling too fast, leaves a gap. Then nothing counts until the view is
+    // back at readTo.
+    function drewText() {
+        if (!panel.backingWindowVisible || view.approval === "" || readSeen)
+            return;
+        if (synced < lookNeeded) {
+            redraw();
+            return;
+        }
+        if (!lookSwapped) {
+            lookSwapped = true;
+            lookNeeded = prepared + 1;
+            redraw();
+            return;
+        }
+        if (lookTop <= readTo) {
+            if (lookEnd >= question.contentHeight - 2) {
+                readTo = question.contentHeight;
+                readSeen = true;
+                readArm.restart();
+                return;
+            }
+            // A line that is cut off at the bottom has to be shown again.
+            readTo = Math.max(readTo, lookEnd - strip);
+        }
+        lookAgain();
+        // Without this a view at rest would get no more frames. It ends as soon
+        // as there is nothing new in view.
+        if (fits && question.contentY <= readTo && (atEnd || question.contentY + question.height - strip > readTo))
+            redraw();
+    }
+
+    // A frame begins with the question where it is now.
+    function look() {
+        lookTop = Math.max(lookTop, question.contentY);
+        lookEnd = fits ? Math.min(lookEnd, question.contentY + question.height) : 0;
+    }
+
+    function lookAgain() {
+        lookNeeded = prepared + 1;
+        lookSwapped = false;
+        lookTop = 0;
+        lookEnd = Infinity;
+    }
+
+    // The end came into view or left it. A press that is held by now no longer
+    // counts either.
+    function waitAgain() {
+        reading++;
+        readSeen = false;
+        readArmed = false;
+        lookAgain();
+    }
+
+    function unreadText() {
+        readTo = 0;
+        waitAgain();
+    }
+
     // AFK reports the logged reason. Never send "quit" here: that is a choice.
     function fail(reason) {
         console.error(reason);
@@ -330,6 +433,12 @@ ShellRoot {
         id: termsArm
         interval: 600
         onTriggered: root.termsArmed = root.termsSeen
+    }
+    // Starts when the end of the question has been drawn, after all the rest.
+    Timer {
+        id: readArm
+        interval: 600
+        onTriggered: root.readArmed = root.readSeen
     }
     // Starts when the microphone closes or opens, not when the button is pressed.
     Timer {
@@ -475,6 +584,7 @@ ShellRoot {
                 target: sheet.Window.window
                 function onAfterAnimating() {
                     root.prepared++;
+                    root.look();
                 }
                 function onBeforeSynchronizing() {
                     root.synced = Math.min(root.synced + 1, root.prepared);
@@ -488,6 +598,12 @@ ShellRoot {
                 target: sheet.Window.window
                 function onFrameSwapped() {
                     root.drewTerms();
+                }
+            }
+            Connections {
+                target: sheet.Window.window
+                function onFrameSwapped() {
+                    root.drewText();
                 }
             }
             HoverHandler {
@@ -693,8 +809,8 @@ ShellRoot {
                 }
 
                 // One question at a time, in place of the other text. Allow
-                // waits until all of it has been on screen, in both versions
-                // if there are two.
+                // waits until all of it has been drawn, in both versions if
+                // there are two, see drewText. Decline does not.
                 Rectangle {
                     visible: root.view.approval !== ""
                     width: parent.width
@@ -716,8 +832,11 @@ ShellRoot {
                         x: 12
                         y: asking.y + asking.height + 6
                         width: parent.width - 24
-                        height: Math.min(contentHeight, Math.max(60, (panel.screen ? panel.screen.height : 720) - 330), 360)
+                        height: Math.min(contentHeight, Math.max(60, (panel.screen ? panel.screen.height : 720) - 380), 360)
                         contentHeight: root.both ? stored.y + stored.height : wording.height
+                        // Another layout moves the text, so readTo is wrong.
+                        onContentHeightChanged: root.unreadText()
+                        onWidthChanged: root.unreadText()
                         boundsBehavior: Flickable.StopAtBounds
                         clip: true
                         Label {
@@ -773,11 +892,44 @@ ShellRoot {
                     Label {
                         id: more
                         readonly property bool below: question.contentY + question.height < question.contentHeight - 2
+                        readonly property bool scrolls: question.contentHeight > question.height + 2
                         x: 12
                         y: question.y + question.height + 6
-                        height: text ? implicitHeight : 0
-                        text: !root.whole ? "This cannot be approved here." : question.contentHeight <= question.height + 2 ? "" : more.below ? "Scroll to the end to allow." : "End of request."
+                        width: parent.width - 24 - (scrolls ? onward.width + 8 : 0)
+                        // Fixed while it scrolls: a note that changed the height
+                        // of the panel could change fits, and so itself.
+                        height: scrolls ? 30 : text ? implicitHeight : 0
+                        verticalAlignment: Text.AlignVCenter
+                        text: scrolls || !root.whole ? root.readNote : ""
                         font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+                    Rectangle {
+                        visible: more.scrolls
+                        x: question.x + question.width - 4
+                        y: question.y + question.visibleArea.yPosition * question.height
+                        width: 4
+                        height: question.visibleArea.heightRatio * question.height
+                        radius: 2
+                        color: root.sub
+                    }
+                    // On to the first text not drawn yet, back or a page down.
+                    // Each page still has to be drawn before it counts.
+                    Action {
+                        id: onward
+                        readonly property real place: Math.floor(Math.min(root.readTo, question.contentHeight - question.height))
+                        visible: more.scrolls
+                        x: parent.width - width - 12
+                        y: more.y
+                        width: 104
+                        height: 30
+                        label: "Keep reading"
+                        subject: root.turn
+                        enabled: question.contentY > root.readTo || Math.abs(question.contentY - place) > 1
+                        onPressed: {
+                            question.cancelFlick();
+                            question.contentY = place;
+                        }
                     }
                     Row {
                         id: choices
@@ -789,8 +941,9 @@ ShellRoot {
                             width: (parent.width - 8) / 2
                             label: "Allow once"
                             hue: root.accent
-                            subject: root.turn
-                            enabled: root.armed && root.whole && !more.below
+                            subject: root.reading
+                            enabled: root.armed && root.whole && root.readArmed && !more.below
+                            Accessible.description: root.readNote + "\n" + root.request
                             onPressed: root.send("allow " + root.ask)
                         }
                         Action {
