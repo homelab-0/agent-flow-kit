@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -133,6 +134,10 @@ func TestPilotNativeSpeechFollowsAFailure(t *testing.T) {
 			good, bad := f.elsewhere(t, "a", tinyModel, "good"), f.elsewhere(t, "b", tinyModel, "tiny")
 			f.scores(t, 0, benched{path: good}, benched{path: bad, failed: true})
 			f.move(t, good)
+			// On a coarse file clock, the move alone may not change the stamp.
+			if err := os.Chtimes(filepath.Join(f.models, tinyModel), time.Time{}, time.Unix(1e9, 0)); err != nil {
+				t.Fatal(err)
+			}
 		}, "", errLostSpeechModel},
 
 		// A different model, or scores that say nothing about this one.
@@ -203,6 +208,11 @@ func TestPilotNativeSpeechFollowsAFailure(t *testing.T) {
 		{"failed elsewhere, nothing here", func(t *testing.T, f speechFiles) {
 			f.scores(t, 0, benched{path: f.elsewhere(t, "", tinyModel, "tiny"), failed: true})
 		}, "", errBadSpeechModel},
+		{"failed elsewhere, another here, now without whisper-cli", func(t *testing.T, f speechFiles) {
+			f.scores(t, 0, benched{path: f.elsewhere(t, "", baseModel, "base"), failed: true})
+			f.model(t, "tiny")
+			t.Setenv("PATH", t.TempDir())
+		}, "", errBadSpeechModel},
 		{"passed elsewhere long ago", func(t *testing.T, f speechFiles) {
 			f.scores(t, 31*24*time.Hour, benched{path: f.elsewhere(t, "", baseModel, "base")})
 		}, "", errNoSpeechModel},
@@ -215,6 +225,10 @@ func TestPilotNativeSpeechFollowsAFailure(t *testing.T) {
 				t.Errorf("%q, %v, want %q, %v", label, err, tc.label, tc.want)
 			}
 			if w != nil {
+				// Nothing else shows the language before whisper-cli runs.
+				if got := reflect.ValueOf(w).FieldByName("language").String(); got != "en" {
+					t.Errorf("opened for %q, not for English", got)
+				}
 				w.Close()
 			}
 		})
@@ -281,12 +295,20 @@ func TestPilotNativeSpeechErrorsHelp(t *testing.T) {
 			t.Error("not distinct:", err)
 		}
 	}
+	// Without whisper-cli every model is unusable, whatever its benchmark says.
+	for _, err := range all {
+		if text := err.Error(); !strings.Contains(text, "whisper-cli") || !strings.Contains(text, "on your PATH") {
+			t.Errorf("no word about whisper-cli in %q", text)
+		}
+	}
 	for text, err := range map[string]error{
 		"Install":    errNoSpeechModel, // it can be there
 		"failed":     errLostSpeechModel,
 		"not pass":   errLostSpeechModel,
 		"no speech ": errLostSpeechModel,
 		"missing":    errBadSpeechModel,
+		"not found":  errBadSpeechModel,
+		"no longer":  errBadSpeechModel,
 	} {
 		if strings.Contains(err.Error(), text) {
 			t.Errorf("%q in %q", text, err)
