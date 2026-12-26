@@ -46,8 +46,9 @@ type nativePanelOptions struct {
 type nativeControls struct {
 	// Prompt shows how to test the emergency Stop key, and returns true once the person
 	// has allowed exactly this text. So by then they have seen it. It allows nothing
-	// else. It is only for the time before Open, and if it returns false then, the
-	// session is over. Its context must come from the grant.
+	// else, and says nothing about the grant, which can have ended since. Only the grant
+	// says whether to go on. Prompt is only for the time before Open, and if it returns
+	// false then, the session is over. Its context must come from the grant.
 	Prompt func(ctx context.Context, text string) bool
 	// Detail shows a remark, until the next one or the next Publish. One from before the
 	// first Open is about the setup, as Prompt is. It is shown until then, and never after.
@@ -498,6 +499,9 @@ func (s *nativePanelSession) unset(why string) {
 
 // prompt asks with the question of the consent state, but not for a search: its query is
 // empty, which no search can have, and it is only there before the session is active.
+//
+// It returns the person's own answer. If that can't be used any more, the session is over
+// before prompt returns, so a late true allows nothing.
 func (s *nativePanelSession) prompt(ctx context.Context, text string) (ok bool) {
 	p, c := s.panel, s.panel.consent
 	var q *nativeQuestion
@@ -522,7 +526,8 @@ func (s *nativePanelSession) prompt(ctx context.Context, text string) (ok bool) 
 	defer s.work.Done()
 	q.wait()
 	p.change(func() {
-		if ok = c.use(q, ""); ok {
+		ok = q.allowed
+		if c.use(q, "") {
 			s.setup = text
 		} else {
 			s.unset("The Stop key was not set up.")
