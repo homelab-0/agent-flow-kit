@@ -120,7 +120,7 @@ type Session struct {
 	voice     []string  // the words that were read aloud last
 	tail      time.Time // until then, a new sound can be an echo of them
 	reference []string  // what the sound being heard can be an echo of
-	halted    bool      // some interim words of that sound ended in what may be a Stop
+	halts     halts     // what may be a Stop in the interim words of that sound
 }
 
 // New starts a session that ends with parent. Its turns keep the values of parent,
@@ -147,7 +147,7 @@ func (s *Session) Close() {
 	defer s.mu.Unlock()
 	s.invalidate()
 	s.hearing, s.missed, s.query, s.titles, s.history = false, "", "", nil, nil
-	s.voice, s.reference = nil, nil
+	s.voice, s.reference, s.halts = nil, nil, halts{}
 	s.before, s.status = Status{}, Status{}
 }
 
@@ -224,7 +224,11 @@ func (s *Session) onset(joined bool) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	s.halted = s.halted && s.hearing && joined // it is only about its own sound
+	if s.hearing && joined {
+		s.halts.join()
+	} else {
+		s.halts = halts{} // it is only about its own sound
+	}
 	if !s.hearing {
 		s.before, s.reference = s.status, nil
 		if s.playing || time.Now().Before(s.tail) {
@@ -280,9 +284,11 @@ func (s *Session) Partial(text string) {
 	if !s.hearing {
 		return
 	}
-	// Later words of the sound may lack it. The last ones do whenever the final ones
-	// do, because those come here first.
-	s.halted = s.halted || len(text) <= longest && closes(text)
+	// Later words of the sound may lack a Stop that these end in. The last ones do
+	// whenever the final ones do, because those come here first.
+	if len(text) <= longest {
+		s.halts.hear(text, s.status.Transcript)
+	}
 	switch {
 	case s.familiar(text):
 	case s.opening:
