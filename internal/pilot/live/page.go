@@ -77,11 +77,18 @@ var changes = []struct{ said, within *regexp.Regexp }{
 // twoWords finds names such as "build quality", which are as plain in a list as one word.
 var twoWords = regexp.MustCompile(`[^ ,]+ (?:life|quality|times?|limits?|range|size|speed|level|policy|support)\b`)
 
+// partOf finds words that blurted knows, right after one that makes them a part of a
+// "whether" question: "whether my phone is supported", "whether it can open my files".
+// Few questions end in that word. A second space after it hides them from blurted.
+var partOf = regexp.MustCompile(`\b(?:(whether|if|when|while|where|how|why|to) (my|our|the|i [^ ]+ (?:my|our|his|her))|` +
+	`(to|can|will|they|lets me) (open|search|read|check|send|e-?mail|text|call|make))\b`)
+
 // drifts reports whether the subject of a question seems to go on into a refusal, another
 // request or a remark. The parser's check for a query does most of that, but needs a
 // pause or a joining word. Nothing here is carried out, because it is only a guess.
 func drifts(about string) bool {
-	about = strings.TrimLeft(strings.Join(strings.Fields(thinking.ReplaceAllString(about, "")), " "), " ,")
+	said := thinking.ReplaceAllString(about, "")
+	about = strings.TrimLeft(strings.Join(strings.Fields(said), " "), " ,")
 	for _, change := range changes {
 		for _, at := range change.said.FindAllStringIndex(about, -1) {
 			// A few words are enough, and keep this linear.
@@ -91,7 +98,14 @@ func drifts(about string) bool {
 		}
 	}
 	if rest, ok := strings.CutPrefix(about, "whether "); ok {
-		about = "if " + rest // a question too
+		// A question too, but unlike others it must not go on with a remark, a request or
+		// an unclear Stop. Where "um" was, said has a gap, and that sets off a Stop.
+		said = strings.ReplaceAll(said, "battery life", "battery")
+		others := partOf.ReplaceAllString(strings.Join(strings.Fields(said), " "), "$1$3  $2$4")
+		if _, meant := remarked(said); meant == clarify || blurted.MatchString(others) {
+			return true
+		}
+		about = "if " + rest
 	}
 	return runsOn(twoWords.ReplaceAllStringFunc(about, func(name string) string {
 		if command.MatchString(name) || clause.MatchString(name) {
