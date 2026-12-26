@@ -31,6 +31,7 @@ type pageSentence struct {
 	apart    bool  // is not quoted without what it limits
 	limit    int   // how many sentences below is the rule that limits it, if any
 	under    int   // how many sentences above is a rule that may take it back, if any
+	admitted bool  // is below an omitted correction that may be about it
 	known    bool  // clues are set
 	clues    pageClue
 }
@@ -310,6 +311,8 @@ var (
 	// mistake.", but not "We made a mistake: the museum opens at ten."
 	pageBareCorrection = regexp.MustCompile(`(?i)` + pageLead + pageSorry +
 		`(?:` + pageErred + `|we made an? (?:mistake|error)|(?:it|this|that|they|these|those|there|(?:the|this|these|our) (?:[\w-]+ )?` + pageSaid + `(?: above)?) ` + pageAux + ` (?:[\w-]+ly |an? )*(?:typo|misprint|inaccurate|exaggerated|out of date))` + pageAfter + `\W*$`)
+	// A line that can only be the heading of the site's navigation.
+	pageNavigation = regexp.MustCompile(`(?i)^(?:(?:main|site) )?(?:menu|navigation)$`)
 	// Words for what was said before, and for falling short of it.
 	pageBack  = regexp.MustCompile(`(?i)\bit\b|^this (?:is|was|did|does|has|never)|\bthis\W*$`)
 	pageShort = regexp.MustCompile(`(?i)\b(?:that|there|so|last(?:s|ed)?|reach(?:es|ed)?|close|near)\b`)
@@ -455,6 +458,9 @@ func excerpt(page string, op operation) string {
 	}
 	likely := ""
 	for i := range rows {
+		if i > 0 && op != price && op != battery {
+			rows.markAdmitted(i)
+		}
 		from, to, ok := rows.passage(i, op)
 		if !ok || op == battery && !pageBatteryTopic.MatchString(rows[from:i+1].join()) {
 			continue
@@ -825,7 +831,7 @@ func (rows pageText) passage(i int, op operation) (from, to int, ok bool) {
 		size += len(rows[from-1].text)
 	}
 	// "That is not true." right after a notice: what it is about cannot be quoted.
-	if !fact && (rows[from].apart || rows.detached(from) || rows.admitted(from)) {
+	if !fact && (rows[from].apart || rows.detached(from) || rows[from].admitted) {
 		return 0, 0, false
 	}
 	if op == price && rows[from:i+1].quotable() {
@@ -875,23 +881,14 @@ func (rows pageText) detached(i int) bool {
 	return false
 }
 
-// An omitted correction may apply to the sentences that follow. A heading
-// starts a new subject, but a site notice does not.
-func (rows pageText) admitted(i int) bool {
-	line := false
-	for k := i - 1; k >= max(0, i-2*maxPageLook); k-- {
-		switch {
-		case rows[k].aside():
-		case rows[k].is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(rows[k].text), rows.detached(k):
-			return !line || !rows[k].complete
-		case rows[k].newLine && !rows[k].complete && !strings.HasSuffix(rows[k].text, "."):
-			if rows[k].words < 4 {
-				return false
-			}
-			line = true // on a page without full stops, a sentence
-		}
-	}
-	return false
+// markAdmitted sets whether an omitted correction above sentence i may be about
+// it, once the sentence above has its mark. Any other line may be an apology or one
+// of the claims, so only a heading for the site's navigation ends that.
+func (rows pageText) markAdmitted(i int) {
+	above := &rows[i-1]
+	restarts := above.newLine && pageNavigation.MatchString(above.text)
+	rows[i].admitted = !restarts && (above.admitted ||
+		!above.aside() && (above.is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(above.text) || rows.detached(i-1)))
 }
 
 // prices returns the last sentence to quote with the price in i for the prices

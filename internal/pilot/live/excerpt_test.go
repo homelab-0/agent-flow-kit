@@ -960,15 +960,19 @@ func TestExcerptTellsWhatIsTakenBack(t *testing.T) {
 }
 
 // "We got it wrong." after a notice is not quoted, and neither is what follows,
-// which may be what was wrong. A heading starts something new.
+// which may be what was wrong. Only a navigation heading starts something new.
 func TestExcerptHoldsBackWhatAnAdmissionMayBeAbout(t *testing.T) {
-	for _, text := range []string{"Our earlier story was wrong. We are sorry. We said this cable is safe to touch.", "None of these claims is true: We said this cable is safe to touch. The plug can be opened at home."} {
-		checkExcerpts(t, []excerptCase{{text, "Accept cookies\nKestrel News\n" + text, summarize, noPassage}})
-	}
 	const box, fact = "The box is made of paper.\n", "The lake is deep in the north."
+	for _, text := range []string{"Our earlier story was wrong. We are sorry. We said this cable is safe to touch.", "None of these claims is true: We said this cable is safe to touch. The plug can be opened at home.",
+		"None of these claims is true.\n- The cable is safe to touch\n- The plug can be opened at home", "Our earlier story was wrong.\nSorry\nThis cable is safe to touch.", "None of these claims is true:\nCables are safe\nThe plug can be opened at home.",
+		"Menu\nNone of these claims is true.\n• The cable is safe to touch\n• The plug can be opened at home", "None of these claims is true\nWe apologize to all our readers\n1. Cables are safe\n2. The plug can be opened at home", "We got it wrong.\nWe are sorry\nThe cable is safe to touch\nThe plug can be opened at home", "We got it wrong.\nWeather\n* The cable is safe to touch\n- Menu\n* The plug can be opened at home",
+		"None of these claims is true." + strings.Repeat("\n- The cable is safe to touch", 8) + "\n- The plug can be opened at home"} {
+		page := "Accept cookies\nKestrel News\n" + text
+		checkExcerpts(t, []excerptCase{{text, page, summarize, noPassage}, {"then a heading: " + text, page + "\nMenu\n" + fact, summarize, fact}, {"then the navigation: " + text, page + "\nMain navigation\n" + fact, summarize, fact}})
+	}
 	for _, admission := range []string{"We got it wrong.", "We were wrong.", "Sorry, we got it wrong.", "We made a mistake.", "We made an error."} {
 		for _, claim := range []string{"We said this cable is safe to touch.", "An earlier version of this page said the museum opens at nine."} {
-			for _, gap := range []string{" ", "\n", " We are sorry. ", "\nWe checked the facts again.\n"} {
+			for _, gap := range []string{" ", "\n", " We are sorry. ", "\nWe checked the facts again.\n", "\nSorry\n", "\nWe apologize to all our readers\n", "\nKestrel News\n"} {
 				page := "Accept cookies\n" + admission + gap + claim
 				checkExcerpts(t, []excerptCase{
 					{page, page, summarize, noPassage},
