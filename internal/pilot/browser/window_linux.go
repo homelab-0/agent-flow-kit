@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -93,7 +94,7 @@ func (s sway) quiet(ctx context.Context, app string) error {
 		return err
 	}
 	if len(out) != 1 || !out[0].Success {
-		return errors.New("sway refused the no-focus rule for the Pilot browser")
+		return fmt.Errorf("sway %w", ErrFocusRule)
 	}
 	return nil
 }
@@ -207,7 +208,7 @@ func (h hyprland) quiet(ctx context.Context, app string) error {
 			return err
 		}
 		if string(bytes.TrimSpace(out)) != "ok" {
-			return errors.New("the compositor refused the no-focus rule for the Pilot browser")
+			return fmt.Errorf("the compositor %w", ErrFocusRule)
 		}
 	}
 	return nil
