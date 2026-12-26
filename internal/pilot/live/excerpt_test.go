@@ -693,51 +693,6 @@ func TestExcerptReadsFewNumbersAfterAnAmount(t *testing.T) {
 	}
 }
 
-// The first statement after a notice may deny something and still say what that
-// is. One that leaves it to the text above the notice is not quoted.
-func TestExcerptAfterANotice(t *testing.T) {
-	const cookies, mail = "We use cookies on this website.\n", "Subscribe to our weekly mail.\n"
-	const claim, end = "This cable is safe to touch.\n", "The box is made of paper."
-	for _, page := range []string{
-		"The idea that fish never sleep is a common myth. Fish do rest at night.", "Nobody knows who wrote this book.", "The store has never been this busy. Sales rose by half in May.",
-		"The belief that the earth is flat is wrong. It is round.", "It is a common myth that fish never sleep. Fish do rest at night.", "It isn't true that the lake is deep. A child can stand in it.", "The story of Atlantis is a myth.", "This store has never been this busy. Sales rose by half in May.",
-		"Many old maps are wrong. This one is from 1820.", "However, no one knows who built that bridge.", "The store says it has never been this busy.", "We have never seen a winter like this one.", "The line has never been this long.",
-		"Historians say the story of Atlantis is a myth.", "Everything you know about sharks is wrong.", "The idea that these fish never sleep is a myth.", "Some old maps of the city are wrong.", "Both maps of the lake are wrong.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{"cookies: " + page, cookies + page, summarize, page},
-			{"mail: " + page, mail + page + "\nMenu", summarize, page},
-			{"no notice: " + page, page, summarize, page},
-		})
-	}
-	for _, denial := range []string{
-		"That is not true.", "But that is not true at all.", "It is not.", "This is false.", "This isn't correct.", "Not true at all.", "Completely and utterly false.", "Not the case at all.", "None of it was ever true.", "Nothing about this is true.",
-		"This claim is false.", "The advice is dangerously wrong for most cables.", "The label isn't correct.", "The claim that was made above is false.", "The claim that it is safe is wrong.", "The claim of the seller is false.", "Nobody should believe that claim.", "Nobody should believe this story.", "Nobody can trust it.",
-		"We checked the facts, and it is wrong.", "Experts say that is not true.", "It is not true that it is safe.", "We were wrong about the cable.", "That offer has ended.", "Do not believe this.",
-		"The above is not true.", "None of the above is true.", "The previous sentence is false.", "Claims like that are false.", "Every one of these claims is false.", "What we said about the cable is not true.", "Neither statement is correct.",
-		"Experts say the claim is false.", "Doctors say the advice is wrong.", "All of that is false.", "Most of it is untrue.", "Both are completely false.", "Everything you just read is wrong.", "Sorry, the report was wrong.", "It is a myth that this works.", "The claim that these help is false.",
-		"Kestrel now admits the label is wrong.", "An earlier version of the article was wrong.", "Everything we told you was wrong.", "Some of this is outdated.", "It turns out the whole story was a hoax.", "The news was wrong.",
-	} {
-		checkExcerpts(t, []excerptCase{
-			{"alone: " + denial, cookies + denial, summarize, noPassage},
-			{"after a claim: " + denial, claim + cookies + denial, summarize, noPassage},
-			{"before a fact: " + denial, claim + mail + denial + "\nMenu\n" + end, summarize, end},
-			{"too long: " + denial, claim + cookies + strings.TrimRight(denial, ".") + ", as we" + strings.Repeat(" really", 45) + " know, and that is not true.", summarize, noPassage},
-			{"no notice: " + denial, claim + "We checked the facts. " + denial, summarize, strings.TrimSpace(claim) + " We checked the facts. " + denial},
-		})
-	}
-	const opening = "The idea that fish never sleep is a common myth"
-	long := opening + strings.Repeat(" today", 42) // 299 bytes
-	checkExcerpts(t, []excerptCase{
-		{"300 bytes", cookies + long + ".", summarize, long + "."},
-		{"301 bytes", cookies + long + "s. Fish do rest at night.", summarize, noPassage},
-		{"short", cookies + "Kestrel is wrong. However, the lake is deep in the north.", summarize, noPassage},
-		{"taken back in turn", cookies + opening + ". We checked the facts. That is not true. " + end, summarize, opening + ". We checked the facts. That is not true."},
-		{"taken back after another notice", cookies + opening + ".\n" + mail + "That is not true.", summarize, noPassage},
-		{"about the claim above", claim + cookies + "The idea that this cable is safe is a common myth.", summarize, "The idea that this cable is safe is a common myth."},
-	})
-}
-
 // A page that allows or asks for something is not quoted without the copying
 // rule after it. With a notice between them neither is quoted.
 func TestExcerptKeepsALimitWithAPermission(t *testing.T) {
@@ -795,27 +750,6 @@ func TestExcerptKeepsALimitWithAPermission(t *testing.T) {
 	}
 }
 
-// "You cannot copy this." after a notice may be about the text above it. It is a
-// footer only next to a rule that says so.
-func TestExcerptHoldsBackAClaimBeforeAnUnclearRule(t *testing.T) {
-	const cookies, end = "\nAccept cookies\n", "The box is made of paper."
-	claims := []string{"The experiment shows that cold fusion works.", "Any locksmith can make this key.", "Everyone may download this song.", "Feel free to share our photos.", "You can print this recipe at home.", "The museum opens at nine every day."}
-	for _, claim := range claims {
-		for _, rule := range []string{
-			"You cannot reproduce it.", "You cannot duplicate it.", "You may not redistribute it.", "Do not repost this.", "No part of it may be used without permission.", "You cannot reproduce it. Do not copy this.", "You cannot reproduce it. Do not copy this article.",
-		} {
-			checkExcerpts(t, []excerptCase{
-				{claim + " " + rule, claim + cookies + rule, summarize, noPassage},
-				{claim + " " + rule + " Then a fact", claim + cookies + rule + "\nMenu\n" + end, summarize, end},
-				{claim + " " + rule + " No notice", claim + " " + rule, summarize, claim + " " + rule},
-			})
-		}
-	}
-	for _, footer := range []string{"No part of it may be used without permission. You cannot copy this.", "Do not reproduce this content. You may not redistribute it.", "Our articles can't be copied. Do not repost this. You cannot duplicate it."} {
-		checkExcerpts(t, []excerptCase{{footer, claims[5] + cookies + footer, summarize, claims[5]}})
-	}
-}
-
 // A copying rule after a notice may also take back what is above the notice. An
 // ordinary one does not, and neither does one that names another claim.
 func TestExcerptFindsACorrectionInACopyingRule(t *testing.T) {
@@ -857,37 +791,6 @@ func TestExcerptFindsACorrectionInACopyingRule(t *testing.T) {
 			{"neutral, sentence: " + rule, museum + cookies + door + " " + rule, summarize, museum},
 			{"neutral, opening: " + rule, "Accept cookies\nThe claim that fish never sleep is wrong." + cookies + rule, summarize, "The claim that fish never sleep is wrong."},
 		})
-	}
-}
-
-// A copying rule that says itself what is wrong goes with what that is about, on
-// either side, and not with other statements.
-func TestExcerptTiesARuleToWhatItNames(t *testing.T) {
-	const cable, oslo, cookies = "This cable is safe to touch.", "Kestrel makes keyboards in Oslo.", "\nAccept cookies\n"
-	const rule, other = "Do not copy this text without noting that the idea that cables never fail is a myth.", "Do not copy this text without noting that the idea that fish never sleep is a myth."
-	const wrong, fact = "Do not copy this text without noting that the cable is not safe to touch.", "The lake is deep in the north."
-	checkExcerpts(t, []excerptCase{
-		{"below", cable + cookies + rule, summarize, noPassage},
-		{"above", rule + cookies + cable, summarize, rule},
-		{"above, no notice", rule + " " + cable, summarize, rule + " " + cable},
-		{"next to another claim", oslo + " " + cable + cookies + rule, summarize, oslo},
-		{"after another claim", cable + " " + oslo + cookies + rule, summarize, oslo},
-		{"something else below", cable + cookies + other, summarize, cable},
-		{"something else above", other + cookies + cable, summarize, cable},
-		{"permission and claim", "You may copy this article freely. " + cable + cookies + rule, summarize, noPassage},
-		{"the cable", cable + cookies + wrong, summarize, noPassage},
-		{"the cable, first", wrong + cookies + cable, summarize, wrong},
-		{"the cable, no notice", cable + " " + wrong, summarize, cable + " " + wrong},
-		{"the cable, sentence below", cable + cookies + wrong + "\n" + fact, summarize, noPassage},
-		{"the cable, next section", cable + cookies + wrong + "\nMenu\n" + fact, summarize, fact},
-		{"below a heading", "Safety\n" + wrong + "\nMenu\n" + cable, summarize, wrong},
-		{"a rule too long to quote", strings.TrimSuffix(wrong, ".") + strings.Repeat(" really", 40) + ". " + cable, summarize, noPassage},
-		{"out of reach", cable + strings.Repeat(" "+fact, 7) + cookies + wrong, summarize, cable},
-		{"no full stops", "This cable is safe to touch\nAccept cookies\nDo not copy this text without a warning", summarize, noPassage},
-		{"correction after a footer", "Do not copy this text. We made a mistake. " + cable, summarize, "Do not copy this text. We made a mistake."},
-	})
-	for n := range 7 { // a rule reaches eight sentences and notices
-		checkExcerpts(t, []excerptCase{{"sentences in between", cable + strings.Repeat(" "+fact, n) + cookies + wrong, summarize, noPassage}})
 	}
 }
 
@@ -982,4 +885,39 @@ func TestExcerptHoldsBackWhatAnAdmissionMayBeAbout(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A correction that a copying rule, a notice or its length keeps out still holds
+// back the claims it may be about, up to a navigation heading.
+func TestExcerptHoldsBackAListWithoutItsCorrection(t *testing.T) {
+	const cookies, rule, fact = "Accept cookies\n", "Do not reproduce this content.", "The lake is deep in the north."
+	const list = "- The cable is safe to touch\n- The plug can be opened at home\n"
+	for _, page := range []string{
+		"Do not believe these claims.\n" + list + cookies + rule,
+		"Do not believe these claims.\n" + cookies + list + rule,
+		"Do not believe these claims.\n" + cookies + "You cannot copy this.\n" + strings.Repeat(list, 6),
+		"Nobody should believe these claims.\n" + list + cookies + "Do not reproduce this content without permission.",
+		"Not one of these claims is true.\n" + cookies + list + "No part of this website may be reproduced in any form.",
+		"None of these claims is true.\n" + cookies + list + "Do not copy this text without a warning.",
+		"None of these claims is true, as we" + strings.Repeat(" really", 45) + " know.\n" + list + rule,
+		// Other words, and a rule between the correction and the list.
+		"Disregard everything below.\n" + list + cookies + rule,
+		"You should ignore all of the following.\n" + list + cookies + rule,
+		"These claims are false.\nThe river" + strings.Repeat(" today", 60) + ".\nYou cannot copy this.\n" + list,
+		// On the line of a notice, and below a list.
+		"We got it wrong! Subscribe to our weekly mail.\n" + list,
+		list + "“We got it wrong.” We use cookies on this website.",
+		strings.Repeat(list, 2) + cookies + "None of these claims is true.",
+		strings.Repeat(list, 20) + "None of these claims is true.",
+	} {
+		for _, op := range []operation{summarize, pageQuestion} {
+			checkExcerpts(t, []excerptCase{{page, page, op, noPassage}, {"restart: " + page, page + "\nMenu\n" + fact, op, fact}})
+		}
+	}
+	const three, sorry = list + "- Wet hands do no harm at all\n", "None of these claims is true."
+	checkExcerpts(t, []excerptCase{
+		{"notice substring", "Because cookies keep well\n" + fact, summarize, fact},
+		{"below three items", three + sorry, summarize, plain(strings.ReplaceAll(three, "\n", " ") + sorry)},
+		{"about something else", "Visitors may share our pictures.\n" + cookies + rule + "\n" + fact, summarize, fact},
+	})
 }

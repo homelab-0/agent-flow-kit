@@ -29,8 +29,8 @@ type pageSentence struct {
 	limits   bool  // forbids copying, and may limit what is above it
 	unclear  bool  // does not say what it limits
 	apart    bool  // is not quoted without what it limits
-	limit    int   // how many sentences below is the rule that limits it, if any
-	under    int   // how many sentences above is a rule that may take it back, if any
+	limit    int   // how many sentences below is the rule or correction that limits it, if any
+	under    int   // how many sentences above is a rule that may take it back, if any, or too many to quote
 	admitted bool  // is below an omitted correction that may be about it
 	known    bool  // clues are set
 	clues    pageClue
@@ -281,7 +281,7 @@ const (
 	pageUntrue    = `(?:not|never|hardly|no longer) (?:(?:[\w-]+ly|even|quite|always|at all) )?(?:true|correct|right|accurate|the case)`
 	// "Sorry, that", then "we got it completely wrong", then "about the cable".
 	pageSorry = `(?:(?:sorry|apologies|oops|(?:corrections?|update|edit)(?: \([^)]*\))?|(?:it )?turns out|(?:we|i)(?: are| am|['’]re|['’]m)? (?:(?:very|so|[\w-]+ly) )?(?:sorry|regret|admit))(?:,? (?:that|but))?\W+)*`
-	pageErred = `(?:we|i|you|they)(?:['’]ve| have| had)? (?:(?:got|had) (?:it|this|that|them|these|those)(?: one)?|was|were) (?:(?:all|both|so|very|quite|just|dead|[\w-]+ly) )*wrong`
+	pageErred = `(?:we|i|you|they)(?:['’]ve| have| had)? (?:erred|(?:(?:got|had) (?:it|this|that|them|these|those)(?: one)?|was|were) (?:(?:all|both|so|very|quite|just|dead|[\w-]+ly) )*wrong)`
 	pageAfter = `(?:,? (?:(?:and )?(?:we are )?sorry|here|above|earlier|before|today|yesterday|(?:in|on|with|about|of|at|for)(?: [\w'’-]+){1,3}))*`
 	// What somebody said, or where it is written.
 	pageSaid = `(?:claims?|advice|statements?|stor(?:y|ies)|reports?|rumou?rs?|myths?|ideas?|beliefs?|notions?|theor(?:y|ies)|assumptions?|answers?|labels?|box|headlines?|sentences?|paragraphs?|texts?|lines?|articles?|numbers?|figures?|estimates?|information|instructions?|warnings?|quotes?|descriptions?|sellers?|makers?|manufacturers?|authors?|offers?|deals?)`
@@ -326,7 +326,7 @@ var (
 		// "The advice is dangerously wrong for most cables."
 		`|\b(?:is|are|was|were|be|been|proved|proven|turned out|(?:it|this|that)['’]s|(?:they|these|those)['’]re)(?:` + pageAside + `|(?: (?:not|also|all|just|still|now|quite|very|too|[\w-]+ly))* )(?:` + pageWrong + `|an? (?:[\w-]+ )?(?:myth|hoax|rumou?r|lie))\b` +
 		// "None of it was ever true.", "The advice isn't correct."
-		`|` + pageNot + ` (?:[\w-]+ ){0,4}(?:true\b|(?:correct|right|accurate|the case)` + pageEnds + `)` +
+		`|` + pageNot + ` (?:one of )?(?:[\w-]+ ){0,4}(?:true\b|(?:correct|right|accurate|the case)` + pageEnds + `)` +
 		// "It is not.", "They never did."
 		`|` + pageLead + `(?:it|this|that|they|these|those)(?: [a-z]+)?(?: (?:not|never(?: [a-z]+)?|no longer)|n['’]t)` + pageEnds +
 		// "Nobody should believe that claim."
@@ -401,6 +401,15 @@ var (
 	// "Cities" and "movies", then "boxes", "headache" and "cables".
 	pagePluralY = regexp.MustCompile(`(?i)([a-z]{2})ies?\b`)
 	pagePlural  = regexp.MustCompile(`(?i)([a-z]{2}(?:x|ch|sh))es?\b|([a-z]{2}[^\Wi])s\b`)
+	// The notice in a line, and where a sentence ends: "Accept cookies! We got it wrong!"
+	pageNoticeEnds = regexp.MustCompile(`(?i)[.!?…][”’"')\]]*(?: |$)|\b(?:accept|use) cookies\b|\bcookie settings\b|\bsubscribe to\b`)
+	// Words for several things said before: "None of these claims is true."
+	pageSeveral = regexp.MustCompile(`(?i)\b(?:(?:any|all|none|one|some|most|much|both|neither|each) of (?:these|those|them|this|that|it)|(?:these|those) (?:[\w'’-]+ )?` + pageSaid + `|above)\b|\bthem\W*$` +
+		`|^\W*(?:all|both|most|neither|none|nothing|these|those|everything (?:i|we|you))\b`)
+	// Words for the claims on the page: "Ignore these claims.", "Everything below is".
+	// With the group they may as well mean something new: "Read these stories."
+	pagePoints = regexp.MustCompile(`(?i)\b(?:(?:this|these|those)(?: [\w'’-]+)? (?:claims?|statements?|rumou?rs?|myths?|beliefs?|ideas?|theor(?:y|ies))|(?:everything|anything|all) (?:that )?(?:below|follows)` +
+		`|((?:the|this|that|these|those|such|all|any)(?: [\w'’-]+)? ` + pageSaid + `|below|following|follows))\b`)
 	// A legal footer: "Do not reproduce this content." With the group it may be
 	// about something else: "You cannot copy this."
 	pageRights = regexp.MustCompile(`(?i)^(?:please )?(?:(?:do not|don['’]t|never|you (?:(?:may|must|can|should)(?: ?not|n['’]t)|can['’]t|are not (?:allowed|permitted) to)) ` + pageCopy + `(?:(?:,|,? (?:or|and)) ` + pageCopy + `)* (?:(this|it)|(?:any part of )?(?:this|these|the|our|any) (?:[\w-]+ )??` + pageContent + `)` + pageRightsEnd +
@@ -455,6 +464,7 @@ func excerpt(page string, op operation) string {
 	rows := readPage(page)
 	if op != price && op != battery {
 		rows.markFooters()
+		rows.markLists()
 	}
 	likely := ""
 	for i := range rows {
@@ -658,6 +668,29 @@ func (rows pageText) markFooters() {
 	}
 }
 
+// markLists ties a correction to the whole list above it, however long that is. A
+// line with one sentence that can be quoted may be an item, and is tied only once.
+func (rows pageText) markLists() {
+	top := 0 // below the last correction
+	for i := range rows {
+		row := &rows[i]
+		if !row.newLine || strings.HasSuffix(row.text, ":") || !pageSeveral.MatchString(row.text) || !row.retracts() {
+			continue
+		}
+		size := len(row.text)
+		for k := i - 1; k >= top && rows[k].newLine && !pageNavigation.MatchString(rows[k].text); k-- {
+			switch size += len(rows[k].text) + 1; {
+			case rows[k].words < 4 || len(rows[k].text) > maxPageSentence: // not quoted anyway
+			case size <= maxPagePassage:
+				rows[k].limit = max(rows[k].limit, i-k)
+			default:
+				rows[k].under = k + 1 // no quotation can have both
+			}
+		}
+		top = i + 1
+	}
+}
+
 // message returns what a copying rule says apart from who may copy: "Do not copy
 // this text without noting that the claim is false." If own is set, it says itself
 // what it is about.
@@ -701,7 +734,7 @@ func (rows pageText) tieMessage(i int) {
 			continue
 		}
 		heading := !rows[k].complete && rows[k].words < 4
-		if k > i && above && heading {
+		if k > i && (above && heading || rows[k].newLine && pageNavigation.MatchString(rows[k].text)) {
 			break
 		}
 		if own && !note.shares(&pageSentence{text: singular(rows[k].text)}) && !(hours && pageOpens.MatchString(rows[k].text)) {
@@ -797,6 +830,33 @@ func (s *pageSentence) aside() bool {
 	return s.footer || s.is(clueNotice)
 }
 
+// retracts checks for a correction with no subject, even on the same line as a notice.
+func (s *pageSentence) retracts() bool {
+	correction := func(p *pageSentence) bool {
+		return (p.is(clueTakesBack) || pageBareCorrection.MatchString(p.text)) && p.refersBack() && !pageRights.MatchString(p.text)
+	}
+	if !s.is(clueNotice) {
+		return correction(s)
+	}
+	return slices.ContainsFunc(pageNoticeEnds.Split(s.text, -1), func(part string) bool {
+		return correction(&pageSentence{text: part, words: len(strings.Fields(part))})
+	})
+}
+
+// mayLimitNext reports whether a sentence that was not quoted may be about the one
+// below it, although it does not take that back in so many words: it speaks of the
+// claims on the page, or a copying rule kept it out. The rule explains that if the
+// sentence is about copying too, or neither denies something nor points to other text.
+func (s *pageSentence) mayLimitNext() bool {
+	denies := s.is(clueDenial | clueDoubt | clueContrast | clueCorrection | clueTakesBack | clueIsNot)
+	points := pagePoints.FindStringSubmatch(s.text)
+	claims := points != nil && points[1] == ""
+	if s.limit+s.under == 0 {
+		return claims && (denies || s.words < 4)
+	}
+	return s.under > 0 || denies || !pageCopying.MatchString(s.text) && (claims || s.words > 3 && (points != nil || s.refersBack()))
+}
+
 // refersBack reports whether a sentence that takes something back leaves it to
 // the ones before it to say what.
 func (s *pageSentence) refersBack() bool {
@@ -887,8 +947,8 @@ func (rows pageText) detached(i int) bool {
 func (rows pageText) markAdmitted(i int) {
 	above := &rows[i-1]
 	restarts := above.newLine && pageNavigation.MatchString(above.text)
-	rows[i].admitted = !restarts && (above.admitted ||
-		!above.aside() && (above.is(clueDoubt|clueCorrection) && pageBareCorrection.MatchString(above.text) || rows.detached(i-1)))
+	rows[i].admitted = !restarts && (above.admitted || above.retracts() ||
+		!above.aside() && (above.mayLimitNext() || rows.detached(i-1)))
 }
 
 // prices returns the last sentence to quote with the price in i for the prices
@@ -1065,7 +1125,7 @@ func (rows pageText) correction(claim, i int, denied, jumped bool, op operation)
 // only a sentence that is no more than a retraction counts, since others are
 // likely to be about something new.
 func (rows pageText) retraction(claim, i int, jumped bool) int {
-	for k := max(claim, i-2*maxPageLook); k <= i; k++ { // no limit reaches further
+	for k := max(claim, i-2*maxPageLook); k <= i; k++ { // only the limit of a list reaches further
 		if to := k + rows[k].limit; to > i {
 			return to
 		}
@@ -1078,13 +1138,13 @@ func (rows pageText) retraction(claim, i int, jumped bool) int {
 	others, heading := 0, false
 	for to := i + 1; to < len(rows) && to <= i+maxPageLook && others < 2; to++ {
 		next := &rows[to]
-		if next.aside() {
+		if next.aside() && !next.retracts() {
 			continue
 		}
 		if next.limits && !next.unclear {
 			continue // about the sentence in between
 		}
-		if next.limits || next.is(clueTakesBack|clueCorrection) {
+		if next.limits || next.aside() || next.is(clueTakesBack|clueCorrection) {
 			return to
 		}
 		if !jumped && next.is(clueDenial) && (!heading && next.is(clueIsNot|clueBack|clueContrast) ||
