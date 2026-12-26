@@ -185,6 +185,17 @@ type halts struct {
 	most   map[string]int  // and at most in the interim words since then, but for the latest
 	latest map[string]int  // and in those
 	whole  bool            // the latest seem to have the words of all these sounds
+
+	// The rest is for joined sounds. One can be over before all of its words came, or any.
+	// The others can have a word for Stop too, which must not pass for one that was heard
+	// and is gone. All of these count words.
+	earlier int  // how many came in the sounds before the latest onset
+	newest  int  // and since then
+	at      int  // where a Stop in those sounds ends, among all words. Zero if there is none
+	from    int  // where in the latest interim words the ones that ended in Stop begin
+	to      int  // and end. Zero if there are none since the latest onset
+	unseen  bool // no words came of some sound before it
+	lost    bool // nobody can tell any more if a Stop is still there
 }
 
 // hear gets the next interim words, and the ones since the same onset that they replace.
@@ -194,13 +205,79 @@ func (h *halts) hear(text, replaced string) {
 	h.keep()
 	was, is := spokenWords(replaced), spokenWords(text)
 	h.whole = len(was) > 0 && len(is) > 0 && was[0] != is[0]
+	words := spokenWords(punctuated(text))
+	if len(words) > 0 {
+		h.newest = len(words)
+	}
+	h.locate(text, replaced)
 	var last string
 	if h.latest, last = stopWordsIn(text); closes(text) {
 		if h.ended == nil {
 			h.ended = map[string]bool{}
 		}
 		h.ended[last] = true
+		if h.before == nil { // the first sound begins where all words do
+			h.lost = h.lost || !h.placed(words)
+			h.at = len(words)
+		} else {
+			h.to = len(words)
+		}
 	}
+}
+
+// placed reports whether all words still have a Stop where the sounds before had one.
+func (h *halts) placed(words []string) bool {
+	return h.at == 0 || h.at <= len(words) && closes(strings.Join(words[:h.at], " "))
+}
+
+// locate finds the words that ended in Stop again in the ones that replace them. The
+// newest sound comes by itself and grows, and then it comes at the end of all words. So
+// what was heard after the Stop shows that it was none. Final words alone don't, because
+// an unseen sound can have the same ones: "I stop", then "where can I stop for coffee".
+// Only a longer remark, right after the words of the sounds before, is hardly there twice.
+func (h *halts) locate(text, replaced string) {
+	if h.to == 0 || h.lost {
+		return
+	}
+	was, is := spokenWords(punctuated(replaced)), spokenWords(punctuated(text))
+	if h.to > len(was) { // the latest words were too long to read
+		h.lost = true
+		return
+	}
+	ended, tail := was[h.from:h.to], was[h.from:]
+	switch start := len(is) - len(tail); {
+	case begins(is, ended):
+		h.from, h.to = 0, len(ended)
+	case begins(is, was[:h.to]): // all words, and more of them
+	case start >= 0 && slices.Equal(is[start:], tail):
+		h.from, h.to = start, start+len(ended)
+		h.lost = !h.placed(is)
+		return
+	case !h.unseen && len(ended) > fragment && len(is) > h.earlier && begins(is[h.earlier:], ended):
+		h.from, h.to = h.earlier, h.earlier+len(ended)
+		h.lost = !h.placed(is)
+	default:
+		h.lost = true
+		return
+	}
+	// If the words before the Stop come again, they may be the ones that were heard, and
+	// the others unseen: "Bob stop", then "Bob stop signs are red Bob".
+	before := spokenWords(closing.ReplaceAllString(strings.Join(ended, " "), ""))
+	h.lost = h.lost || contains(is[h.to:], before)
+}
+
+func begins(words, start []string) bool {
+	return len(words) >= len(start) && slices.Equal(words[:len(start)], start)
+}
+
+// contains reports whether part is somewhere in words. No words are in any.
+func contains(words, part []string) bool {
+	for at := 0; at+len(part) <= len(words); at++ {
+		if begins(words[at:], part) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *halts) keep() {
@@ -213,9 +290,23 @@ func (h *halts) keep() {
 	h.latest = nil
 }
 
-// join is for a joined onset. What is heard after it comes on top of what was before.
+// join is for a joined onset. What is heard after it comes on top of what was before. The
+// words from before it are not kept, only the place of a Stop among all of them. Without
+// that, it can't be located any more.
 func (h *halts) join() {
 	h.keep()
+	if h.from > 0 {
+		h.at = h.to
+	} else if h.to > 0 {
+		h.lost = true
+	}
+	h.unseen = h.unseen || h.newest == 0
+	h.lost = h.lost || h.unseen && len(h.ended) > 0
+	if h.whole {
+		h.earlier = 0
+	}
+	h.earlier += h.newest
+	h.newest, h.from, h.to, h.whole = 0, 0, 0, false
 	if h.before == nil {
 		h.before = map[string]int{}
 	}
@@ -229,11 +320,24 @@ func (h *halts) join() {
 // after it only if they have that word as often as it was heard. Another word for Stop
 // doesn't make up for it, nor does the same one in another place: "how do I stop my dog
 // stop". A longer word that starts like it doesn't either, because nobody can tell.
-// last says that the latest interim words were the same as the final ones. If they were
-// all words of the sound, they add nothing to those before.
-func (h *halts) dropped(text string, last bool) bool {
+// In joined sounds, they must also have it in the right place.
+//
+// latest has the latest interim words. If the final ones are the same, and were all words
+// of the sound, they add nothing to those before.
+func (h *halts) dropped(text, latest string) bool {
 	if len(h.ended) == 0 {
 		return false
+	}
+	last := latest == shown(text)
+	if !last {
+		h.locate(text, latest)
+	}
+	if h.before != nil {
+		words := spokenWords(punctuated(text))
+		// The newest sound can't be the first one if words came before it.
+		if h.lost || h.newest == 0 || !h.placed(words) || h.to > 0 && h.from == 0 && h.earlier > 0 {
+			return true
+		}
 	}
 	if !last || !h.whole {
 		h.keep()
@@ -274,7 +378,7 @@ func (s *Session) overheard(text, missed string) bool {
 	// for. Interim words can end in one that the final words lack. Then it counts too,
 	// even if it was misheard and a result is opening, because a click can't be taken
 	// back. It doesn't if they go on after it: "where can I stop", "... for coffee".
-	halts := closes(text) || s.halts.dropped(text, s.status.Transcript == shown(text))
+	halts := closes(text) || s.halts.dropped(text, s.status.Transcript)
 	// With a word of the readback, a word for Stop is not chat, however little else
 	// is alike. Nor is it what to search for, if "search for" may be the echo.
 	switch op {
