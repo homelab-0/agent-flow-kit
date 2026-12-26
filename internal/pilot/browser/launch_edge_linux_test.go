@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
@@ -533,12 +532,27 @@ func TestUnclearWindowIsRefused(t *testing.T) {
 	}
 }
 
+// outOfTime is a context whose end counts as its time limit. A test can then choose the
+// moment, which a short real limit would leave to the speed of the machine.
+type outOfTime struct{ context.Context }
+
+func (c outOfTime) Err() error {
+	if c.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
 // Closing the socket is how a cancelled request ends. The caller must see the
-// cancellation or the time limit, not the closed socket.
+// cancellation or the time limit, not the closed socket. Both come here while the
+// compositor has the request for the windows, however long the way there took.
 func TestInterruptedWindowCheck(t *testing.T) {
-	for name, desk := range map[string]func(string) compositor{
-		"sway":     func(path string) compositor { return sway(path) },
-		"hyprland": func(path string) compositor { return hyprland(path) },
+	for name, desk := range map[string]struct {
+		at      func(path string) compositor
+		request string
+	}{
+		"sway":     {func(path string) compositor { return sway(path) }, swayReply("i3-ipc", 0, 4, "")},
+		"hyprland": {func(path string) compositor { return hyprland(path) }, "j/clients"},
 	} {
 		for check, run := range map[string]func(*Browser, context.Context) error{
 			"action": (*Browser).visible,
@@ -547,18 +561,20 @@ func TestInterruptedWindowCheck(t *testing.T) {
 			t.Run(name+" "+check, func(t *testing.T) {
 				b, _ := fake(t, nil)
 				close(b.ready)
-				ctx, cancel := context.WithCancel(t.Context())
-				path, _ := desktopPeer(t, func(string) []byte { cancel(); return nil })
-				b.desk = desk(path)
-				if err := run(b, ctx); err != context.Canceled {
-					t.Error("cancelled:", err)
-				}
-				path, _ = desktopPeer(t, func(string) []byte { return nil })
-				b.desk = desk(path)
-				ctx, cancel = context.WithTimeout(t.Context(), 200*time.Millisecond)
-				defer cancel()
-				if err := run(b, ctx); err != context.DeadlineExceeded {
-					t.Error("out of time:", err)
+				for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+					ctx, cancel := context.WithTimeout(t.Context(), limit) // only if nothing is asked
+					defer cancel()
+					path, stop := desktopPeer(t, func(string) []byte { cancel(); return nil })
+					b.desk = desk.at(path)
+					if want == context.DeadlineExceeded {
+						ctx = outOfTime{ctx}
+					}
+					if err := run(b, ctx); err != want {
+						t.Errorf("%v, not %v", err, want)
+					}
+					if got := stop(); !slices.Equal(got, []string{desk.request}) {
+						t.Errorf("%v: asked %q", want, got)
+					}
 				}
 				b.desk = fakeDesk{restored: make(chan string, 8)} // which Close can restore at once
 			})

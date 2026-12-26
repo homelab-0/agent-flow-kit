@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,31 +23,32 @@ func TestLaunchClosesFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name, act string
 		pipes     int // that stay open
+		want      error
+		sent      []string // nil if nothing started
 	}{
-		{"opened", "", 2},
-		{"refused", "refuse Page.enable", 0},
-		{"no start", "", 0},
+		{"opened", "", 2, nil, launchCommands},
+		{"refused", "refuse Page.enable", 0, errProtocol, launchCommands[:3]},
+		{"no start", "", 0, syscall.ENOEXEC, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			standIn(t, tc.act)
+			commands := standIn(t, tc.act)
 			if tc.name == "no start" {
 				unrunnable(t)
 			}
 			stop := hyprlandPeer(t, deskShows(unfocused))
 			before := pipeCount(t)
 			b, err := Launch(t.Context(), Config{})
-			if (err == nil) != (tc.name == "opened") {
-				t.Fatal(err)
+			if got := commands(); !errors.Is(err, tc.want) || (got == nil) != (tc.sent == nil) || !slices.Equal(got, tc.sent) {
+				t.Errorf("%v, sent %q", err, got)
 			}
 			for _, link := range openFiles(t, os.Getpid()) {
 				if strings.Contains(link, "afk-pilot-browser-") {
 					t.Errorf("still open: %s", link)
 				}
 			}
-			if tc.act == "" { // or the reader may still be closing its end
-				if n := pipeCount(t) - before; n != tc.pipes {
-					t.Errorf("%d pipe ends are open, not %d", n, tc.pipes)
-				}
+			// A failed Launch has closed the connection, which waits until the reader lets go.
+			if n := pipeCount(t) - before; n != tc.pipes {
+				t.Errorf("%d pipe ends are open, not %d", n, tc.pipes)
 			}
 			if b != nil {
 				if err := b.Cleanup(); err != nil {
