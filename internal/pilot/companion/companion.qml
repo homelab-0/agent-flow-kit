@@ -925,7 +925,7 @@ ShellRoot {
                         height: 30
                         label: "Keep reading"
                         subject: root.turn
-                        enabled: Math.abs(question.contentY - place) > 1
+                        enabled: question.contentY > root.readTo || Math.abs(question.contentY - place) > 1
                         onPressed: {
                             question.cancelFlick();
                             question.contentY = place;

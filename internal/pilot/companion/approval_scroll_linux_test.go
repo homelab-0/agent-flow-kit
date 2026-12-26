@@ -117,6 +117,7 @@ func TestPanelReadsAnewAfterAChange(t *testing.T) {
 
 // There is a way back to skipped text, also without a pointer. The note keeps
 // its height, because the height of the panel decides what the note says.
+// At 321 px with only 320 drawn, even a one-pixel gap needs a way back.
 func TestPanelLeadsBackToSkippedText(t *testing.T) {
 	once(t, `
     readonly property string readNote: {
@@ -136,7 +137,7 @@ func TestPanelLeadsBackToSkippedText(t *testing.T) {
 `, `
                         label: "Keep reading"
                         subject: root.turn
-                        enabled: Math.abs(question.contentY - place) > 1
+                        enabled: question.contentY > root.readTo || Math.abs(question.contentY - place) > 1
                         onPressed: {
                             question.cancelFlick();
                             question.contentY = place;
