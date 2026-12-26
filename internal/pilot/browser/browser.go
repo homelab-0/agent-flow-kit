@@ -1,6 +1,7 @@
-// Package browser defines where Pilot may browse and how to check the state of
-// its browser window. The address rules cover the search page, its results and
-// the pages they lead to.
+// Package browser runs Pilot's own Chromium on Linux: one page in a new profile, in
+// a window that is kept from taking the focus. Its actions search, open a result,
+// read and scroll. The address rules cover the search page, its results and the
+// pages they lead to.
 package browser
 
 import "errors"
