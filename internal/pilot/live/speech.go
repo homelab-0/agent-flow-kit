@@ -189,9 +189,10 @@ func (s *Session) overheard(text, missed string) bool {
 	op := plan.op
 	like, short := compare(s.reference, heard, op == ask), len(heard) <= fragment
 	// Whatever comes before it, a Stop at the end is neither chat nor what to search
-	// for. The last interim words can end in one that the final words lack. Then it
-	// counts too, unless they go on after it: "where can I stop", "... for coffee".
-	halts := closes(text) || closes(s.status.Transcript) && !mayStop(text)
+	// for. Interim words can end in one that the final words lack. Then it counts too,
+	// even if it was misheard and a result is opening, because a click can't be taken
+	// back. It doesn't if they go on after it: "where can I stop", "... for coffee".
+	halts := closes(text) || s.halted && !mayStop(text)
 	// With a word of the readback, a word for Stop is not chat, however little else
 	// is alike. Nor is it what to search for, if "search for" may be the echo.
 	switch op {

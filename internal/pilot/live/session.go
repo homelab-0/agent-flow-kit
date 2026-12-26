@@ -120,6 +120,7 @@ type Session struct {
 	voice     []string  // the words that were read aloud last
 	tail      time.Time // until then, a new sound can be an echo of them
 	reference []string  // what the sound being heard can be an echo of
+	halted    bool      // some interim words of that sound ended in what may be a Stop
 }
 
 // New starts a session that ends with parent. Its turns keep the values of parent,
@@ -223,6 +224,7 @@ func (s *Session) onset(joined bool) {
 	if s.ctx.Err() != nil {
 		return
 	}
+	s.halted = s.halted && s.hearing && joined // it is only about its own sound
 	if !s.hearing {
 		s.before, s.reference = s.status, nil
 		if s.playing || time.Now().Before(s.tail) {
@@ -278,6 +280,9 @@ func (s *Session) Partial(text string) {
 	if !s.hearing {
 		return
 	}
+	// Later words of the sound may lack it. The last ones do whenever the final ones
+	// do, because those come here first.
+	s.halted = s.halted || len(text) <= longest && closes(text)
 	switch {
 	case s.familiar(text):
 	case s.opening:
