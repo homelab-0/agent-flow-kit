@@ -1237,11 +1237,11 @@ func TestExcerptHoldsBackAllThatFollowsAnAdmission(t *testing.T) {
 			{"below a permission", "You may copy this article freely.\n" + admission + " " + claim + "\nMenu\n" + fact + "\n" + cookies + rule, summarize, fact},
 			{"eight sentences", cookies + admission + strings.Repeat(short, 8), summarize, noPassage},
 			{"nine sentences", cookies + admission + strings.Repeat(short, 8) + " " + fact, summarize, noPassage},
-			// Only navigation headings start a new section.
-			{"heading", cookies + admission + "\nMenu\n" + fact + " " + box, summarize, fact + " " + box},
-			{"heading, no full stops", cookies + bare + "\nMenu\n" + fact, summarize, fact},
+			// Only navigation headings start a new section, and not before there is a claim.
+			{"heading", cookies + admission + "\nMenu\n" + fact + " " + box, summarize, noPassage},
+			{"heading, no full stops", cookies + bare + "\nMenu\n" + fact, summarize, noPassage},
 			{"longer heading", cookies + admission + "\nMore stories from this site\n" + fact, summarize, noPassage},
-			{"notice and heading", cookies + admission + "\nSubscribe to our weekly mail.\nMenu\n" + fact, summarize, fact},
+			{"notice and heading", cookies + admission + "\nSubscribe to our weekly mail.\nMenu\n" + fact, summarize, noPassage},
 			// The other way around, and without a notice, nothing is lost.
 			{"claim first", cookies + claim + " " + admission, summarize, claim + " " + admission},
 			{"claim first, then a fact", cookies + claim + " " + admission + " " + fact, summarize, claim + " " + admission},

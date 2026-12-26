@@ -15,6 +15,8 @@ const (
 	// How many sentences to look at for a correction, notices included, and how
 	// many new values are too many to follow.
 	maxPageLook = 4
+	// A correction with this many lines next to it, or a list, needs no other list.
+	maxPageMet = 3
 )
 
 // pageSentence is a sentence, or a line without one, such as a heading.
@@ -39,10 +41,18 @@ type pageSentence struct {
 	denies   bool  // is somebody's denial that may be news
 	cut      bool  // is a denial with a statement somewhere above it
 	admitted bool  // is below an omitted correction that may be about it
+	met      int   // how many lines above may be what that correction is about, up to maxPageMet
+	whole    bool  // and that correction, or another below it, may be about the whole page
+	menu     bool  // is the heading of the site's navigation
+	listed   bool  // is one right below a list, but for any denials
 	known    bool  // clues are set
 	clues    pageClue
 
-	said *pageReport // set once it is needed
+	inside [reachesAll + 1]bool // is one in the middle of a list, but for denials that reach so far
+	lists  [reachesAll + 1]bool // is one right above a list, but for those
+
+	said  *pageReport // set once it is needed
+	taken *bool       // so is what retracts returns
 }
 
 // pageClue says what a sentence may do to the ones next to it.
@@ -329,6 +339,13 @@ var (
 	pageAdmits = regexp.MustCompile(`(?i)` + pageLead + pageSorry + `(?:(?:we|i)\b['’\w ]*? wrong|(?:we|i) made an? (?:[\w-]+ )?(?:mistake|error)|` + pageRegret + `)` + pageAfter + `\W*$`)
 	// A line that can only be the heading of the site's navigation.
 	pageNavigation = regexp.MustCompile(`(?i)^(?:(?:main|site) )?(?:menu|navigation)$`)
+	// The start of a sentence that is no claim: it is about the page or its writers, or
+	// leaves open what it is about. "This cable" does not.
+	pageFiller = regexp.MustCompile(`(?i)^\W*(?:(?:we|i|sorry|apologies|please|thanks?|welcome|here|it|they|he|she)\b|(?:this|that|these|those) ` + pageAux + `\b|by (?-i:\p{Lu}[\pL.'’-]*) (?-i:\p{Lu})` +
+		`|(?:last )?(?:updated|published|posted|written|edited|reviewed)(?::| \d| (?:on|at|by|in)\b)|(?:photos?|pictures?|images?)(?::| by\b))`)
+	pageShouts = regexp.MustCompile(`[!?…][”’"')\]]* `)
+	// A verb that tells a claim without a full stop from a heading.
+	pageVerb = regexp.MustCompile(`(?i)\b` + pageAux + `\b|n['’]t\b`)
 	// Words for what was said before, and for falling short of it.
 	pageBack  = regexp.MustCompile(`(?i)\bit\b|^this (?:is|was|did|does|has|never)|\bthis\W*$`)
 	pageShort = regexp.MustCompile(`(?i)\b(?:that|there|so|last(?:s|ed)?|reach(?:es|ed)?|close|near)\b`)
@@ -514,6 +531,7 @@ var (
 func excerpt(page string, op operation) string {
 	rows := readPage(page)
 	if op != price && op != battery {
+		rows.markMenus()
 		rows.markFooters()
 		rows.markLists()
 		rows.markReported()
@@ -729,26 +747,262 @@ func (rows pageText) markFooters() {
 	}
 }
 
+// pageLine says what a line may be in a list.
+type pageLine uint8
+
+const (
+	emptyLine      pageLine = iota // says nothing: a heading, a byline, a notice or an apology
+	deniedLine                     // has nothing but a denial that is to be looked past
+	correctionLine                 // has another correction
+	proseLine
+	openLine   // has no full stop
+	markedLine // has a bullet or a number
+)
+
+// line returns what the line from sentence i to end is. Denials that reach no further
+// than "past" only count when there is nothing else.
+func (rows pageText) line(i, end int, past pageReach) pageLine {
+	line := emptyLine
+	for k := i; k <= end; k++ {
+		row := &rows[k]
+		switch {
+		case row.retracts() || past > reachesNone && (row.is(clueTakesBack) || row.reaches() > reachesNone):
+			if past == reachesNone || row.reaches() > past {
+				return correctionLine
+			}
+			line = max(line, deniedLine)
+		case row.states():
+			line = proseLine
+		}
+	}
+	switch {
+	case line < proseLine:
+	case pageItem.MatchString(rows[i].text):
+		return markedLine
+	case !rows[end].complete:
+		return openLine
+	}
+	return line
+}
+
+// lineEnd returns the last sentence of the line that sentence i is on.
+func (rows pageText) lineEnd(i int) int {
+	for i+1 < len(rows) && !rows[i+1].newLine {
+		i++
+	}
+	return i
+}
+
+// lineAbove and lineBelow return what the next line is that says something, up to a
+// navigation heading.
+func (rows pageText) lineAbove(i int, past pageReach) pageLine {
+	for end := i - 1; end >= 0 && !rows[end].menu; end-- {
+		k := end
+		for k > 0 && !rows[k].newLine {
+			k--
+		}
+		if line := rows.line(k, end, past); line > deniedLine {
+			return line
+		}
+		end = k
+	}
+	return emptyLine
+}
+
+func (rows pageText) lineBelow(i int) pageLine {
+	for k := rows.lineEnd(i) + 1; k < len(rows) && !rows[k].menu; k++ {
+		end := rows.lineEnd(k)
+		if line := rows.line(k, end, reachesNone); line > deniedLine {
+			return line
+		}
+		k = end
+	}
+	return emptyLine
+}
+
+// states reports whether a correction next to a sentence may be about it. That is
+// neither a line about the page and its writers, nor "It is safe." if nothing above
+// says what is.
+func (s *pageSentence) states() bool {
+	last := s.text[len(s.text)-1]
+	if last == ':' || last == '?' || s.words < 4 && !s.is(cluePrice) || !s.complete && !s.is(cluePrice) && !pageItem.MatchString(s.text) && !pageVerb.MatchString(s.text) {
+		return false
+	}
+	return !s.filler() && !s.corrects() && !s.aside() && !pageRights.MatchString(s.text)
+}
+
+// corrects reports whether a sentence is a correction, or about the claims on the
+// page in other words.
+func (s *pageSentence) corrects() bool {
+	points := pagePoints.FindStringSubmatch(s.text)
+	return points != nil && points[1] == "" || s.retracts()
+}
+
+// filler reports whether no part of a sentence is a claim: "Sorry! We checked."
+func (s *pageSentence) filler() bool {
+	return !slices.ContainsFunc(pageShouts.Split(s.text, -1), func(part string) bool {
+		return !pageFiller.MatchString(part) || pageOwnEarlier.MatchString(part)
+	})
+}
+
+// meets returns how much sentence i adds to the lines that a correction may be about.
+// An item counts for its whole list.
+func (rows pageText) meets(i int) int {
+	switch {
+	case !rows[i].states() || !rows[i].newLine && i > 0 && rows[i-1].states():
+		return 0
+	case rows[i].newLine && pageItem.MatchString(rows[i].text):
+		return maxPageMet
+	}
+	return 1
+}
+
+// metAbove returns how many such lines are above sentence i in the same section.
+func (rows pageText) metAbove(i int) (met int) {
+	for i--; i >= 0 && met < maxPageMet && (!rows[i].menu || rows[i].inside[reachesNone]); i-- {
+		met += rows.meets(i)
+	}
+	return min(met, maxPageMet)
+}
+
+// ends reports whether a navigation heading ends a correction that has met so many
+// lines. It does not before the first one, or if a list follows and there was none.
+// Denials between them that reach no further than "past" do not count.
+func (s *pageSentence) ends(met int, past pageReach) bool {
+	return s.menu && !s.inside[past] && met > 0 && (met == maxPageMet || !s.lists[past])
+}
+
+// markMenus finds the headings of the site's navigation, and what is next to them. One
+// with the same kind of items on both sides, or with two lines of plain claims, may be
+// in the middle of a list. A subheading or a story below it starts something new.
+func (rows pageText) markMenus() {
+	// What others say about a list does not end what the page itself says about it. If
+	// that is below, neither does an admission.
+	for _, past := range []pageReach{reachesNone, reachesTheirs, reachesAll} {
+		var open []int     // headings that wait for a line below them
+		above := emptyLine // the last line above them
+		for i := 0; i < len(rows); i++ {
+			if rows[i].newLine && rows[i].words < 3 && pageNavigation.MatchString(rows[i].text) {
+				if open == nil {
+					above = rows.lineAbove(i, past)
+				}
+				open = append(open, i)
+				rows[i].menu, rows[i].listed = true, above > proseLine
+				continue
+			}
+			end := rows.lineEnd(i)
+			if open != nil {
+				if line := rows.line(i, end, past); line > deniedLine {
+					lists := line > proseLine
+					inside := lists && line == above || rows.betweenProse(open[0], open[len(open)-1], past)
+					for _, k := range open {
+						rows[k].lists[past], rows[k].inside[past] = lists, inside
+					}
+					open = nil
+				}
+			}
+			i = end
+		}
+	}
+}
+
+// betweenProse reports whether two lines of plain claims are right above the line in
+// "from" and two right below the one in "to". For a correction below, lines that say
+// nothing may come between them.
+func (rows pageText) betweenProse(from, to int, past pageReach) bool {
+	skips := func(line pageLine) bool { return line == deniedLine || line == emptyLine && past == reachesAll }
+	for n, k := 0, from; n < 2; {
+		end := k - 1
+		for k = max(end, 0); k > 0 && !rows[k].newLine; k-- {
+		}
+		if end < 0 || rows[end].menu {
+			return false
+		}
+		if line := rows.line(k, end, past); line == proseLine {
+			n++
+		} else if !skips(line) {
+			return false
+		}
+	}
+	for n, k := 0, to+1; n < 2; {
+		if k >= len(rows) || rows[k].words < 3 && pageNavigation.MatchString(rows[k].text) {
+			return false
+		}
+		start, end := k, rows.lineEnd(k)
+		k = end + 1
+		if line := rows.line(start, end, past); line == proseLine && (past == reachesAll || !slices.ContainsFunc(rows[start:k], func(row pageSentence) bool { return pageStory.MatchString(row.text) })) {
+			n++
+		} else if !skips(line) {
+			return false
+		}
+	}
+	return true
+}
+
+// pageReach is what a denial may be about besides the sentence next to it.
+type pageReach uint8
+
+const (
+	reachesNone   pageReach = iota
+	reachesText             // any text: "The reports were false."
+	reachesTheirs           // several claims or all of them, says somebody else
+	reachesOurs             // perhaps all of them: "We got it wrong."
+	reachesAll              // several claims, says the page itself
+)
+
+func (s *pageSentence) reaches() pageReach {
+	said := s.reported()
+	several := pageSeveral.MatchString(s.text)
+	admits := pageMayAdmit.MatchString(s.text) && s.any(func(p *pageSentence) bool { return pageAdmits.MatchString(p.text) })
+	plural := pageReports.MatchString(s.text)
+	theirs := said.above && several || pageSeveral.MatchString(said.text) || pageAdmits.MatchString(said.text)
+	switch {
+	case !theirs && (!several && !admits && !plural || !s.retracts()):
+		return reachesNone
+	case several && !said.above:
+		return reachesAll
+	case !several && !admits && !theirs:
+		return reachesText
+	case said.text == "":
+		return reachesOurs
+	}
+	return reachesTheirs
+}
+
 // markLists ties a correction to the whole list above it, however long that is. A
 // line with one sentence that can be quoted may be an item, and is tied only once.
 // What somebody else said, or an admission, may as well end an ordinary story, so
-// lines that may be one only need to be quoted along with it. If another one follows,
-// they need both, unless the first is an admission. What the page itself says about
-// several claims is about all of the lines above, no matter what else is among them,
-// but for a list with a correction of its own and a heading below that.
+// lines that may be one only need to be quoted along with it. So do lines further up
+// than the first one with several sentences, or above a correction on their own line.
+// If another one follows, they need both, unless the first is an admission. What the
+// page itself says about several claims is about all of the lines above, no matter what
+// else is among them, but for a list with a correction of its own and a heading below.
 func (rows pageText) markLists() {
 	// The first lines below the last correction of each kind: one by the page itself, one
 	// after which no line above needs a second, and any. They only move down, so no line
-	// is looked at more than once for each.
-	own, once, top := 0, 0, 0
+	// is looked at more than once for each. Then the last sentence of a line but for apologies.
+	own, once, top, last := 0, 0, 0, 0
 	starts := make([]int, len(rows)) // of each sentence in the text
+	size := func(k, i int) int { return starts[i] - starts[k] + len(rows[i].text) }
 	tie := func(k, i int) {
-		switch size := starts[i] - starts[k] + len(rows[i].text); {
+		switch {
 		case rows[k].words < 4 || len(rows[k].text) > maxPageSentence: // not quoted anyway
-		case size <= maxPagePassage:
+		case size(k, i) <= maxPagePassage:
 			rows[k].limit = max(rows[k].limit, i-k)
 		default:
 			rows[k].under = k + 1 // no quotation can have both
+		}
+	}
+	// A line further up has room for one denial elsewhere. That may bring this one along.
+	tieFar := func(k, i int) {
+		mid := k + rows[k].below
+		if mid == k {
+			rows[k].below, rows[i].cut = i-k, true
+			if rows[k].cut && size(k, i) <= maxPagePassage {
+				tie(k, i)
+			}
+		} else if size(k, i) <= maxPagePassage || max(rows[mid].limit, rows[mid].below) != i-mid {
+			tie(k, i)
 		}
 	}
 	for i := range rows {
@@ -756,49 +1010,67 @@ func (rows pageText) markLists() {
 		if i > 0 {
 			starts[i] = starts[i-1] + len(rows[i-1].text) + 1
 		}
-		if !row.newLine || pageNavigation.MatchString(row.text) {
-			own, once, top = i+1, i+1, i+1
+		if row.newLine {
+			for last = rows.lineEnd(i); last > i && (rows[last].words < 4 || rows[last].filler()); {
+				last--
+			}
+		}
+		if !row.newLine && i < last || strings.HasSuffix(row.text, ":") {
 			continue
 		}
-		if strings.HasSuffix(row.text, ":") {
+		reach, low := row.reaches(), once
+		switch reach {
+		case reachesNone:
 			continue
+		case reachesText:
+			low = top
+		case reachesAll:
+			low = own
 		}
-		said := row.reported()
-		several := pageSeveral.MatchString(row.text)
-		admits := pageMayAdmit.MatchString(row.text) && row.any(func(p *pageSentence) bool { return pageAdmits.MatchString(p.text) })
-		plural := pageReports.MatchString(row.text)
-		theirs := said.above && several || pageSeveral.MatchString(said.text) || pageAdmits.MatchString(said.text)
-		if !theirs && (!several && !admits && !plural || !row.retracts()) {
-			continue
+		near := i // above are only lines with one sentence, up to near
+		for row.newLine && near > low && rows[near-1].newLine && !rows[near-1].menu {
+			near--
 		}
-		if several && !said.above {
-			for k, headed := i-1, false; k >= own; k-- {
+		far := rows.farther(low, near, i)
+		if reach == reachesAll {
+			for k, headed := i-1, false; k >= near; k-- {
 				if headed = headed || rows[k].heads(); headed && rows[k].ties > 0 {
 					k -= rows[k].ties // another list, which has its own
 					continue
 				}
 				tie(k, i)
 			}
+			for k := near - 1; k >= far; k-- {
+				tieFar(k, i)
+			}
 			own, once, top = i+1, i+1, i+1
 			continue
 		}
-		from, story := rows.listAbove(top, i)
+		from, story := rows.listAbove(max(near, top), i)
 		if rows[story].heads() {
 			once = story
 		}
-		if !several && !admits && !theirs { // "The reports were false." may be about any text
+		if reach == reachesText {
 			from = i
 		} else {
-			ours := said.text == ""
-			for ; once < top; once++ {
-				line := &rows[once]
-				if tied := line.limit+line.under > 0; line.below > 0 || tied && ours || !tied && line.item() {
-					tie(once, i)
+			ours := reach == reachesOurs
+			for k := top - 1; k >= max(far, once); k-- {
+				line := &rows[k]
+				if tied := line.limit+line.under > 0; line.below == 0 && !(tied && ours) && (tied || !line.item()) {
+					continue
+				}
+				if k < near {
+					tieFar(k, i)
+				} else {
+					tie(k, i)
 				}
 			}
-			if ours { // which is enough
+			if once = max(once, top); ours { // which is enough
 				once = i + 1
 			}
+		}
+		for k := near - 1; k >= max(far, top); k-- {
+			tieFar(k, i)
 		}
 		for k := story; k < from; k++ {
 			rows[k].below = i - k
@@ -812,13 +1084,66 @@ func (rows pageText) markLists() {
 	}
 }
 
+// farther returns the first line above "to" that the correction in i may be about too:
+// the start of the rest of the list, or of the text if there are no bullets. A paragraph
+// above bullets is not part of them, unless somebody denied it as well. A navigation
+// heading only ends this below what the correction may be about.
+func (rows pageText) farther(low, to, i int) int {
+	met, marked, gaps := 0, false, 0
+	for k := to; k < i; k++ {
+		if rows[k].heads() {
+			return to
+		}
+		met, marked = met+rows.meets(k), marked || pageItem.MatchString(rows[k].text)
+	}
+	from, below, few := to, -1, 0
+	if pageSeveral.MatchString(rows[i].text) { // one line is not enough
+		few = 1
+	}
+	for k := to; k > low && gaps < 2; {
+		end := k - 1
+		if k = end; rows[end].menu {
+			if !rows[end].inside[reachesAll] {
+				if below < 0 { // look once, however many headings there are
+					below = int(rows.lineBelow(i))
+				}
+				if met >= maxPageMet || below > int(proseLine) || !rows[end].listed && (met > few || below == int(proseLine)) {
+					break
+				}
+			}
+			continue
+		}
+		for k > low && !rows[k].newLine {
+			k--
+		}
+		line := rows.line(k, end, reachesAll)
+		if line >= proseLine {
+			met++
+		}
+		switch {
+		case line == markedLine:
+			from, marked, gaps, met = k, true, 0, maxPageMet
+		case gaps > 0 || marked && line == proseLine && k < end && rows[k].below == 0:
+			if line >= proseLine {
+				gaps++
+			}
+		default:
+			from = k
+		}
+		if rows[end].heads() {
+			return end + 1
+		}
+	}
+	return from
+}
+
 // listAbove returns where the list right above sentence i starts: at its heading,
 // or where two lines in a row do not look like items. The lines from story up to
 // the list may be either. Without items or a sign of a story all of them are a list.
 func (rows pageText) listAbove(top, i int) (from, story int) {
 	from, others, signs := i, 0, 0
 	k := i - 1
-	for ; k >= top && rows[k].newLine && !pageNavigation.MatchString(rows[k].text); k-- {
+	for ; k >= top; k-- {
 		row := &rows[k]
 		if signs < 2 && pageStory.MatchString(row.text) {
 			signs++
@@ -907,15 +1232,19 @@ func (s *pageSentence) readReport() (said pageReport) {
 
 // markReported holds back what may be a claim below a denial by somebody else:
 // any item, and all else until there is a sign that an ordinary story follows. That
-// may still be a list, so it needs the denial too.
+// may still be a list, so it needs the denial too. The site's navigation ends this
+// once there was something to deny.
 func (rows pageText) markReported() {
-	first, last, own, story, stated := -1, -1, false, false, 0
+	first, last, own, story, met, stated := -1, -1, false, false, 0, 0
 	for i := range rows {
 		row := &rows[i]
-		if first >= 0 && row.newLine && pageNavigation.MatchString(row.text) {
+		if first >= 0 && row.ends(met, reachesNone) {
 			first, own, story = -1, false, false
 		}
 		if first >= 0 {
+			if met < maxPageMet {
+				met = min(met+rows.meets(i), maxPageMet)
+			}
 			own = own || pageOwnEarlier.MatchString(row.text)
 			story = story || row.complete && !(row.is(clueTakesBack) && row.retracts()) && pageStory.MatchString(row.text)
 			if own || !story || row.item() {
@@ -925,7 +1254,7 @@ func (rows pageText) markReported() {
 		}
 		if row.reported().below && row.retracts() {
 			if last = i; first < 0 {
-				first = i
+				first, met = i, rows.metAbove(i)
 			}
 			for stated < i && (rows[stated].words < 4 || rows[stated].aside()) {
 				stated++ // to the first statement on the page
@@ -1036,19 +1365,19 @@ func (rows pageText) tieMessage(i int) {
 	}
 	hours := pageHours.MatchString(note.text)
 	note.text = singular(note.text)
-	tied, above := !own, false
+	tied, above, met := !own, false, false
 	for k := max(0, i-2*maxPageLook); k < min(len(rows), i+1+2*maxPageLook); k++ {
 		if k == i || rows[k].is(clueNotice) || pageRights.MatchString(rows[k].text) {
 			continue
 		}
 		heading := !rows[k].complete && rows[k].words < 4
-		if k > i && (above && heading || rows[k].newLine && pageNavigation.MatchString(rows[k].text)) {
+		if k > i && (above && heading || met && rows[k].menu && !rows[k].inside[reachesNone]) {
 			break
 		}
 		if own && !note.shares(&pageSentence{text: singular(rows[k].text)}) && !(hours && pageOpens.MatchString(rows[k].text)) {
 			continue
 		}
-		tied = true
+		tied, met = true, met || rows[k].states()
 		if k > i {
 			rows[k].under = max(rows[k].under, k-i)
 			continue
@@ -1157,10 +1486,13 @@ func (s *pageSentence) aside() bool {
 
 // retracts checks for a correction with no subject, even on the same line as a notice.
 func (s *pageSentence) retracts() bool {
-	correction := func(p *pageSentence) bool {
-		return (p.is(clueTakesBack) || pageBareCorrection.MatchString(p.text)) && p.refersBack() && !pageRights.MatchString(p.text)
+	if s.taken == nil {
+		taken := s.any(func(p *pageSentence) bool {
+			return (p.is(clueTakesBack) || pageBareCorrection.MatchString(p.text)) && p.refersBack() && !pageRights.MatchString(p.text)
+		})
+		s.taken = &taken
 	}
-	return s.any(correction)
+	return *s.taken
 }
 
 // any reports whether f holds for a sentence, or for a part of a line that has a
@@ -1276,14 +1608,30 @@ func (rows pageText) detached(i int) bool {
 
 // markAdmitted sets whether an omitted correction above sentence i may be about
 // it, once the sentence above has its mark. Any other line may be an apology or one
-// of the claims, so only a heading for the site's navigation ends that. What
-// somebody else denied is left to markReported.
+// of the claims, so only a heading for the site's navigation ends that, and not
+// before there is a claim, or in the middle of a list. What somebody else denied is
+// left to markReported.
 func (rows pageText) markAdmitted(i int) {
-	above := &rows[i-1]
-	restarts := above.newLine && pageNavigation.MatchString(above.text)
-	news := above.limit+above.under == 0 && above.denies
-	rows[i].admitted = !restarts && (above.admitted || !news && (above.retracts() ||
-		!above.aside() && (above.mayLimitNext() || rows.detached(i-1))))
+	row, above := &rows[i], &rows[i-1]
+	tied := above.limit+above.under > 0 // and so a claim itself, or a correction
+	switch {
+	case above.menu:
+		past := reachesNone
+		if above.whole {
+			past = reachesTheirs
+		}
+		row.admitted, row.met = above.admitted && !above.ends(above.met, past), above.met
+	case above.admitted:
+		if row.admitted, row.met = true, above.met; row.met < maxPageMet {
+			row.met = min(row.met+rows.meets(i-1), maxPageMet)
+		}
+	case (tied || !above.denies) && (above.retracts() || !above.aside() && (above.mayLimitNext() || rows.detached(i-1))):
+		row.admitted, row.met = true, rows.metAbove(i-1)
+		if tied && !above.corrects() {
+			row.met = max(row.met, 1)
+		}
+	}
+	row.whole = row.admitted && (above.whole || above.reaches() >= reachesOurs)
 }
 
 // prices returns the last sentence to quote with the price in i for the prices
