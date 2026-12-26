@@ -1,6 +1,6 @@
 // Runs in an isolated world: page scripts cannot see or patch any of this.
-// It reads the page, draws the cursor, guards one click and selects the text of the
-// search field. Go decides.
+// It reads the page and its article, draws the cursor, guards one click and selects the
+// text of the search field. Go decides.
 (token) => {
   const box = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 }
   const shown = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) && box(el)
@@ -193,8 +193,66 @@
   }
   const at = () => { const r = host?.isConnected && host.getBoundingClientRect(); return r ? {x: r.left, y: r.top} : null }
 
+  // The text of the main article as a person sees it, up to limit characters. It leaves
+  // out navigation, forms, whatever is marked as an ad and whatever is hidden.
+  function article(limit) {
+    const apart = 'nav, aside, dialog, [aria-hidden=true], [role=navigation], [role=complementary], [role=dialog], [role=alertdialog], ' +
+      'ins.adsbygoogle, [data-ad], [data-ad-slot], [data-text-ad], [id^=google_ads]'
+    const skip = apart + ', form, button, select, textarea, input, script, style, noscript, template, svg, canvas, iframe'
+    // Named inputs can hide a form's methods, so a form must not be asked itself.
+    const is = (el, sel) => Element.prototype.matches.call(el, sel)
+    const best = sel => {
+      let el = null, size = 0
+      for (const e of [...document.querySelectorAll(sel)].slice(0, 50)) {
+        const n = !is(e, skip) && !e.closest(apart) && shown(e) ? e.innerText.length : 0
+        if (n > size) { el = e; size = n }
+      }
+      return {el, size}
+    }
+    const story = best('article'), main = best('main, [role=main]')
+    const root = (story.size < 200 && main.size > story.size ? main : story).el || document.body
+    const range = document.createRange()
+    const onPage = r => r.width > 0 && r.height > 0 && r.right + scrollX > 0 && r.bottom + scrollY > 0
+    const out = []
+    let length = 0, nodes = 0
+    const walk = el => {
+      if (is(el, skip) || label.test(squash(el.getAttribute('aria-label')))) return
+      const s = getComputedStyle(el), loose = s.display === 'contents'
+      if (!loose && (Number(s.opacity) < 0.1 || !el.checkVisibility({opacityProperty: true}))) return
+      if (!loose && el !== root && s.overflow !== 'visible') {
+        const r = el.getBoundingClientRect()
+        if (r.width <= 1 || r.height <= 1) return
+      }
+      const legible = s.visibility === 'visible' && parseFloat(s.fontSize) >= 6 && !/^rgba\(.*, 0\)$|\/ 0\)$/.test(s.color)
+      const gaps = /^(pre|break)/.test(s.whiteSpace) ? /[^\S\n]+/g : /\s+/g
+      const block = !/^(inline|contents)/.test(s.display), closed = el.localName === 'details' && !el.open
+      if (block) out.push('\n')
+      for (const n of el.childNodes) {
+        if (length >= limit || ++nodes > 50000) break
+        if (closed && n.localName !== 'summary') continue
+        if (n.nodeType === 1) n.localName === 'br' ? out.push('\n') : walk(n)
+        if (n.nodeType !== 3) continue
+        if (!n.data.trim()) { out.push(' '); continue }
+        range.selectNodeContents(n)
+        if (!legible || ![...range.getClientRects()].some(onPage)) continue
+        const text = n.data.replace(gaps, ' ')
+        length += text.length
+        out.push(text)
+      }
+      if (block) out.push('\n')
+    }
+    if (root) walk(root)
+    return out.join('').replace(/[ \t]*\n[ \t\n]*/g, '\n').replace(/ {2,}/g, ' ').trim().slice(0, limit).replace(/[\ud800-\udbff]$/, '').toWellFormed()
+  }
+
+  // How far the page itself is scrolled and can be, and the size of the window.
+  function scroll() {
+    const el = document.scrollingElement
+    return {y: Math.round(el.scrollTop), max: Math.max(0, Math.floor(el.scrollHeight - el.clientHeight)), w: innerWidth, h: innerHeight}
+  }
+
   globalThis.afk = {
-    token, state, aim, arm, disarm, cursor, at,
+    token, state, aim, arm, disarm, cursor, at, article, scroll,
     field: () => { const f = field(); return {n: f.n, safe: !!f.safe, value: f.value || '', focused: !!f.focused} },
     clear: () => { const f = field(); if (!f.safe || !f.focused) return false; f.el.select(); return true },
     results: () => links().map(({title, url}) => ({title, url})),

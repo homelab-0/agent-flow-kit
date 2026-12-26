@@ -24,11 +24,15 @@ type field struct {
 	Value         string
 }
 
-// listing is what one Search found: the results exactly as page.js gave them, and the
-// loader of their document. An empty one has neither.
+// listing is what one Search found: the results exactly as page.js gave them, the loader
+// of their document and the query. An empty one has none of these. Each Home or Search
+// that begins puts a new one in its place, so nothing that an earlier action still has to
+// write can get into the current one. mu guards all of it.
 type listing struct {
 	results []Result
 	loader  string
+	query   string
+	opened  article // the result that Open showed last, once that Open has succeeded
 }
 
 // errHeld: a hold began after the page was looked at, so nothing was sent.
@@ -242,6 +246,7 @@ func (b *Browser) results(ctx context.Context, old string, p *permit, query stri
 	if next.loader != found.loader {
 		return listing{}, ErrStale
 	}
+	found.query = query
 	return found, nil
 }
 
