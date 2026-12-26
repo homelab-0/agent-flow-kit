@@ -124,7 +124,7 @@ func (p nativeParts) work(guarded context.Context, g *grant, in voice.Input, c n
 			undo = append(undo, func() error { return browser.ErrLeftover })
 		}
 		return nativeSay(ctx, err, "The Pilot browser did not open. It needs Chromium, and Hyprland or Sway. Check them, then press Start.",
-			browser.ErrNoChromium, browser.ErrHidden)
+			browser.ErrNoChromium, browser.ErrHidden, browser.ErrNoVisibility, browser.ErrFocus, browser.ErrFocusRule, browser.ErrNoSandbox, browser.ErrSlow)
 	}
 	undo = append(undo, func() error {
 		left := cleanup()
@@ -217,7 +217,7 @@ func (p nativeParts) work(guarded context.Context, g *grant, in voice.Input, c n
 	publish(live.Status{State: "Listening"}) // before anything is heard, so it hides no reply
 	if err := l.Run(ctx); unfound == nil {
 		return nativeSay(ctx, err, "Pilot could not go on listening. Check your microphone, PipeWire and the speech model, then press Start.",
-			errNativeMicChanged, errNativeMicEnded)
+			errNativeMicChanged, errNativeMicEnded, voice.ErrNoRecorder)
 	}
 	return unfound
 }
@@ -250,6 +250,17 @@ func nativeEnded(ctx context.Context, err error) bool {
 	return err == browser.ErrLeftover || errors.Is(err, context.Canceled) || errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
 }
 
+// nativeWords are for known errors whose own text says too little for the panel, or something
+// that doesn't fit there.
+var nativeWords = map[error]string{
+	browser.ErrNoVisibility: "This Hyprland doesn't report whether a window is visible, and Pilot needs that. Try another version of Hyprland, or Sway.",
+	browser.ErrFocus:        "The Pilot browser took the keyboard focus, so Pilot did not use it. Check your desktop's window rules, then press Start.",
+	browser.ErrFocusRule:    "The desktop did not accept the rule that keeps the Pilot browser from taking the keyboard focus, so Pilot did not open it. Try another version of Hyprland or Sway.",
+	browser.ErrNoSandbox:    "Chromium's sandbox is unavailable on this computer, and Pilot needs it. Check your Chromium installation, then press Start.",
+	browser.ErrSlow:         "The Pilot browser did not open in time. Press Start to try again.",
+	voice.ErrNoRecorder:     "Pilot can't find pw-record, which it needs to hear you. Install PipeWire's tools so that pw-record is on your PATH, then press Start.",
+}
+
 // nativeSay makes err fit to show, with text or else that of the one in known that it is.
 // The end of ctx is no failure and comes back as it is.
 func nativeSay(ctx context.Context, err error, text string, known ...error) error {
@@ -257,7 +268,7 @@ func nativeSay(ctx context.Context, err error, text string, known ...error) erro
 		return ctx.Err()
 	}
 	if i := slices.IndexFunc(known, func(k error) bool { return errors.Is(err, k) }); i >= 0 {
-		text = nativeSentence(known[i])
+		text = cmp.Or(nativeWords[known[i]], nativeSentence(known[i]))
 	}
 	return nativeShown{text, err}
 }

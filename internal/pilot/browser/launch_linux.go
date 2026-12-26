@@ -30,6 +30,17 @@ var (
 	errDesk  = errors.New("the compositor gave no usable answer")
 )
 
+// More reasons why Launch can fail. An error that includes one can say more, so callers
+// that explain it to a person should use errors.Is and words of their own.
+var (
+	ErrFocus        = errFocus        // the window took the keyboard focus
+	ErrNoVisibility = errNoVisibility // Hyprland doesn't say whether the window is visible
+	// ErrFocusRule: the compositor did not accept the rule that prevents ErrFocus.
+	ErrFocusRule = errors.New("refused the no-focus rule for the Pilot browser")
+	ErrNoSandbox = errors.New("Chromium's sandbox is unavailable on this system")
+	ErrSlow      = errors.New("the Pilot browser did not open in time")
+)
+
 const launchTime = 20 * time.Second
 
 // binaries are the browsers themselves. The scripts that usually start them would
@@ -144,7 +155,7 @@ func launchError(ctx context.Context, err, left error) error {
 	case ctx.Err() != nil:
 		err = ctx.Err()
 	case errors.Is(err, context.DeadlineExceeded):
-		err = errors.New("the Pilot browser did not open in time")
+		err = ErrSlow
 	default:
 		err = fmt.Errorf("could not open the Pilot browser: %w", err)
 	}
@@ -183,7 +194,7 @@ func pathless(err error) error {
 func explain(err error, log *os.File) error {
 	text, _ := io.ReadAll(io.NewSectionReader(log, 0, 1<<20))
 	if errors.Is(err, ErrClosed) && bytes.Contains(text, []byte("No usable sandbox")) {
-		return fmt.Errorf("%w: Chromium's sandbox is unavailable on this system", err)
+		return fmt.Errorf("%w: %w", err, ErrNoSandbox)
 	}
 	return err
 }

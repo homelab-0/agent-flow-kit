@@ -21,6 +21,9 @@ const (
 	transcribeLimit = 2 * time.Minute
 )
 
+// ErrNoRecorder means that there is no pw-record on PATH that can be used.
+var ErrNoRecorder = errors.New("pw-record not found. Voice needs PipeWire's recorder")
+
 var (
 	errLimit   = errors.New("recording limit reached")
 	errNoAudio = errors.New("the recorder delivered no audio. Check the default microphone")
@@ -40,7 +43,7 @@ type Recorder struct {
 func FindRecorder() (Recorder, error) {
 	path, binary, err := pinCommand("pw-record")
 	if err != nil {
-		return Recorder{}, errors.New("pw-record not found. Voice needs PipeWire's recorder")
+		return Recorder{}, ErrNoRecorder
 	}
 	l, err := findLister()
 	if err != nil {
