@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -232,19 +233,23 @@ func TestActionsShareTheList(t *testing.T) {
 			}
 		})
 	}
-	n := 0
+	var successes atomic.Int32
+	openSecond := func() error {
+		err := b.Open(t.Context(), 1)
+		if err == nil {
+			successes.Add(1)
+		}
+		return err
+	}
 	try(func() error { return b.Home(t.Context()) })
 	try(func() error {
 		_, err := b.Search(t.Context(), "mice")
 		if err == nil {
-			err = b.Open(t.Context(), 1)
-		}
-		if err == nil {
-			n++
+			err = openSecond()
 		}
 		return err
 	})
-	try(func() error { return b.Open(t.Context(), 1) })
+	try(openSecond)
 	try(func() error {
 		text, err := b.Read(t.Context())
 		if (text == "An article.") != (err == nil) {
@@ -255,13 +260,16 @@ func TestActionsShareTheList(t *testing.T) {
 	try(func() error { return b.Scroll(t.Context(), true) })
 	all.Wait()
 	seen := site.Seen()
+	articles := 0
 	for _, to := range seen.Opened {
-		if to != second && to != "http://127.0.0.1:1/" {
+		if to == second {
+			articles++
+		} else if to != "http://127.0.0.1:1/" {
 			t.Error("opened ", to)
 		}
 	}
-	if b.permit != nil || seen.Down || len(seen.Opened) < n {
-		t.Errorf("%d opened, permit %v, %+v", n, b.permit, seen)
+	if n := int(successes.Load()); b.permit != nil || seen.Down || articles < n {
+		t.Errorf("%d successful opens, permit %v, %+v", n, b.permit, seen)
 	}
 }
 
