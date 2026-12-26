@@ -37,11 +37,13 @@ type View struct {
 	//
 	// That is not enough for right-to-left letters: "1 \u05d0" and "\u05d0 1"
 	// differ but have the same visual order. Nor is it for spaces at either
-	// end, next to a line break or in a run, or for line breaks at either end,
-	// which can all go unnoticed. Show such text in its stored order as well
-	// before it can be approved, with a code for every line break and every one
-	// of those spaces, the first of a run included. Only a single space between
-	// words has no code: it can't be seen where a full line wraps.
+	// end, next to a line break or in a run, or for line breaks at either end
+	// or in a run, which can all go unnoticed. A long run of line breaks can
+	// also keep words out of view, even between two runs. Show such text in its
+	// stored order as well before it can be approved, with a code for every line
+	// break and every one of those spaces, the first of a run included. Only a
+	// single space between words has no code: it can't be seen where a full line
+	// wraps.
 	ApprovalID int    `json:"-"`
 	Approval   string `json:"approval"`
 	// ConsentID offers Start, or Retry while State is Unavailable, for exactly

@@ -298,7 +298,8 @@ var rightToLeft = &unicode.RangeTable{
 // storedOrder writes a cleaned approval in ASCII, which is always laid out in
 // the order it is stored: "1 \u05d0" and "\u05d0 1" can look the same, but their
 // codes can't. It is empty for text that has no right-to-left letters, no space
-// that gets a code and no line break at either end.
+// that gets a code, no line break at either end and no two in a row: a long run
+// can push the words around it out of view.
 //
 // Codes typed out in the text have a doubled backslash by now, so they differ
 // from these. A line break also gets a code, to tell it from a wrapped line.
@@ -312,7 +313,7 @@ func storedOrder(shown string) string {
 	for i, r := range shown {
 		switch {
 		case r == '\n':
-			needed = needed || i == 0 || i == len(shown)-1
+			needed = needed || i == 0 || i == len(shown)-1 || shown[i+1] == '\n'
 			out.WriteString("\\n\n")
 		case r == ' ' && (blank(i-1) || blank(i+1)):
 			needed = true

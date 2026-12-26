@@ -684,7 +684,7 @@ func TestUnseenBlanksAreAlsoShownAsStored(t *testing.T) {
 		"Send" + strings.Repeat(" ", 300) + word: "Send" + strings.Repeat(`\x20`, 300) + word,
 
 		"a\nb":     "",
-		"a\n\nb":   "",
+		"a\n\nb":   `a\n` + "\n\\n\nb",
 		"a \nb":    `a\x20\n` + "\nb",
 		"a  \nb":   `a\x20\x20\n` + "\nb", // every one: a line can be full at a
 		"a\n b":    `a\n` + "\n" + `\x20b`,
@@ -778,7 +778,7 @@ func TestFullLinesHideNoSpacesOfARun(t *testing.T) {
 // spaces around it. Only then is the second version left out. If a line can
 // also break inside a word, only a single space between words can be missed.
 func TestNoTwoShortQuestionsLookTheSame(t *testing.T) {
-	unseen := regexp.MustCompile(`^[ \n]|[ \n]$|  | \n|\n |` + "\u05d0")
+	unseen := regexp.MustCompile(`^[ \n]|[ \n]$|  | \n|\n |\n\n|` + "\u05d0")
 	seen := map[string]string{}
 	full := map[string]string{}
 	var try func(in string, parts int)
@@ -836,7 +836,7 @@ func TestLongRunsOfBlanks(t *testing.T) {
 		{"a" + strings.Repeat(" ", maxAsk-3) + "\nb", "a" + strings.Repeat(code, maxAsk-3) + "\\n\nb", true},
 		{"a" + strings.Repeat("\n", maxAsk-1), "a" + strings.Repeat("\\n\n", maxAsk-1), true},
 		// Cut, so these end in an ellipsis and not in blanks.
-		{"a" + strings.Repeat("\n", maxAsk), "", false},
+		{"a" + strings.Repeat("\n", maxAsk), "a" + strings.Repeat("\\n\n", maxAsk-1) + `\u2026`, false},
 		{strings.Repeat(" ", maxAsk+1), strings.Repeat(code, maxAsk) + `\u2026`, false},
 	} {
 		if _, order, whole := drawn(t, tc.in); order != tc.order || whole != tc.whole {
