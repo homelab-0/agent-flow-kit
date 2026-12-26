@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -279,11 +280,22 @@ func (b *Browser) start(ctx context.Context, binary string) (log *os.File, err e
 		"--no-pings", "--disable-features=Translate,Prerender2,MediaRouter,OptimizationHints", "about:blank")
 	b.cmd.Dir = home
 	b.cmd.Stderr = log
-	// Chromium reads commands on 3 and writes on 4. It exits when 3 closes, so it
-	// does not outlive AFK.
-	b.cmd.ExtraFiles = []*os.File{childIn, childOut}
+	// Chromium reads on 3, writes on 4 and exits when 3 closes.
+	// Nil slots close any other inherited descriptors in the child alone.
+	files, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return nil, fmt.Errorf("could not check open files: %w", pathless(err))
+	}
+	last := 4
+	for _, file := range files {
+		fd, _ := strconv.Atoi(file.Name())
+		last = max(last, fd)
+	}
+	b.cmd.ExtraFiles = make([]*os.File, last-2)
+	b.cmd.ExtraFiles[0], b.cmd.ExtraFiles[1] = childIn, childOut
 	b.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	b.cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "LANG=en_US.UTF-8", "DBUS_SESSION_BUS_ADDRESS=disabled:"}
+	// Keep Chromium's single-instance socket under the same cleanup as the profile.
+	b.cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + b.dir, "LANG=en_US.UTF-8", "DBUS_SESSION_BUS_ADDRESS=disabled:"}
 	for _, name := range []string{"XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"} {
 		b.cmd.Env = append(b.cmd.Env, name+"="+os.Getenv(name))
 	}

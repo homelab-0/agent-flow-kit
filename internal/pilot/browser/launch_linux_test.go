@@ -218,6 +218,13 @@ var launchCommands = []string{
 }
 
 func TestLaunchedProcess(t *testing.T) {
+	// Simulate a runner that left a pipe open across exec.
+	var inherited [2]int
+	if err := syscall.Pipe(inherited[:]); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Close(inherited[0]) })
+	t.Cleanup(func() { syscall.Close(inherited[1]) })
 	var names []string
 	for range 2 {
 		commands := standIn(t, "")
@@ -244,7 +251,7 @@ func TestLaunchedProcess(t *testing.T) {
 			"--disable-features=Translate,Prerender2,MediaRouter,OptimizationHints", "about:blank"}; !slices.Equal(got, want) {
 			t.Errorf("arguments %q", got)
 		}
-		if got, want := list("environ"), []string{"PATH=/usr/bin:/bin", "HOME=" + home, "LANG=en_US.UTF-8",
+		if got, want := list("environ"), []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + b.dir, "LANG=en_US.UTF-8",
 			"DBUS_SESSION_BUS_ADDRESS=disabled:", "XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"), "WAYLAND_DISPLAY=wayland-test"}; !slices.Equal(got, want) {
 			t.Errorf("environment %q", got)
 		}
