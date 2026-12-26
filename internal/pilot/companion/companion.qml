@@ -2,7 +2,8 @@
 // The Pilot panel. It only draws what AFK sends. No command opens it yet.
 // Session text goes into PlainText items only, never into markup, a URL or
 // code. ESC's pictures are data URLs that AFK makes from its own sprites. The
-// buttons send fixed words, and answers add the number of the question.
+// buttons send fixed words. Answers add the number of the question, and Start
+// that of the terms it accepts.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -33,14 +34,54 @@ ShellRoot {
     property int surface: 0 // changes whenever the surface goes away
     property int losses: 0 // drawn surfaces lost without a steady one between
     property int mutes: 0 // counts the changes between muted and not
-    property int terms: 0 // counts the changes of the consent text or microphone
-    property bool starting: false // Start was pressed; waiting for AFK to say so
+    property int offer: 0 // the number of the terms that Start accepts
+    property bool offerWhole: false // AFK can take that Start
+    property int accepted: 0 // the last offer that Start was pressed for
+    property int terms: 0 // counts whatever makes the terms unread
+    property bool termsArmed: false // the terms have been readable for a moment
+    property bool termsSeen: false // the terms have been drawn as they are now
+    property bool termsSwapped: false // their first frame has gone to the compositor
+    property int termsNeeded: 1 // the first frame with the present terms and surface
     property real level: 0
     property double since: Date.now()
     property double now: Date.now()
     readonly property bool live: view.active || view.state === "Starting"
-    readonly property bool canStart: !starting && (!live || view.state === "Unavailable")
+    readonly property bool idle: !live && view.approval === ""
     readonly property bool small: collapsed && live
+    // Until AFK makes a new offer. Each one can be accepted only once, and AFK
+    // makes another after a start that failed, even if the state is the same.
+    readonly property bool starting: accepted > 0 && accepted === offer
+    // Only Retry can do without a microphone, and then it just looks for one.
+    readonly property bool offered: offerWhole && offer > 0 && idle && !view.working && view.scope !== "" && (view.state === "Unavailable" || view.state === "Ready" && view.microphone !== "")
+    // All of the terms are in view, on a surface that has room for them and
+    // fits the screen.
+    readonly property bool readable: offered && agreement.visible && body.contentY <= agreement.y + 0.5 && body.contentY + body.height >= agreement.y + agreement.height - 0.5 && sheet.height >= column.height + 27 && !!panel.screen && sheet.height + panel.margins.bottom <= panel.screen.height
+    readonly property bool canStart: termsArmed && readable && !starting
+    readonly property string startNote: {
+        const verb = view.state === "Unavailable" ? "Retry" : "Start";
+        if (starting)
+            return "Sent. Waiting for AFK.";
+        if (!offered) {
+            if (view.scope === "")
+                return verb + " is off because there are no session terms to read.";
+            if (view.microphone === "" && verb === "Start")
+                return "Start is off because no microphone is selected.";
+            return verb + " is off because these terms cannot be accepted here.";
+        }
+        if (body.contentY > agreement.y + 0.5)
+            return "Scroll up. " + verb + " needs all the terms in view.";
+        if (!readable)
+            return verb + " is off because the terms do not fit on this screen.";
+        if (view.microphone === "")
+            return "Retry only looks for a microphone. It does not start listening.";
+        return termsArmed ? verb + " accepts the terms above." : "Read the terms above before you press " + verb + ".";
+    }
+
+    // Scrolling, a smaller screen or a question can hide some of the terms.
+    onReadableChanged: {
+        unreadTerms();
+        redraw();
+    }
 
     readonly property color panelColor: "#171e28"
     readonly property color well: "#10151d"
@@ -138,6 +179,34 @@ ShellRoot {
         swapped = false;
         seen = false;
         armed = false;
+        unreadTerms();
+    }
+
+    // drew, for the terms. Both frames must begin with all of them in view.
+    function drewTerms() {
+        if (!panel.backingWindowVisible || !readable || termsSeen)
+            return;
+        if (synced < termsNeeded) {
+            redraw();
+            return;
+        }
+        if (termsSwapped) {
+            termsSeen = true;
+            termsArm.restart();
+        } else {
+            termsSwapped = true;
+            termsNeeded = prepared + 1;
+            redraw();
+        }
+    }
+
+    // A press that is held by now no longer counts either.
+    function unreadTerms() {
+        terms++;
+        termsNeeded = prepared + 1;
+        termsSwapped = false;
+        termsSeen = false;
+        termsArmed = false;
     }
 
     // AFK reports the logged reason. Never send "quit" here: that is a choice.
@@ -161,14 +230,20 @@ ShellRoot {
         if (next.state !== view.state || next.active !== view.active) {
             since = Date.now();
             now = since;
-            starting = false;
         }
         if (!next.active)
             collapsed = false;
         if (next.transcript !== view.transcript)
             body.contentY = 0;
-        if (next.scope !== view.scope || next.microphone !== view.microphone)
-            terms++;
+        const start = message.consent;
+        if (start.id !== offer || start.whole !== offerWhole || next.state !== view.state || next.scope !== view.scope || next.microphone !== view.microphone) {
+            unreadTerms();
+            redraw(); // the same words under a new number may need no new frame
+        }
+        if (start.id !== offer)
+            body.contentY = 0;
+        offer = start.id;
+        offerWhole = start.whole;
         if (next.muted !== view.muted) {
             mutes++;
             muteGuard.restart();
@@ -250,12 +325,11 @@ ShellRoot {
         interval: 600
         onTriggered: root.armed = root.seen
     }
-    // Long enough to swallow a double click. A failed retry can go from
-    // Unavailable to Unavailable, so no state change may ever arrive.
+    // Starts when the terms have been drawn.
     Timer {
-        id: retry
-        interval: 1000
-        onTriggered: root.starting = false
+        id: termsArm
+        interval: 600
+        onTriggered: root.termsArmed = root.termsSeen
     }
     // Starts when the microphone closes or opens, not when the button is pressed.
     Timer {
@@ -409,6 +483,13 @@ ShellRoot {
                     root.drew();
                 }
             }
+            // This one can come before or after drew.
+            Connections {
+                target: sheet.Window.window
+                function onFrameSwapped() {
+                    root.drewTerms();
+                }
+            }
             HoverHandler {
                 id: gaze
             }
@@ -546,7 +627,8 @@ ShellRoot {
                 Item {
                     visible: !root.small && !root.view.approval && (root.view.scope + root.view.transcript + root.view.detail) !== ""
                     width: parent.width
-                    height: Math.min(blocks.height, Math.max(80, (panel.screen ? panel.screen.height : 720) - 260), 420)
+                    // Terms that Start accepts get more room.
+                    height: Math.min(blocks.height, Math.max(80, (panel.screen ? panel.screen.height : 720) - (root.idle ? 310 : 260)), root.idle ? 600 : 420)
                     Flickable {
                         id: body
                         anchors.fill: parent
@@ -558,10 +640,21 @@ ShellRoot {
                             width: body.width - (body.contentHeight > body.height ? 10 : 0)
                             spacing: 8
                             // Consent comes first until the session starts.
-                            Block {
-                                visible: !root.view.active && content !== ""
-                                title: root.live ? "This session" : "If you press Start"
-                                content: root.view.scope
+                            // The name at the top can be cut short, so all of
+                            // it is here too.
+                            Column {
+                                id: agreement
+                                visible: !root.view.active && root.view.scope !== ""
+                                width: parent.width
+                                spacing: 8
+                                Block {
+                                    title: "Microphone"
+                                    content: root.view.microphone
+                                }
+                                Block {
+                                    title: root.live || root.view.microphone === "" ? "This session" : root.view.state === "Unavailable" ? "If you press Retry" : "If you press Start"
+                                    content: root.view.scope
+                                }
                             }
                             Block {
                                 title: "You said"
@@ -710,6 +803,19 @@ ShellRoot {
                     }
                 }
 
+                // Says why Start is off. Its height is fixed: a note that
+                // changed it could push the terms out of view, go away and
+                // come back without end.
+                Label {
+                    visible: root.idle
+                    width: parent.width
+                    height: 32
+                    verticalAlignment: Text.AlignVCenter
+                    text: root.startNote
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
                 // Fixed places, so a state change never puts one button
                 // where another was. The panel grows upwards.
                 Row {
@@ -720,14 +826,20 @@ ShellRoot {
                     Action {
                         width: buttons.slot
                         label: root.view.state === "Unavailable" ? "Retry" : "Start"
-                        word: "start"
                         filled: true
                         hue: root.accent
                         subject: root.terms
                         enabled: root.canStart
+                        Accessible.description: {
+                            if (!root.readable)
+                                return root.startNote;
+                            const mic = root.view.microphone;
+                            const source = mic ? "\nMicrophone\n" + mic : "";
+                            return root.startNote + source + "\n" + root.view.scope;
+                        }
                         onPressed: {
-                            root.starting = true;
-                            retry.restart();
+                            root.accepted = root.offer;
+                            root.send("start " + root.offer);
                         }
                     }
                     Action {

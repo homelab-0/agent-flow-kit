@@ -83,7 +83,7 @@ func fakePanel(socket, mode string) {
 			switch word {
 			case "":
 			case "early": // a press before the first view is drawn
-				fmt.Fprint(c, "start\nshown\n")
+				fmt.Fprint(c, "mute\nshown\n")
 			case "die":
 				os.Exit(7)
 			case "deaf":

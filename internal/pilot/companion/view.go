@@ -44,6 +44,11 @@ type View struct {
 	// words has no code: it can't be seen where a full line wraps.
 	ApprovalID int    `json:"-"`
 	Approval   string `json:"approval"`
+	// ConsentID offers Start, or Retry while State is Unavailable, for exactly
+	// this State, Scope and Microphone. Zero offers nothing, and the button is
+	// off. It is left out of the JSON. See offersStart for the views that can
+	// offer it, and run for what the caller must do when it is pressed.
+	ConsentID int `json:"-"`
 	// Level is the microphone level, 0 to 1. clean zeroes it unless the
 	// session is Active and not Muted.
 	Level   float64 `json:"level"`
@@ -134,6 +139,41 @@ func plain(s string, limit int, lines bool) string {
 		out.WriteRune(r)
 	}
 	return strings.TrimSpace(cut(out.String(), limit))
+}
+
+// offersStart reports whether Start, or Retry, can be accepted for v. There must
+// be a consent ID that the panel can hold, terms that are shown whole and
+// exactly as they are, and nothing else going on: no session, no browser work
+// and no question, not even a blank one. Only Unavailable can do without a
+// microphone, and then Retry may do no more than look for one.
+func (v View) offersStart() bool {
+	switch v.State {
+	case "", "Ready":
+		if v.Microphone == "" {
+			return false
+		}
+	case "Unavailable":
+	default:
+		return false
+	}
+	return v.ConsentID > 0 && v.ConsentID <= math.MaxInt32 && !v.Active && !v.Working && v.Approval == "" &&
+		legible(v.Scope, maxText, true) && (v.Microphone == "" || legible(v.Microphone, maxLine, false))
+}
+
+// legible reports whether plain keeps s as it is and there is something to see.
+// It refuses hidden characters, except those that join or style their neighbors.
+func legible(s string, limit int, lines bool) bool {
+	visible := false
+	for _, r := range s {
+		switch {
+		case r == ' ' || r == '\n' || r == '\u200c' || r == '\u200d' || unicode.Is(unicode.Variation_Selector, r):
+		case hidden(r):
+			return false
+		default:
+			visible = true
+		}
+	}
+	return visible && plain(s, limit, lines) == s
 }
 
 // FitsApproval reports whether text can be shown whole and exactly as an

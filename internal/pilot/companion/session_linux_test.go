@@ -117,10 +117,10 @@ func (s *session) state(t *testing.T) *os.ProcessState {
 func TestOnlyKnownActionsPass(t *testing.T) {
 	s := start(t, "")
 	s.send(t, View{Transcript: "start,rm -rf,START,mute,quit now,unmute,shown,stop,allow,decline,end,quit"})
-	s.want(t, "shown", "start", "mute", "unmute", "stop", "end", "quit") // there is no question to answer
+	s.want(t, "shown", "mute", "unmute", "stop", "end", "quit") // there is no question to answer, and no Start offered
 	// The panel only asks to quit. It is up to the caller to end this.
-	s.send(t, View{Transcript: "start"})
-	s.want(t, "start")
+	s.send(t, View{Transcript: "mute"})
+	s.want(t, "mute")
 	s.cancel()
 	if rest, err := s.result(t); err != nil || len(rest) != 0 {
 		t.Errorf("%v, then %q", err, rest)
@@ -169,7 +169,7 @@ func TestCancelNeverWaitsForThePanel(t *testing.T) {
 // run waits for the action, so it has to go on taking views meanwhile.
 func TestActionMaySendViewsAndCancel(t *testing.T) {
 	o := own(t, func(o *owner, word string) {
-		if word == "start" {
+		if word == "mute" {
 			for range 100 {
 				o.views <- View{}
 			}
@@ -179,7 +179,7 @@ func TestActionMaySendViewsAndCancel(t *testing.T) {
 			}
 		}
 	})
-	o.views <- View{Transcript: "start,mute,deaf"}
+	o.views <- View{Transcript: "mute,unmute,deaf"}
 	select {
 	case err := <-o.done:
 		if err != nil {
@@ -188,7 +188,7 @@ func TestActionMaySendViewsAndCancel(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("deadlock")
 	}
-	if got := o.words(); !slices.Equal(got, []string{"shown", "start"}) {
+	if got := o.words(); !slices.Equal(got, []string{"shown", "mute"}) {
 		t.Errorf("got %q", got)
 	}
 }
