@@ -155,6 +155,16 @@ func mayStop(text string) bool {
 	return halting.MatchString(strings.Join(spokenWords(punctuated(text)), " "))
 }
 
+// closing finds the same words, and what may belong to them, at the end only: "stop
+// it please".
+var closing = regexp.MustCompile(`(?:^| )(?:` + halt + `|` + pause + `|` + hush + `|` + mind + `)` + there + `(?: ` + um + `)*$`)
+
+// closes reports whether text ends in what may be a Stop. A person can say it right
+// after a remark that has nothing to do with the readback.
+func closes(text string) bool {
+	return closing.MatchString(strings.Join(spokenWords(punctuated(text)), " "))
+}
+
 // familiar reports whether interim words may leave the current turn alone, because
 // they seem to be its own readback. Anything else that is going on ends as usual.
 func (s *Session) familiar(text string) bool {
@@ -178,14 +188,17 @@ func (s *Session) overheard(text, missed string) bool {
 	plan, heard := parse(text, s.query), spokenWords(text)
 	op := plan.op
 	like, short := compare(s.reference, heard, op == ask), len(heard) <= fragment
+	// Whatever comes before it, a Stop at the end is neither chat nor what to search
+	// for. The last interim words can end in one that the final words lack. Then it
+	// counts too, unless they go on after it: "where can I stop", "... for coffee".
+	halts := closes(text) || closes(s.status.Transcript) && !mayStop(text)
 	// With a word of the readback, a word for Stop is not chat, however little else
 	// is alike. Nor is it what to search for, if "search for" may be the echo.
-	halts := false
 	switch op {
 	case ask, clarify:
-		halts = like >= touching && mayStop(text)
+		halts = halts || like >= touching && mayStop(text)
 	case search:
-		halts = like >= touching && stops(plan.query)
+		halts = halts || like >= touching && stops(plan.query)
 	}
 	// A search still has to be approved, and "search for" is in a question that is
 	// read aloud. So a short one may share a word with it. Nothing else may.
