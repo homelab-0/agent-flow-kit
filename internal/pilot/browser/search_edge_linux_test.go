@@ -137,7 +137,6 @@ func TestHoldAtEachStep(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprint(c.on, ", changed ", c.change != nil, ", ", c.want, ", revoked ", revoked), func(t *testing.T) {
-				t.Parallel()
 				ctx, over := expiring(t, false, errOver)
 				ctx, hold := turn.New(ctx)
 				held := make(chan struct{})
@@ -191,7 +190,6 @@ func TestShortHoldMeansAnotherLook(t *testing.T) {
 	}{{"clear", "Input.insertText", 3}, {"field", "keyDown", 2}} {
 		for at := range c.checks {
 			t.Run(fmt.Sprint(c.look, " ", at), func(t *testing.T) {
-				t.Parallel()
 				var site *Site
 				var hold *turn.Hold
 				var mu sync.Mutex
@@ -224,26 +222,35 @@ func TestShortHoldMeansAnotherLook(t *testing.T) {
 	}
 }
 
-// Stop at any command ends the search there. No input follows, and no document.
+// Stop at any command ends the search there. No input follows, and no document. The second
+// field is the look between the text and Enter.
 func TestCancelAtEachCommand(t *testing.T) {
-	inputs := []string{"mousePressed", "Input.insertText", "keyDown", "Page.navigate", "Fetch.continueRequest"}
-	for _, name := range []string{"Page.getFrameTree", "script", "state", "field", "aim", "clear", "Input.insertText", "keyDown", "keyUp", "results"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	inputs := []string{"mouseMoved", "mousePressed", "mouseReleased", "Input.insertText", "keyDown", "Page.navigate", "Fetch.continueRequest"}
+	for _, at := range []string{"Page.getFrameTree", "script", "state", "field", "aim", "clear", "Input.insertText", "second field", "keyDown", "keyUp", "results"} {
+		t.Run(at, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			b, site := NewSite(t, on(name, 1, cancel))
-			got, err := attempt(ctx, t, b, site)
-			if err != context.Canceled {
+			name, second := strings.CutPrefix(at, "second ")
+			nth, stopped := 1, 0
+			if second {
+				nth = 2
+			}
+			var site *Site
+			b, s := NewSite(t, on(name, nth, func() { stopped = len(site.Seen().Commands); cancel() }))
+			site = s
+			if _, err := attempt(ctx, t, b, site); err != context.Canceled {
 				t.Error(err)
 			}
-			i := slices.Index(got.Commands, name)
-			for _, c := range got.Commands[i+1:] {
+			got := settled(t, b, site)
+			after := got.Commands[stopped:]
+			for _, c := range after {
 				if slices.Contains(inputs, c) && !(name == "keyUp" && c == "Fetch.continueRequest") {
-					t.Errorf("%s after %s", c, name)
+					t.Errorf("%s after %s", c, at)
 				}
 			}
-			if got.Commands[len(got.Commands)-1] != stop {
+			// Enter asks for a document. Its refusal can come after the page was stopped.
+			after = slices.DeleteFunc(slices.Clone(after), func(c string) bool { return c == "Fetch.failRequest" })
+			if len(after) == 0 || after[len(after)-1] != stop {
 				t.Errorf("sent %q", got.Commands)
 			}
 		})
@@ -255,7 +262,6 @@ func TestEachInputNeedsTheWindowAndPermission(t *testing.T) {
 	for _, c := range []struct{ after, input string }{{"disarm", "Input.insertText"}, {"Input.insertText", "keyDown"}} {
 		for _, want := range []error{ErrHidden, errOver} {
 			t.Run(fmt.Sprint(c.input, ", ", want), func(t *testing.T) {
-				t.Parallel()
 				ctx, over := expiring(t, false, errOver)
 				var hidden atomic.Bool
 				b, site := NewSite(t, on(c.after, 1, func() {
