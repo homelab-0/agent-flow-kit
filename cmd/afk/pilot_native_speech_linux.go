@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
@@ -18,9 +19,11 @@ import (
 // nativeSpeech is what one session hears and speaks with. All of it is on this computer.
 type nativeSpeech struct {
 	// transcribe is a voice.Whisper and must reach voice.Input.Listen as it is, because
-	// only then are its helpers started ahead of time. So it asks for no permission.
-	// Whoever uses it must pass a context of the session, and ask turn.Check before
-	// using any words, as nativeListener does.
+	// only then are its helpers started ahead of time. So it asks for no permission,
+	// and nothing here can stop its words from being used after the session. That is up
+	// to the listener. It must pass a context made from the session's, and ask turn.Check
+	// with that context right before it uses, shows or passes on any words. Words without
+	// an error are no permission, because that can end while they are transcribed.
 	transcribe voice.Transcriber
 	// speak is for live.Options.Speak. It is nil if there is nothing to speak with.
 	speak func(context.Context, string) error
@@ -35,9 +38,10 @@ type nativeSpeech struct {
 var (
 	errOtherSpeech = errors.New("Pilot speech only works for the session that opened it")
 
-	errNoSpeechModel  = errors.New("Pilot has no speech model to use. Install whisper-cli from whisper.cpp on your PATH, and put a ggml-tiny.en-q5_1.bin that you trust in afk/voice in your data folder, which is normally ~/.local/share. Then press Start")
-	errBadSpeechModel = errors.New("your speech models did not pass the last afk pilot voice bench. Run it again with another English model, then press Start")
-	errNoSpeechFolder = errors.New("Pilot can't find your AFK data folder. Set HOME to an absolute path, then start Pilot again")
+	errNoSpeechModel   = errors.New("Pilot has no speech model to use. It needs whisper-cli from whisper.cpp on your PATH, and either a ggml-tiny.en-q5_1.bin that you trust in afk/voice in your data folder, which is normally ~/.local/share, or an English model that passed afk pilot voice bench in the last 30 days. Then press Start")
+	errBadSpeechModel  = errors.New("none of the speech models in your last afk pilot voice bench passed. Run it again with another English model, then press Start")
+	errLostSpeechModel = errors.New("Pilot can't use the speech model that passed your last afk pilot voice bench. That model or the whisper-cli on your PATH is missing or no longer the same. Check both and run the benchmark again, then press Start")
+	errNoSpeechFolder  = errors.New("Pilot can't find your AFK data folder. Set HOME to an absolute path, then start Pilot again")
 )
 
 // unmeasuredModels are tried in this order, the fastest first.
@@ -146,8 +150,8 @@ func readPermitted(ctx context.Context, permit func(context.Context) error, r na
 
 // findRecognizer prefers the model that did best in the person's own English benchmark,
 // if its scores still count and neither it nor whisper-cli has changed. Otherwise it
-// takes a model that the person put in AFK's data folder, unless this very file is known
-// to hear badly. It asks permit between the steps.
+// takes a model that the person put in AFK's data folder, unless it seems to be one that
+// failed there. It asks permit between the steps.
 func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 	opts := voiceOptions{auto: true, language: "en"}
 	if w, err := opts.recognizer(io.Discard); err == nil {
@@ -162,7 +166,6 @@ func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, "", errNoSpeechFolder
 	}
-	why := errNoSpeechModel
 	for _, model := range unmeasuredModels {
 		if err := permit(); err != nil {
 			return nil, "", err
@@ -172,25 +175,70 @@ func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 			continue
 		}
 		files, err := w.Stamps()
-		failed := slices.ContainsFunc(board.Scores, func(r voice.Score) bool { return r.Files == files && !board.Eligible(r) })
-		if err == nil && !failed {
+		if err == nil && !seemsToFail(board, model, files) {
 			return w, "Unmeasured" + modelName(model), nil
 		}
 		w.Close()
-		if failed {
-			why = errBadSpeechModel
-		}
 	}
-	return nil, "", why
+	switch {
+	case len(board.Scores) == 0:
+		return nil, "", errNoSpeechModel
+	case slices.ContainsFunc(board.Scores, board.Eligible):
+		return nil, "", errLostSpeechModel
+	}
+	return nil, "", errBadSpeechModel
 }
 
-var commonModel = regexp.MustCompile(`^ggml-((?:tiny|base|small|medium|large)[a-z0-9._-]{0,24})\.bin$`)
+// seemsToFail reports whether the benchmark, if it was made with this whisper-cli, speaks
+// against the model called name. Its own result decides if it has one. Moving or copying
+// a file changes its stamp, so otherwise a failed model of the same name and size counts.
+//
+// That is a guess, as two models can share both. So it may only leave a model out, and
+// never makes one count as measured. A model that failed under another name is not found.
+func seemsToFail(b voice.Board, name string, files voice.Stamps) bool {
+	size := stampSize(files.Model)
+	passed, alike := false, false
+	for _, r := range b.Scores {
+		failed := !b.Eligible(r)
+		switch {
+		case r.Files == files && failed:
+			return true
+		case r.Files == files:
+			passed = true
+		case failed && r.Files.Helper == files.Helper && filepath.Base(r.Model) == name && size != "" && stampSize(r.Files.Model) == size:
+			alike = true
+		}
+	}
+	return alike && !passed
+}
 
-// modelName is the end of a label. Only the usual names of whisper.cpp models are shown,
-// because any other can be long or private.
+// modelStamp is how voice.Stamps writes the inode, size and two times of a file.
+var modelStamp = regexp.MustCompile(`^[0-9]+:([1-9][0-9]*):-?[0-9]+:-?[0-9]+$`)
+
+// stampSize returns the size in a stamp, or nothing if that is not a complete one.
+func stampSize(stamp string) string {
+	if m := modelStamp.FindStringSubmatch(stamp); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// commonModels are the names that whisper.cpp publishes its models under.
+var commonModels = strings.Fields(`
+	tiny   tiny-q5_1   tiny-q8_0   tiny.en   tiny.en-q5_1   tiny.en-q8_0
+	base   base-q5_1   base-q8_0   base.en   base.en-q5_1   base.en-q8_0
+	small  small-q5_1  small-q8_0  small.en  small.en-q5_1  small.en-q8_0  small.en-tdrz
+	medium medium-q5_0 medium-q8_0 medium.en medium.en-q5_0 medium.en-q8_0
+	large-v1 large-v2 large-v2-q5_0 large-v2-q8_0 large-v3 large-v3-q5_0
+	large-v3-turbo large-v3-turbo-q5_0 large-v3-turbo-q8_0`)
+
+// modelName is the end of a label. Any name that is not common can be long or private,
+// even if it only adds something to one that is.
 func modelName(path string) string {
-	if m := commonModel.FindStringSubmatch(filepath.Base(path)); m != nil {
-		return " · " + m[1]
+	for _, name := range commonModels {
+		if filepath.Base(path) == "ggml-"+name+".bin" {
+			return " · " + name
+		}
 	}
 	return " · your own model"
 }
