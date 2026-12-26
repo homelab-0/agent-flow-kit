@@ -52,18 +52,19 @@ type Options struct {
 }
 
 type turn struct {
-	ctx  context.Context
-	plan intent
+	ctx    context.Context
+	plan   intent
+	missed string // comes before everything that is shown about this turn
 }
 
 // Session turns what a person says into browser actions. There is one writer to
 // the browser and one replaceable pending turn. Cancellation never queues behind
 // recognition, an approval or the browser.
 //
-// Onset, Partial and Final must come from one source, in order. Every sound
-// starts with Onset and ends with one Final, which is empty if the sound held no
-// words, unless another Onset replaces it. If its words are lost in any other
-// way, call Stop, because they may have been a Stop.
+// Onset, JoinedOnset, Partial and Final must come from one source, in order. Every
+// sound starts with Onset and ends with one Final, which is empty if the sound held
+// no words, unless another Onset replaces it. JoinedOnset continues it instead. If
+// its words are lost in any other way, call Stop, because they may have been a Stop.
 //
 // A turn is current until its context ends. That only happens under mu, or when
 // the whole session ends.
@@ -79,6 +80,7 @@ type Session struct {
 	hold    *gate.Hold         // of the current turn
 	hearing bool               // a sound has no final words yet
 	stopped bool               // the next final words are not a request
+	missed  string             // what to say about a sound that the current one replaced
 	asking  bool               // the current turn is a search that nobody has approved
 	before  Status             // what to show again if the sound is only a noise
 	status  Status
@@ -108,7 +110,7 @@ func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invalidate()
-	s.hearing, s.query, s.titles = false, "", nil
+	s.hearing, s.missed, s.query, s.titles = false, "", "", nil
 	s.before, s.status = Status{}, Status{}
 }
 
@@ -140,10 +142,17 @@ func (s *Session) publish(state, detail string) {
 const (
 	longest   = 1024 // bytes of text that are read as a request
 	stopReply = "Stopped. A submitted search can't be recalled."
+	lostReply = "I missed something you said, so I dropped the earlier request and its results. Please ask again if you still need them."
 )
 
-// Stop cancels everything. The next final words are no request, even if a sound
-// starts in between, because they can include what was said before the Stop.
+// Stop cancels everything and forgets the last search and its results. The next
+// final words are no request, even if a sound starts in between, because they can
+// include what was said before the Stop. They may have been a new search, so what
+// comes after them can't refer to the old one.
+//
+// The same goes for a Stop that is found only in final words, such as "never
+// mind". Nothing from before it can follow then, so the next request is discarded
+// without need. That is on the safe side, and the reply asks to say it again.
 func (s *Session) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,28 +161,41 @@ func (s *Session) Stop() {
 
 func (s *Session) stopLocked() {
 	s.invalidate()
-	s.hearing, s.stopped = false, true
+	s.hearing, s.stopped, s.missed = false, true, ""
+	s.query, s.titles = "", nil
 	s.publish("Interrupted", stopReply)
 }
 
 // Onset starts a sound. Current work pauses until its words, or their absence,
-// are known. A sound that replaces another ends the work, since the words of the
-// first one are lost.
-func (s *Session) Onset() {
+// are known. If the sound before it has no Final yet, its words are lost. They may
+// have been a Stop, a correction or a new search. So that ends all work and forgets
+// the last search and its results, and the person is asked to repeat the request.
+func (s *Session) Onset() { s.onset(false) }
+
+// JoinedOnset is for a voice.Event whose Onset is Joined: the words of the sound
+// before it will come again, along with the new ones. Nothing is lost, so work that
+// waits for that sound goes on waiting. If no sound is unresolved, for example after
+// a Stop, it is the same as Onset.
+func (s *Session) JoinedOnset() { s.onset(true) }
+
+func (s *Session) onset(joined bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {
 		return
 	}
-	if s.hearing {
-		s.revoke()
-	} else {
+	if !s.hearing {
 		s.before = s.status
+	} else if !joined {
+		s.invalidate()
+		s.query, s.titles = "", nil
+		s.missed = lostReply
+		s.before = Status{State: "Listening", Detail: lostReply}
 	}
 	s.hearing = true
 	s.hold.Set(true)
 	s.status.Transcript = ""
-	s.publish("Hearing", "")
+	s.publish("Hearing", s.missed)
 }
 
 // revoke ends the current turn because of what is being heard.
@@ -201,7 +223,7 @@ func (s *Session) Partial(text string) {
 	}
 	s.revoke()
 	s.status.Transcript = shown(text)
-	s.publish("Hearing", "")
+	s.publish("Hearing", s.missed)
 }
 
 func shown(text string) string {
@@ -212,7 +234,8 @@ func shown(text string) string {
 }
 
 // Final gets all words of a sound. Any words end the current turn. Only a sound
-// without words lets it go on.
+// without words lets it go on. Words that are too long to read also forget the last
+// search and its results.
 func (s *Session) Final(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -221,15 +244,20 @@ func (s *Session) Final(text string) {
 	}
 	words := strings.TrimSpace(text) != ""
 	// The parser gets the original text, because plain hides what it looks for.
+	// Too many words to read count as a Stop here. So if they come after a Stop,
+	// the reply doesn't mention that they were ignored.
 	stops := len(text) > longest || parse(text, "").op == stop
-	hearing := s.hearing
-	s.hearing = false
+	hearing, missed := s.hearing, s.missed
+	s.hearing, s.missed = false, ""
 	switch {
 	case s.stopped:
 		s.stopped = false
 		detail := stopReply
 		if words && !stops {
 			detail += " I did nothing with these words. If they were a request, please say it again."
+		}
+		if missed != "" {
+			detail += " " + missed
 		}
 		s.status.Transcript = shown(text)
 		s.publish("Interrupted", detail)
@@ -246,16 +274,19 @@ func (s *Session) Final(text string) {
 		s.publish(s.status.State, s.status.Detail)
 		s.hold.Set(false)
 	default:
-		s.request(text)
+		s.request(text, missed)
 	}
 }
 
-// request replaces the current turn with what final words ask for.
-func (s *Session) request(text string) {
+// request replaces the current turn with what final words ask for. missed is what
+// to say about words before them, if any were lost.
+func (s *Session) request(text, missed string) {
 	s.invalidate() // also decides what a correction can refer to
 	s.status = Status{Transcript: shown(text)}
 	if len(text) > longest {
-		s.publish("Listening", "That was too long. Please say it in fewer words.")
+		// Like lost words, these may have been a new search or a Stop.
+		s.query, s.titles = "", nil
+		s.publish("Listening", after(missed, "That was too long. Please say it in fewer words."))
 		return
 	}
 	plan := parse(text, s.query)
@@ -269,6 +300,9 @@ func (s *Session) request(text string) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	ctx, s.hold = gate.New(ctx)
 	s.cancel, s.asking = cancel, plan.op == search
-	s.publish("Thinking", "")
-	s.next <- turn{ctx, plan} // invalidate has made room
+	s.publish("Thinking", missed)
+	s.next <- turn{ctx, plan, missed} // invalidate has made room
 }
+
+// after returns detail, following what has to be said about missed words, if anything.
+func after(missed, detail string) string { return strings.TrimSpace(missed + " " + detail) }
