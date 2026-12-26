@@ -39,7 +39,7 @@ type Browser interface {
 type Status struct{ State, Transcript, Detail, Route string }
 
 type Options struct {
-	Browser Browser // required
+	Browser Browser // required. It can also be a PageBrowser
 	// ConfirmSearch asks the person to approve this exact query and reports
 	// whether they did. Without it, nothing is searched. Every search asks again,
 	// even for the same words, and the answer counts only for that one search.
@@ -92,6 +92,7 @@ type Session struct {
 	ctx     context.Context
 	end     context.CancelFunc
 	options Options
+	pages   PageBrowser // the same browser, nil if it can't read pages
 	next    chan turn
 	done    chan struct{}
 
@@ -108,6 +109,12 @@ type Session struct {
 	titles  []string // its verified results, unless they are known to be gone
 	history []Exchange
 
+	// Only a PageBrowser needs these.
+	article  bool  // the result of query that was opened last is still open. Counts only with a query
+	opening  bool  // the current turn opens a result and has not ended or verified it yet
+	followup *turn // what to do with that page then, nil if nothing
+	unsure   bool  // interim words may end that turn, but only the final ones can tell
+
 	playing   bool      // Speak has not returned
 	reading   bool      // the current turn has started to read aloud
 	voice     []string  // the words that were read aloud last
@@ -123,6 +130,7 @@ func New(parent context.Context, o Options) *Session {
 	}
 	ctx, end := context.WithCancel(parent)
 	s := &Session{ctx: ctx, end: end, options: o, next: make(chan turn, 1), done: make(chan struct{})}
+	s.pages, _ = o.Browser.(PageBrowser)
 	s.status.State = "Listening"
 	go s.run()
 	return s
@@ -149,6 +157,7 @@ func (s *Session) invalidate() {
 		s.cancel()
 	}
 	s.cancel, s.hold, s.reading = nil, nil, false
+	s.opening, s.followup, s.unsure = false, nil, false
 	select {
 	case <-s.next:
 	default:
@@ -269,7 +278,13 @@ func (s *Session) Partial(text string) {
 	if !s.hearing {
 		return
 	}
-	if !s.familiar(text) {
+	switch {
+	case s.familiar(text):
+	case s.opening:
+		// They may become a question about that page. Until that is known, the
+		// sound holds the turn, so it can't start anything.
+		s.unsure = true
+	default:
 		s.revoke()
 	}
 	s.status.Transcript = shown(text)
@@ -284,8 +299,9 @@ func shown(text string) string {
 }
 
 // Final gets all words of a sound. Any words end the current turn. Only a sound
-// without words, or an echo of its own readback, lets it go on. Words that are too
-// long to read also forget the last search and its results.
+// without words, or an echo of its own readback, lets it go on. With a PageBrowser, so
+// does a request about a page that is still opening, which waits for that page. Words
+// that are too long to read also forget the last search and its results.
 func (s *Session) Final(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -297,8 +313,8 @@ func (s *Session) Final(text string) {
 	// Too many words to read count as a Stop here. So if they come after a Stop,
 	// the reply doesn't mention that they were ignored.
 	stops := len(text) > longest || parse(text, "").op == stop
-	hearing, missed := s.hearing, s.missed
-	s.hearing, s.missed = false, ""
+	hearing, missed, unsure := s.hearing, s.missed, s.unsure
+	s.hearing, s.missed, s.unsure = false, "", false
 	switch {
 	case s.stopped:
 		s.stopped = false
@@ -317,11 +333,12 @@ func (s *Session) Final(text string) {
 			s.stopLocked()
 		}
 	case !words || filler(text):
-		if words {
+		if words || unsure {
 			s.revoke()
 		}
 		s.resume()
 	case !stops && s.overheard(text, missed):
+	case s.follow(text):
 	default:
 		s.request(text, missed)
 	}
@@ -349,6 +366,9 @@ func (s *Session) request(text, missed string) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	ctx, s.hold = gate.New(ctx)
 	s.cancel, s.asking = cancel, plan.op == search
+	if plan.op == open { // even if it fails, "this page" no longer means the last one
+		s.article, s.opening = false, s.pages != nil
+	}
 	s.publish("Thinking", missed)
 	s.next <- turn{ctx, plan, s.status.Transcript, missed} // invalidate has made room
 }
