@@ -19,68 +19,12 @@ const (
 	exitTimeout = 500 * time.Millisecond
 )
 
-// run opens the panel once the first view arrives and shows the newest view
-// until ctx ends, which returns nil. Any other return is an error and means
-// the panel, with its Stop button, is gone: the caller must end the session.
+// run is Run with a choice of panel. What the caller must do is described there.
 //
 // helper makes the command for the panel, given a private folder and the path
 // of the socket in it. run starts that command, and only that very process can
 // connect, not a child of it. Both the folder and the process are gone when
 // run returns. A child that the panel leaves behind is not looked for.
-//
-// Views are always drained and only the newest is drawn, so sending never
-// waits for the panel. Closing views keeps the last one on screen.
-//
-// action gets "shown", "mute", "unmute", "stop", "end" or "quit", one call at a
-// time from another goroutine, and never after run returns. While a view asks
-// for Approval it can also get "allow ID" or "decline ID", once, and while one
-// offers a ConsentID "start ID", once. There is no "start" without an ID. It
-// must return promptly, because a later Stop and the end of run wait for it,
-// and it must not wait for run. It may cancel ctx and it may send views. A
-// press can be stale: check it against the current session.
-//
-// If the panel is lost after it was started, no other action follows and
-// action gets one last "quit", at once or right after the call in progress.
-// Cancel ctx then: run still has to wait for the panel's process and log
-// before it can return the reason. The panel may have sent a "quit" of its own
-// before. There is no last "quit" if ctx ended first, nor if the panel could
-// not be started, when run returns the error directly.
-//
-// Give every question a higher ApprovalID than the one before, even if it is
-// the same again. "allow ID" comes only for text that passes FitsApproval and
-// was the only text under that ID. Any other question can still be declined,
-// also one that reuses an ID, so a "decline ID" may be about the later text.
-// No answer counts before the question is on its way to the panel.
-//
-// "start ID" says that Start, or Retry, was pressed for the State, Scope and
-// Microphone that have been the only ones under that ID. It is a request and
-// grants nothing: run knows the name of the source, not the source, and the
-// terms can change after the press was accepted. So the caller must:
-//   - put everything that is agreed to in Scope, also where speech and text go.
-//     Route, Detail and Transcript are no part of it
-//   - keep with each ID the original terms and what identifies the actual
-//     source, and guard them, the state of the session and the open question
-//     with one lock
-//   - when it acts on "start ID", and not when it puts it in a queue, check
-//     under that lock that ctx is live, that ID is the one offered now, that its
-//     terms and source are still current, that no session runs or starts and
-//     that no question is open. In the same step, before it lets go of the lock,
-//     mark the ID as used and the session as starting. If a check fails, drop
-//     the press
-//   - take the same lock for every change to any of that. A change that comes
-//     after a start was accepted must end that start
-//   - open only that very source. If another one is there by then, end the
-//     start and offer the new one
-//   - only look for a microphone if ID was offered without one. Finding one is
-//     no consent, whatever its name: offer it, and wait for that ID
-//   - offer every start under a new ID, higher than all before, also those of an
-//     earlier run, whose presses may still be in a queue. That is needed after
-//     any change of State, Scope, Microphone or the actual source, even if its
-//     name is the same or the old one comes back, after a question or a session,
-//     and after each "start ID", whether it worked, failed or was dropped.
-//     Until then the button stays off. Never raise it just to redraw, as with
-//     each level: the panel then waits again until the terms can be read
-//   - leave Active and Working false and ask nothing in a view that offers one
 func run(ctx context.Context, views <-chan View, action func(string), helper func(dir, socket string) (*exec.Cmd, error)) error {
 	var view View
 	var ok bool
