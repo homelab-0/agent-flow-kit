@@ -27,9 +27,9 @@ type PageBrowser interface {
 	Browser
 	// Read returns the visible text of the article that the last Open verified, one
 	// paragraph or heading on each line. It must return an error instead of a part of
-	// another page. The text is untrusted. The session quotes one passage of it, which
-	// is published and given to Speak. Nothing of it is ever a request, goes to Answer
-	// or gets into the history. Nothing is quoted from more than 256 KiB.
+	// another page. The text is untrusted. What the session quotes of it, in one passage
+	// or two, is published and given to Speak. Nothing of it is ever a request, goes to
+	// Answer or gets into the history. Nothing is quoted from more than 256 KiB.
 	Read(context.Context) (string, error)
 	// Scroll scrolls the verified results or article once, down or up, by up to one
 	// window. It returns browser.ErrEnd if there is nothing more in that direction.
@@ -46,12 +46,103 @@ const mostPage = 256 << 10
 // enough. "Uh uh" can mean no, as in filler.
 var takenBack = regexp.MustCompile(`(?:^|[,.!?:] )` + softly + `(?:no|nope|nah|don't|do not|` + mind + `|uh+m*[ ,.!?]+uh+m*)\b`)
 
+// The words of a change of mind.
+const (
+	newPick = nth + `|last|next|previous|other|another|different|wrong|number (?:\d|` + counted + `)`
+	which   = `(?:right|correct|` + newPick + `)`
+	chosen  = `(?:(?:the|an?|that|this) )?(?:` + which + ` )?(?:one|result|link|page|site|tab)\b`
+	chooses = `(?:(?:it|that|this|google|(?:the )?` + which + `)\b|` + chosen + `)`
+	picks   = `(?:try|pick|choose|select|use|take|load|visit|see|get|go to|switch to)`
+	relates = `(?:^| )(?:what|when|if|how|whether|why|where|who|which|because|once|until|after|before|while|as|than|unless`
+	leads   = `^$|(?:^| )(?:the|an?|its|of|with|for|on|in|at|by|from|over|to|than|since|between|using|via|and|or|want|need|like|get|buy)$`
+	// A question about one of several things, up to that thing: "how to use the first one".
+	picking = `(?:^| )(?:(?:how|what|when|where|whether) to|how (?:i|you|we)) (?:` + picks + `|(?:open|click|follow)(?: on| up)?)`
+)
+
+// changes are the ways to turn to something else without a pause. A subject can hold most
+// of these words too. So within finds what comes right before them if they belong to it:
+// "how to open it", "keys that don't click", "the first one". It is nil if they never do.
+// This knows common wording only. When in doubt, the person has to ask again.
+var changes = []struct{ said, within *regexp.Regexp }{
+	{regexp.MustCompile(`(?:^| )(?:not ` + chosen + `|not (?:that|this|it|now|yet|really)$|not what i\b|nope\b|nah\b|oops\b|no$|no (?:no|wait|not|don't|do not|thanks|thank you|actually|sorry|please|the|that|that's|this|it|i|go|let's)\b|` +
+		`(?:the )?wrong ` + chosen + `|that(?:'s| is| was) (?:wrong|the (?:` + newPick + `))\b|that(?:'s not| is not| was not| isn't| wasn't) (?:it|that|right|what|the)\b|changed my mind\b|on second thought)`), nil},
+	{regexp.MustCompile(`(?:^| )that(?:'s| is| was) the (?:right|correct)\b`), regexp.MustCompile(`(?:^| )whether$`)},
+	{regexp.MustCompile(`(?:^| )(?:(?:don't|do not)(?:$| (?:open|click|follow|go|do|bother|load|want|scroll|search)\b)|(?:open|click|follow)(?: on| up)? ` + chooses +
+		`|` + picks + ` ` + chosen + `|(?:show|tell|give|find|get|take) me\b|go (?:back|home)\b|(?:go|back|return) to (?:the )?(?:google|results|list|search)\b|(?:start over|(?:try|search) again)\b|make (?:it|that)\b|` +
+		`(?:can|could|would|will) you (?:please )?` + action + `\b|(?:let's|let me) ` + action + `\b|(?:summarize|read|skip|leave|undo|drop|close|ignore|forget|never ?mind(?: about)?) ` + chooses + `|scroll (?:up|down)$|` +
+		`(?:wait|sorry|actually|hold on|hang on)(?:$| (?:no|not|don't|do not|the|that|that's|this|another|a (?:sec|second|minute|moment)|i|it's|go|open|click|search|let's|please)\b))`),
+		regexp.MustCompile(relates + `|to|you|they|we|i|can|could|will|would|should|may|might|must|cannot|[a-z]+n't|not|never|the|an?)$|[^ ] that$`)},
+	{regexp.MustCompile(`(?:^| )(?:(?:the )?` + which + ` one\b|the ` + nth + `$)`), regexp.MustCompile(leads + `|` + picking + `$`)},
+	{regexp.MustCompile(`(?:^| )(?:google [^ ]|search (?:google )?for\b|look (?:up|for)\b|(?:focus on|only|just) (?:[^ ]+ ){1,4}(?:ones|options|results)\b)`),
+		regexp.MustCompile(leads)},
+	{regexp.MustCompile(`(?:^| )(?:the )?` + which + ` (?:result|link)s?\b| (?:result|link) (?:number )?(?:\d|` + counted + `)\b`), regexp.MustCompile(`^$|(?:^| )to (?:open|click|follow)(?: on)?$|` + picking + `$`)},
+	{regexp.MustCompile(`(?:^| )(?:i (?:said|asked|meant?|changed)|i(?:'d| would| don't| do not| didn't)? (?:want|need|like|mean|prefer|rather have) (?:to (?:go|open|click|see|search)|` + chooses + `)|you (?:opened|clicked|picked|chose|misheard)|(?:what|how) about)\b`),
+		regexp.MustCompile(relates + `)$|[^ ] that$`)},
+	{regexp.MustCompile(` instead(?:$| of (?:that|this|it)\b)`), regexp.MustCompile(`(?:^| )to [^ ]+$`)}, // "what to use instead"
+}
+
+// twoWords finds names such as "build quality", which are as plain in a list as one word.
+// The first word must not end a sentence, but it can be "U.S.".
+var twoWords = regexp.MustCompile(`(?:[^ ,]*[^ ,.!?"”']["”']*|(?:[a-z]\.){2,}) (?:life|quality|times?|limits?|range|size|speed|level|policy|support)\b`)
+
+// partOf finds words that blurted knows, right after one that makes them a part of a
+// "whether" question: "whether my phone is supported", "whether it can open my files".
+// Few questions end in that word. Two spaces hide them from blurted. "Could" also begins a
+// request, so it needs a subject right after the first "whether". Nothing hides what
+// comes after any other "you can", as in "whether it works you can open my email".
+var partOf = regexp.MustCompile(`\b(?:(to|can|will|they|lets me|(?:whether|if|when|while|where|how|why|what|that) (?:you|we) (?:can|will)|^whether (?:it|i|they|he|she|this|that|(?:the|my|our) [^ ]+|(?:this|that) [^ ]*[^ s]) could) ` +
+	`(open|search|read|check|send|e-?mail|text|call|make)|(whether|if|when|while|where|how|why|to) (my|our|the|i [^ ]+ (?:my|our|his|her))|((?:you|we) (?:can|will)))\b`)
+
+// picked finds a picking question with the thing that it is about.
+var picked = regexp.MustCompile(picking + ` (?:(?:the )?` + which + `(?: one| results?| links?)?|(?:result|link) (?:number )?(?:\d|` + counted + `))\b`)
+
+// appended reports whether s goes on with a remark, a request or an unclear Stop.
+func appended(s string) bool {
+	others := partOf.ReplaceAllString(strings.TrimLeft(strings.Join(strings.Fields(s), " "), " ,"), "$1$3  $2$4$5")
+	_, meant := remarked(s)
+	return meant == clarify || blurted.MatchString(others)
+}
+
+// drifts reports whether the subject of a question seems to go on into a refusal, another
+// request or a remark. The parser's check for a query does most of that, but needs a
+// pause or a joining word. Nothing here is carried out, because it is only a guess.
+func drifts(about string) bool {
+	said := thinking.ReplaceAllString(about, "")
+	about = strings.TrimLeft(strings.Join(strings.Fields(said), " "), " ,")
+	for _, change := range changes {
+		for _, at := range change.said.FindAllStringIndex(about, -1) {
+			// A few words are enough, and keep this linear.
+			if change.within == nil || !change.within.MatchString(about[max(0, at[0]-32):at[0]]) {
+				return true
+			}
+		}
+	}
+	if at := picked.FindStringIndex(about); at != nil && appended("it is"+about[at[1]:]) { // any words before the rest
+		return true
+	}
+	if rest, ok := strings.CutPrefix(about, "whether "); ok {
+		// A question too, but unlike others nothing may be appended to it. Where "um" was,
+		// said has a gap, and that sets off a Stop.
+		if appended(strings.ReplaceAll(said, "battery life", "battery")) {
+			return true
+		}
+		about = "if " + rest
+	}
+	// A name must not hide where something else begins: "weight because life is hard",
+	// "weight my life is hard".
+	return !question.MatchString(about) && blurted.MatchString(about) || runsOn(twoWords.ReplaceAllStringFunc(about, func(name string) string {
+		if command.MatchString(name) || clause.MatchString(name) || link.MatchString(" "+name) {
+			return name
+		}
+		return strings.ReplaceAll(name, " ", "-")
+	}))
+}
+
 // follow keeps a request about a page until that page is open, and reports whether it
 // did. The request belongs to the turn that opens the page, so whatever ends that ends
 // both. Only the latest one is kept. If the same words take the open back, they replace
-// that turn like any other request, so a click that is not sent yet never is. So does a
-// question whose subject runs on like a query that would not be searched, because nobody
-// can tell what the rest asks for. "Battery life" is one word there, as in a plain list.
+// that turn like any other request, and a click that is not sent yet stays unsent. So does
+// a question whose subject seems to go on into something else. See drifts.
 func (s *Session) follow(text string) bool {
 	if !s.opening || len(text) > longest {
 		return false
@@ -59,7 +150,7 @@ func (s *Session) follow(text string) bool {
 	plan := parse(text, s.query)
 	said := address.ReplaceAllString(strings.ToLower(punctuated(text)), "")
 	_, about, _ := strings.Cut(ending(text), " about ")
-	if !plan.aboutPage() || takenBack.MatchString(said) || runsOn(strings.ReplaceAll(about, "battery life", "battery")) {
+	if !plan.aboutPage() || takenBack.MatchString(said) || drifts(about) {
 		return false
 	}
 	s.followup = &turn{plan: plan, text: shown(text)}
