@@ -36,6 +36,7 @@ type nativeConsent struct {
 	scope   string
 	input   voice.Input // the actual source, zero if there is none
 	offered int         // the ID that Start or Retry has now, 0 if it is off
+	retired bool        // see retire
 
 	session *nativeSession  // from its Start until finish, even if it has ended
 	asked   *nativeQuestion // open, or allowed and not used yet
@@ -107,7 +108,7 @@ func (c *nativeConsent) offer(scope string, in voice.Input, detail string) bool 
 		}
 		return false
 	}
-	if c.closed || c.ctx.Err() != nil || strings.TrimSpace(scope) == "" {
+	if c.closed || c.retired || c.ctx.Err() != nil || strings.TrimSpace(scope) == "" {
 		c.offered = 0
 		return false
 	}
@@ -235,6 +236,16 @@ func (c *nativeConsent) finish(s *nativeSession, detail string) bool {
 	return true
 }
 
+// retire is finish for a session after which nothing may start here any more. There is
+// never another offer, and the panel goes on showing detail until it is closed.
+func (c *nativeConsent) retire(s *nativeSession, detail string) bool {
+	if !c.finish(s, detail) {
+		return false
+	}
+	c.retired = true
+	return true
+}
+
 // close ends everything for good. Call it on every return of companion.Run and
 // when quitting for any other reason. A session still needs its finish.
 func (c *nativeConsent) close() {
@@ -327,6 +338,8 @@ func (c *nativeConsent) view() companion.View {
 	case s != nil && s.ended:
 		v.State = "Interrupted"
 	case v.Active:
+	case c.retired:
+		v.State, v.Scope = "Unavailable", "" // the panel would put terms before detail, as if Retry took them
 	case c.offered == 0:
 		v.State = "Starting" // or looking for a microphone
 	case c.input == (voice.Input{}):

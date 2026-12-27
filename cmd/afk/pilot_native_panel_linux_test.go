@@ -254,12 +254,12 @@ func TestPilotNativePanelEnds(t *testing.T) {
 					if name == "lost" {
 						want = append(want, lost)
 					}
-					details := []string{tc.why, "Mic off."}
+					state, details := "Ready", []string{tc.why, "Mic off."}
 					if left != nil {
-						want, details = append(want, left), append(details, "browsing data behind.")
+						want, state, details = append(want, left), "Unavailable", append(details, "browsing data behind.")
 					}
 					if tc.why != "" {
-						r.shows("Ready", details...)
+						r.shows(state, details...)
 						r.press("quit")
 					}
 					if r.ended(want...); <-answer {

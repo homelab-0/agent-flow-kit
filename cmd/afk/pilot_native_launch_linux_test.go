@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -164,6 +165,7 @@ func (w lockedWriter) Write(b []byte) (int, error) {
 }
 
 func launchRigged(t *testing.T, input func(context.Context) (voice.Input, error), run func(context.Context, voice.Input, nativeControls) error) *launchRig {
+	keepCrashState(t)
 	r := &launchRig{t: t, lose: make(chan error, 1), code: make(chan int, 1)}
 	opened := make(chan struct{})
 	opts := nativePanelOptions{scope: nativeScope, input: input, run: run,
@@ -329,35 +331,29 @@ func TestPilotNativeLaunchInput(t *testing.T) {
 }
 
 // A signal takes the permission away at once, and Pilot returns only after the cleanup.
-// While it runs, no core file can be written.
+// From then on too, no crash dump can have what was said, because the memory still does.
 func TestPilotNativeLaunchSignals(t *testing.T) {
-	limit := func() (l unix.Rlimit) {
-		if err := unix.Getrlimit(unix.RLIMIT_CORE, &l); err != nil {
-			t.Error(err)
-		}
-		return l
-	}
-	before := limit()
-	if before.Cur == 0 && before.Max > 0 {
-		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 1, Max: before.Max}); err != nil {
-			t.Fatal(err)
-		}
-		defer unix.Setrlimit(unix.RLIMIT_CORE, &before)
-		before = limit()
-	}
+	keepCrashState(t)
+	before := readCrashState(t).exposed()
+	before.set(t)
+	safe := crashState{unix.Rlimit{Max: before.limit.Max}, "00000000", 0}
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGTSTP, syscall.SIGQUIT} {
 		t.Run(sig.String(), func(t *testing.T) {
-			running, ended, cleaned := make(chan unix.Rlimit, 1), make(chan struct{}), make(chan struct{})
+			if now := readCrashState(t); now != before {
+				t.Fatalf("starts with %v", now)
+			}
+			running, ended, cleaned := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			r := launchRigged(t, findsHeadset, func(ctx context.Context, _ voice.Input, _ nativeControls) error {
-				running <- limit()
+				close(running)
 				<-ctx.Done()
 				close(ended)
 				<-cleaned
 				return ctx.Err()
 			})
 			r.start()
-			if soon(t, "started", running).Cur != 0 {
-				t.Error("core files are on")
+			soon(t, "started", running)
+			if now := readCrashState(t); now != safe {
+				t.Error("a session has", now)
 			}
 			if err := syscall.Kill(syscall.Getpid(), sig); err != nil {
 				t.Fatal(err)
@@ -370,9 +366,33 @@ func TestPilotNativeLaunchSignals(t *testing.T) {
 			}
 			close(cleaned)
 			r.ends(0, "")
-			if limit() != before {
-				t.Error("the limit for core files stays changed")
+			if now := readCrashState(t); now != safe {
+				t.Error("after the session, Pilot has", now)
 			}
 		})
+	}
+}
+
+// Nothing opens if a crash dump could have what is said.
+func TestPilotNativeLaunchExposed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can always change the filter")
+	}
+	keepCrashState(t)
+	exposed := readCrashState(t).exposed()
+	exposed.dumpable = 0 // now the filter belongs to root
+	exposed.set(t)
+	var out, errs strings.Builder
+	code := runNativePilot(&out, &errs, nativePanelOptions{scope: nativeScope, run: noSession,
+		panel: func(context.Context, <-chan companion.View, func(string)) error {
+			t.Error("opened the panel")
+			return nil
+		},
+		input: func(context.Context) (voice.Input, error) {
+			t.Error("looked for a microphone")
+			return headset, nil
+		}})
+	if code != 1 || out.String() != "" || errs.String() != "afk pilot: Could not keep what you say out of crash dumps, so Pilot did not open.\n" {
+		t.Fatalf("returned %d with %q and %q", code, out.String(), errs.String())
 	}
 }

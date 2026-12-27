@@ -116,7 +116,7 @@ func TestPilotNativePanelKeyEndsGrant(t *testing.T) {
 
 // Only what the session returns tells the key from what else can have ended it.
 func TestPilotNativePanelKeyOrFailure(t *testing.T) {
-	const ended, left = "The session ended.", "The Pilot browser may have left a process or browsing data behind."
+	const ended = "The session ended."
 	lost := nativeShown{"The Stop key stopped working.", errors.New("secret")}
 	slow := nativeShown{"The browser may still be open.", fmt.Errorf("secret: %w", context.Canceled)}
 	for name, tc := range map[string]struct {
@@ -124,8 +124,8 @@ func TestPilotNativePanelKeyOrFailure(t *testing.T) {
 		want string
 	}{
 		"key":                   {context.Canceled, "Stopped."},
-		"key, bad cleanup":      {errors.Join(context.Canceled, browser.ErrLeftover), "Stopped.\n" + left},
-		"key, two bad cleanups": {errors.Join(errors.Join(context.Canceled, slow), browser.ErrLeftover), "Stopped.\n" + slow.text + "\n" + left},
+		"key, bad cleanup":      {errors.Join(context.Canceled, browser.ErrLeftover), "Stopped."},
+		"key, two bad cleanups": {errors.Join(errors.Join(context.Canceled, slow), browser.ErrLeftover), "Stopped.\n" + slow.text},
 		"key lost":              {lost, ended + "\n" + lost.text},
 		"key lost, bad cleanup": {errors.Join(lost, slow), ended + "\n" + lost.text + "\n" + slow.text},
 		"browser closed":        {browser.ErrClosed, ended + "\nThe Pilot browser is closed."},
@@ -140,6 +140,10 @@ func TestPilotNativePanelKeyOrFailure(t *testing.T) {
 					endGrant(s)
 					r.shows("Interrupted", "Closing.")
 					s.end <- tc.err
+					if errors.Is(tc.err, browser.ErrLeftover) {
+						r.retired(tc.want + "\nMic off.")
+						return
+					}
 					r.settled(tc.want)
 				})
 			}

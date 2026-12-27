@@ -464,7 +464,9 @@ func TestPilotNativeSessionEnds(t *testing.T) {
 					if slices.Sort(log[:len(log)-2]); strings.Join(log, ", ") != at.ends {
 						t.Errorf("did %q, not %q", log, at.ends)
 					}
-					if tc.why != "" {
+					if tc.why != "" && opened {
+						s.shows("Unavailable", cleanupWarning, tc.why, "Mic off.")
+					} else if tc.why != "" {
 						s.shows("Ready", tc.why, "Mic off.")
 					}
 				})

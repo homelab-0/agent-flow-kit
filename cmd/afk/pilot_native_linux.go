@@ -16,7 +16,6 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/companion"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/desktop"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
-	"golang.org/x/sys/unix"
 )
 
 // nativeScope is all that Start agrees to, besides the microphone, whose name the panel
@@ -83,13 +82,12 @@ func runNativePilot(out, errs io.Writer, opts nativePanelOptions) int {
 	// Ctrl+Z too, because a stopped Pilot could not react to the Stop key.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGTSTP, syscall.SIGQUIT)
 	defer stop()
-	// A core file, also of a helper, could have what was said.
-	var core unix.Rlimit
-	if unix.Getrlimit(unix.RLIMIT_CORE, &core) != nil || unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Max: core.Max}) != nil {
-		fmt.Fprintln(errs, "afk pilot: Could not disable core files for Pilot.")
+	// A crash dump, also of a helper, could have what was said. This lasts until the process
+	// ends, because its memory still has that after the panel has closed.
+	if err := nativeCrashOff(); err != nil {
+		fmt.Fprintln(errs, "afk pilot:", err)
 		return 1
 	}
-	defer unix.Setrlimit(unix.RLIMIT_CORE, &core)
 	opts.panel, opts.input = nativeWindow(out, opts.panel), nativeInput(opts.input)
 	if err := runNativePanel(ctx, opts); err != nil {
 		fmt.Fprintln(errs, "afk pilot:", err)
