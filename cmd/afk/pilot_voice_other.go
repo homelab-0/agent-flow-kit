@@ -8,11 +8,11 @@ import (
 )
 
 func runPilotTalk(_ voiceOptions, errs io.Writer) int {
-	fmt.Fprintln(errs, "Pilot talk requires Linux. Use afk pilot to type in your browser.")
+	fmt.Fprintln(errs, "Pilot talk requires Linux. Use afk pilot --text to type in your browser.")
 	return 1
 }
 
 func runPilotVoice(_ voiceOptions, _, errs io.Writer) int {
-	fmt.Fprintln(errs, "Pilot voice requires Linux. Use afk pilot to type instead.")
+	fmt.Fprintln(errs, "Pilot voice requires Linux. Use afk pilot --text to type instead.")
 	return 1
 }

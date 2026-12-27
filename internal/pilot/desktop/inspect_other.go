@@ -9,7 +9,7 @@ import (
 
 type windowRef struct{}
 
-var errUnsupported = errors.New("desktop inspection is available on Linux only. Use afk pilot for the text companion")
+var errUnsupported = errors.New("desktop inspection is available on Linux only. Use afk pilot --text for the text companion")
 
 func Discover(context.Context) (Inventory, error)        { return Inventory{}, errUnsupported }
 func (Window) Inspect(context.Context) (Controls, error) { return Controls{}, errUnsupported }

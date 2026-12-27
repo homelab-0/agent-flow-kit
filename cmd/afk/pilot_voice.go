@@ -33,7 +33,7 @@ microphone counts as silence. A speaker's monitor doesn't count.
 The microphone opens only after you type a fresh code. Enter finishes and
 Ctrl+C discards. AFK runs whisper.cpp on the CPU, uploads nothing and saves
 neither audio nor text. Check the transcript yourself: AFK never sends it
-or acts on it. To type instead, run afk pilot.
+or acts on it. To type instead, run afk pilot --text.
 `
 
 type voiceOptions struct {

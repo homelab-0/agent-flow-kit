@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const voiceFallback = "To type instead, run afk pilot."
+const voiceFallback = "To type instead, run afk pilot --text."
 
 func runPilotVoice(o voiceOptions, out, errs io.Writer) int {
 	// Suspending AFK would leave the microphone open, so Ctrl+Z cancels too.
