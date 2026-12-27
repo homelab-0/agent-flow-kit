@@ -59,6 +59,8 @@ func quiet(l *net.UnixListener) bool {
 	return pending == syscall.EAGAIN
 }
 
+// PressStop delivers one press. It returns once the session has hung up, or
+// after a second if that is still busy. The press then stays queued.
 func PressStop() error {
 	addr, err := stopAddress()
 	if err != nil {
@@ -68,6 +70,10 @@ func PressStop() error {
 	if err != nil {
 		return errors.New("no native Pilot session waiting for Stop")
 	}
+	// The session must see when this process started, which it cannot once the
+	// process is gone. Only the end of the connection is awaited, not a reply.
+	c.SetReadDeadline(time.Now().Add(time.Second))
+	c.Read(make([]byte, 1))
 	return c.Close()
 }
 
@@ -81,7 +87,11 @@ func PressStop() error {
 // lock is deleted.
 //
 // prompt must return once its text is visible. A connection queued by then is
-// refused. An earlier key press that connects later counts as the test.
+// refused, and so is a test press from a process that started before then or
+// cannot be identified. Either ends the session before run. If the desktop is
+// slow to launch the process for an earlier key press, that delay is not
+// visible here and the press counts as the test. Once tested, any connection
+// ends the session, however old.
 func KeyGuard(parent context.Context, prompt func(string), run func(context.Context) error) error {
 	if parent.Err() != nil {
 		return parent.Err()
@@ -152,6 +162,10 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 		watchers.Wait()
 	}()
 	prompt("Press the key you bound to “afk pilot stop” to test it. Press it again to end the session. No key yet? Add this command to your desktop shortcuts first.")
+	armed, err := bootTime()
+	if err != nil {
+		return errUnproven
+	}
 	if !quiet(l) {
 		return errEarly
 	}
@@ -163,7 +177,14 @@ func KeyGuard(parent context.Context, prompt func(string), run func(context.Cont
 				cancel(errLost)
 				return
 			}
+			if n == 0 {
+				err = startedSince(c, armed)
+			}
 			c.Close()
+			if err != nil {
+				cancel(err)
+				return
+			}
 			if n == 0 {
 				close(tested)
 			}
