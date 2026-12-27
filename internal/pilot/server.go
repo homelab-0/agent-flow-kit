@@ -181,7 +181,7 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.key == "" || now.After(s.deadline) || token != "Bearer "+s.key {
 		s.mu.Unlock()
-		problem(w, 403, "Pilot has closed or this link was already used. Run afk pilot again.")
+		problem(w, 403, "Pilot has closed or this link was already used. Run afk pilot --text to open it again, or afk pilot --print for a new link.")
 		return
 	}
 	s.deadline = now.Add(idleLife)

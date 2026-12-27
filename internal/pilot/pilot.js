@@ -41,7 +41,7 @@
   }
   function resetIdle() {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => finish('Session ended. Run afk pilot again to reconnect.'), 30 * 60000);
+    idleTimer = setTimeout(() => finish('Session ended. Run afk pilot --text to reconnect.'), 30 * 60000);
   }
   async function quit() {
     if (!key || ui.quit.disabled) return;
@@ -58,7 +58,7 @@
   }
   window.addEventListener('pagehide', () => {
     if (key) post('close').catch(() => {});
-    finish('Run afk pilot again to reconnect.');
+    finish('Run afk pilot --text to reconnect.');
   });
   ui.quit.disabled = true;
   ui.quit.onclick = quit;
@@ -274,7 +274,7 @@
   };
 
   try {
-    if (!link) return finish('Open the private link from afk pilot to start.');
+    if (!link) return finish('Run afk pilot --text to start, or afk pilot --print for a private link.');
     const welcome = await post('open', {}, link);
     if (!$('ended').hidden) {
       await post('close', {}, welcome.key);
@@ -288,6 +288,6 @@
     timer = setInterval(paint, 100);
     resetIdle();
   } catch {
-    if ($('ended').hidden) finish('Could not open Pilot. Run afk pilot again for a fresh link.');
+    if ($('ended').hidden) finish('Could not open Pilot. Run afk pilot --print for a fresh link.');
   }
 })();

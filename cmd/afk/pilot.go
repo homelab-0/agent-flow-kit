@@ -30,7 +30,12 @@ import (
 
 const pilotHelp = `afk pilot — ask AFK from a desktop companion
 
-  afk pilot            open Pilot in the default browser
+  afk pilot            open the ESC panel on Sway or Hyprland, to search and read
+                       the web by voice. Elsewhere, or without Quickshell or
+                       Chromium, open the text companion
+  afk pilot stop       press the Stop key of the ESC panel. Bind a global desktop
+                       shortcut to this command (Linux)
+  afk pilot --text     open the text companion in the default browser
   afk pilot talk       keep a conversation in this terminal (Linux)
                        type or use /voice, /speak for optional local readback
   afk pilot inspect    list Linux windows and check controls in one (read-only)
@@ -42,15 +47,21 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot voice      transcribe one short recording on this computer's CPU
                        (Linux, whisper.cpp, asks before recording)
   afk pilot voice bench  compare local speech models for voice --auto
-  afk pilot --print    print a private, single-use link instead (valid 2 minutes)
+  afk pilot --print    print a private, single-use link to the text companion
+                       instead (valid 2 minutes)
 
-Choose Float in a browser with Document Picture-in-Picture to keep Pilot
-above other windows. Keep the original tab open. Review the model and
-cost before each send. Local only restricts the model to a local engine.
-One text answer per approval, in an empty folder with tools and MCP off.
-The browser companion has no screen or microphone access. Stop with Quit
-or Ctrl+C. Idle sessions expire after 30 minutes. No afk host or
-web.enabled setting is needed.
+The ESC panel shows its terms and opens no microphone or website before you
+press Start and test your Stop key. Recognition stays on this computer.
+Google gets a search only after you allow its exact words. A session lasts
+up to 30 minutes.
+
+In the text companion, choose Float in a browser with Document
+Picture-in-Picture to keep Pilot above other windows. Keep the original tab
+open. Review the model and cost before each send. Local only restricts the
+model to a local engine. One text answer per approval, in an empty folder
+with tools and MCP off. The browser companion has no screen or microphone
+access. Stop with Quit or Ctrl+C. Idle sessions expire after 30 minutes. No
+afk host or web.enabled setting is needed.
 `
 
 func pilotCmd(args []string, out, errs io.Writer) int {
@@ -90,10 +101,55 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		}
 		return 0
 	}
-	if len(args) > 1 || len(args) == 1 && args[0] != "--print" {
+	return pilotWays{check: checkNativePilot, native: openNativePilot, stop: stopNativePilot, text: pilotText}.open(args, out, errs)
+}
+
+// pilotAbsent says what native Pilot lacks on this computer, or nothing if this is no
+// desktop for it at all. Only this very error, not one around it, lets a bare afk pilot
+// open the text companion instead.
+type pilotAbsent string
+
+func (a pilotAbsent) Error() string { return string(a) }
+
+// pilotWays are the ways to open Pilot. Tests replace them.
+type pilotWays struct {
+	check  func() error // whether native Pilot can open. It starts nothing
+	native func(out, errs io.Writer) int
+	stop   func() error
+	text   func(link bool, out, errs io.Writer) int
+}
+
+func (w pilotWays) open(args []string, out, errs io.Writer) int {
+	mode := strings.Join(args, " ")
+	if len(args) > 1 || len(args) == 1 && !slices.Contains([]string{"stop", "--text", "--print"}, mode) {
 		fmt.Fprint(errs, pilotHelp)
 		return 2
 	}
+	switch mode {
+	case "stop":
+		if err := w.stop(); err != nil {
+			fmt.Fprintln(errs, "afk pilot stop:", err)
+			return 1
+		}
+		return 0
+	case "":
+		err := w.check()
+		if err == nil {
+			return w.native(out, errs) // whatever comes of it, there is no second try
+		}
+		absent, ok := err.(pilotAbsent)
+		if !ok {
+			fmt.Fprintln(errs, "afk pilot:", err, "Or run afk pilot --text for the text companion.")
+			return 1
+		}
+		if absent != "" { // not on out, where a line means that Pilot is open
+			fmt.Fprintf(errs, "afk pilot: %s. Opening the text companion instead.\n", absent)
+		}
+	}
+	return w.text(mode == "--print", out, errs)
+}
+
+func pilotText(link bool, out, errs io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := core.New()
@@ -104,9 +160,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	err := pilot.Serve(ctx, pilotReview(c), func(link string) error {
-		if len(args) == 1 {
-			_, err := fmt.Fprintln(out, link)
+	err := pilot.Serve(ctx, pilotReview(c), func(address string) error {
+		if link {
+			_, err := fmt.Fprintln(out, address)
 			return err
 		}
 		// Each invocation gets its own private redirect, even if afk web is
@@ -116,7 +172,7 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		if err != nil {
 			return err
 		}
-		if err := openBrowser(config.Paths{State: dir}, link); err != nil {
+		if err := openBrowser(config.Paths{State: dir}, address); err != nil {
 			return fmt.Errorf("%w. Run afk pilot --print to open the link yourself", err)
 		}
 		fmt.Fprintln(out, "Pilot opened in your browser. Keep this terminal open or press Ctrl+C to quit.")
@@ -245,6 +301,10 @@ func inspectPilot(ctx context.Context, in io.Reader, out io.Writer, discover fun
 
 const pilotOpenKey = "pilot.open"
 
+// pilotWindow is what the control panel starts. Its question and description are about the
+// text companion in a browser, without a microphone, so it must not open native Pilot.
+func pilotWindow(exe string) *exec.Cmd { return exec.Command(exe, "pilot", "--text") }
+
 // Run separately so leaving the TUI doesn't tear down the user's window.
 // Wait for the opener's acknowledgement instead of claiming success when
 // only the process started.
@@ -253,7 +313,7 @@ func openPilot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(exe, "pilot")
+	cmd := pilotWindow(exe)
 	detach(cmd)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
