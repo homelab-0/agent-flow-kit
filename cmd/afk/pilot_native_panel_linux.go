@@ -40,7 +40,8 @@ type nativePanelOptions struct {
 	//
 	// It can end the grant itself with context.Canceled, to close at once for its own Stop
 	// key or a failure. What it returns says which: context.Canceled, alone or joined, is
-	// for the key.
+	// for the key. After browser.ErrLeftover, however it is wrapped, the panel starts no
+	// other session.
 	run func(ctx context.Context, in voice.Input, c nativeControls) error
 }
 
@@ -89,6 +90,11 @@ func (e nativeShown) Unwrap() error { return e.err }
 // nativeKnown are the errors whose own text says enough and quotes nothing.
 var nativeKnown = []error{errNativeMicChanged, errNativeMicEnded, errOtherGrant, browser.ErrLeftover,
 	browser.ErrClosed, browser.ErrNoChromium, browser.ErrHidden}
+
+// nativeLeft is shown for good after browser.ErrLeftover, before anything else. What failed
+// besides can say to press Start, which is then only right in a new panel.
+const nativeLeft = "The microphone is closed, but this Pilot browser may have left a process or browsing data behind. " +
+	"Start and Retry are off in this panel. Quit Pilot and check that its browser is gone. Then open Pilot again and press Start there."
 
 // nativeTexts says what went wrong, in words for the person. It leaves out over, which is
 // already known, and the plain end of a context.
@@ -177,7 +183,8 @@ type nativePanel struct {
 	consent *nativeConsent
 	current *nativePanelSession // from Start until everything it did has returned
 	// How the last session or Start ended, and what failed. They stay until the next
-	// Start, whose number shows that the panel had them on screen.
+	// Start, whose number shows that the panel had them on screen. After
+	// browser.ErrLeftover there is none.
 	reason string
 	failed error
 }
@@ -216,7 +223,8 @@ type nativePanelSession struct {
 //
 // It returns an error if the panel is lost. It also returns what a session failed with,
 // including its cleanup, unless the person has pressed Start again since it was shown.
-// Its text is fit to print, and errors.Is finds the original.
+// They can't after browser.ErrLeftover, so that is always returned. Its text is fit to
+// print, and errors.Is finds the original.
 func runNativePanel(parent context.Context, opts nativePanelOptions) error {
 	if strings.TrimSpace(opts.scope) == "" || opts.panel == nil || opts.input == nil || opts.run == nil {
 		return errors.New("the Pilot panel needs terms, a window, an input and a session")
@@ -336,7 +344,8 @@ func (p *nativePanel) look() {
 	p.change(func() { p.consent.offer(p.opts.scope, in, nativeLines(p.reason, problem)) })
 }
 
-// live runs the session and looks for a microphone again once all of it has returned.
+// live runs the session and looks for a microphone again once all of it has returned,
+// unless the browser may have left something behind.
 func (s *nativePanelSession) live() {
 	p := s.panel
 	err := p.opts.run(s.ctx, s.input, s.controls())
@@ -354,6 +363,7 @@ func (s *nativePanelSession) live() {
 		}
 	})
 	s.work.Wait()
+	left := errors.Is(err, browser.ErrLeftover)
 	p.change(func() {
 		texts := nativeTexts(err, over)
 		if len(texts) > 0 {
@@ -364,11 +374,19 @@ func (s *nativePanelSession) live() {
 				s.why = "Stopped."
 			}
 		}
-		p.reason = nativeLines(s.why, nativeLines(texts...), "Mic off.")
 		p.current = nil
+		if left {
+			said := nativeSentence(browser.ErrLeftover) // so does nativeLeft
+			texts = slices.DeleteFunc(texts, func(text string) bool { return text == said })
+			p.consent.retire(s.nativeSession, nativeLines(nativeLeft, s.why, nativeLines(texts...), "Mic off."))
+			return
+		}
+		p.reason = nativeLines(s.why, nativeLines(texts...), "Mic off.")
 		p.consent.finish(s.nativeSession, nativeLines(p.reason, "Looking for a microphone."))
 	})
-	p.look()
+	if !left {
+		p.look()
+	}
 }
 
 // settle ends the session if its permission has, and updates what is shown of it.

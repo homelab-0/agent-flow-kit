@@ -63,7 +63,8 @@ const (
 )
 
 // failed expects err to be or join exactly want, of all that a session can end with, and the
-// panel to offer the next Start with exactly why. Then that Start works.
+// panel to offer the next Start with exactly why. Then that Start works. After a leftover the
+// panel says exactly why too, but there is no next Start.
 func (s *sessionRig) failed(parts nativeParts, err error, why string, want ...error) {
 	s.t.Helper()
 	for _, e := range append([]error{context.Canceled, context.DeadlineExceeded, errKeyLost, errGrantSlept, errOtherGrant,
@@ -73,11 +74,19 @@ func (s *sessionRig) failed(parts nativeParts, err error, why string, want ...er
 			s.t.Errorf("returned %v, and whether that is %q is wrong", err, e)
 		}
 	}
-	s.settled(why)
+	left := slices.Contains(want, browser.ErrLeftover)
+	if left {
+		s.retired(why + "\nMic off.")
+	} else {
+		s.settled(why)
+	}
 	for _, v := range s.seen {
 		if strings.Contains(fmt.Sprint(err, v), "secret") {
 			s.t.Errorf("returned %v and showed %+v", err, v)
 		}
+	}
+	if left {
+		return
 	}
 	s.parts, s.left = parts, nil
 	s.listening()
@@ -126,12 +135,14 @@ func TestPilotNativeSessionFailures(t *testing.T) {
 			}
 		}, []error{browser.ErrNoChromium}, "guard, speech, speech closed", "Install Chromium to use the Pilot browser."},
 		"browser": {func(s *sessionRig, now func()) {
+			s.parts.browser = func(context.Context) (nativeBrowser, func() error, error) { now(); return nil, nil, secret }
+		}, []error{secret}, "guard, speech, speech closed", sessionNoBrowser},
+		"browser, leftover": {func(s *sessionRig, now func()) {
 			s.parts.browser = func(context.Context) (nativeBrowser, func() error, error) {
 				now()
 				return nil, nil, fmt.Errorf("%w: %w", secret, browser.ErrLeftover)
 			}
-		}, []error{secret, browser.ErrLeftover}, "guard, speech, speech closed",
-			sessionNoBrowser + "\nThe Pilot browser may have left a process or browsing data behind."},
+		}, []error{secret, browser.ErrLeftover}, "guard, speech, speech closed", sessionNoBrowser},
 		"cleanup": {func(s *sessionRig, now func()) {
 			s.parts.browser = func(ctx context.Context) (nativeBrowser, func() error, error) {
 				b, _, err := s.browser(ctx)

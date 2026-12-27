@@ -726,15 +726,21 @@ func TestPilotNativePanelMicChangeReason(t *testing.T) {
 	})
 }
 
-// Everything at once, in real time. At most one session runs, and all of them return.
+// Everything at once, in real time. At most one session runs, and all of them return. After
+// enough of them the first real leftover is the end of it, although Start is still pressed.
 func TestPilotNativePanelRace(t *testing.T) {
+	const enough = 60
 	var running, sessions atomic.Int32
+	var left atomic.Bool
 	var stray sync.WaitGroup // calls that go on after their session
 	run := func(ctx context.Context, in voice.Input, c nativeControls) error {
 		if running.Add(1) != 1 {
 			t.Error("two sessions at once")
 		}
 		defer running.Add(-1)
+		if left.Load() {
+			t.Error("a session after the leftover")
+		}
 		n := sessions.Add(1)
 		var busy sync.Mutex // as in live.Session
 		c.Bind(func() { busy.Lock(); defer busy.Unlock(); c.Publish(live.Status{State: "Interrupted"}) },
@@ -756,20 +762,27 @@ func TestPilotNativePanelRace(t *testing.T) {
 				}
 			})
 		}
-		if n%2 == 0 {
+		if n%2 == 0 && n >= enough {
+			left.Store(true)
 			return errors.Join(context.Canceled, browser.ErrLeftover)
+		}
+		if n%2 == 0 {
+			return errors.Join(context.Canceled, browser.ErrClosed)
 		}
 		<-ctx.Done()
 		return turn.Check(ctx)
 	}
-	const enough = 60
 	window := func(ctx context.Context, views <-chan companion.View, action func(string)) error {
-		limit := time.After(30 * time.Second)
+		limit, last := time.After(30*time.Second), 0
 		for i := 0; ; i++ {
 			select {
 			case v := <-views:
+				last = max(last, v.ConsentID, v.ApprovalID)
 				switch {
-				case v.ConsentID != 0 && sessions.Load() >= enough:
+				case v.State == "Unavailable":
+					for id := range last + 20 { // some numbers were never on screen
+						action("start " + strconv.Itoa(id))
+					}
 					action("quit")
 				case v.ConsentID != 0:
 					go action("start " + strconv.Itoa(v.ConsentID))
@@ -788,7 +801,7 @@ func TestPilotNativePanelRace(t *testing.T) {
 	}
 	err := runNativePanel(t.Context(), nativePanelOptions{scope: consentTerms, panel: window, run: run,
 		input: func(context.Context) (voice.Input, error) { return headset, nil }})
-	if err != nil && (!errors.Is(err, browser.ErrLeftover) || strings.Contains(err.Error(), "stuck")) || running.Load() != 0 {
+	if !errors.Is(err, browser.ErrLeftover) || strings.Contains(err.Error(), "stuck") || running.Load() != 0 {
 		t.Errorf("returned %v with %d sessions", err, running.Load())
 	}
 	stray.Wait()

@@ -111,10 +111,7 @@ func TestPilotNativeReasonsWithLeftover(t *testing.T) {
 					t.Errorf("returned %v", err)
 				}
 				s.did(does)
-				left := "\n" + nativeSentence(browser.ErrLeftover)
-				if v := s.shows("Ready"); v.Detail != over+tc.text+left+"\nMic off." {
-					t.Errorf("shows %q", v.Detail)
-				}
+				s.retired(over + tc.text + "\nMic off.")
 			})
 		})
 	}
