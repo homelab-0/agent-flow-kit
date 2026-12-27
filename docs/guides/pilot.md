@@ -1,16 +1,145 @@
 # AFK Pilot
 
-Use Pilot to rewrite a paragraph, explain an error or summarize notes while you work in another app. Each request gets one text answer. You choose the text to share and see who would answer before you send it.
+Use Pilot’s text companion to rewrite a paragraph, explain an error or summarize notes while you work in another app. Each request gets one text answer. You choose the text to share and see who would answer before you send it.
+
+| Command | What opens |
+| --- | --- |
+| `afk pilot --text` | the text companion in your default browser |
+| `afk pilot --print` | nothing. It prints a private link to the text companion, which works once within two minutes |
+| `afk pilot` | the [voice panel](#search-by-voice-on-sway-or-hyprland) on Sway or Hyprland if Quickshell and a supported Chromium or Chrome are installed. Elsewhere, the text companion |
+| `afk pilot talk` | a [conversation in your terminal](#talk-in-a-linux-terminal) on Linux |
+
+**Open AFK Pilot** in `afk status` always opens the text companion. If you prefer typing, use `afk pilot --text` every time and skip the voice setup.
 
 ## Try it
 
-1. Run `afk pilot` and keep the terminal open. You can also open **Config → Web UI → Open AFK Pilot** in `afk status`. A launch from the control panel runs independently of the terminal.
+1. Run `afk pilot --text` and keep the terminal open. You can also open **Config → Web UI → Open AFK Pilot** in `afk status`. A launch from the control panel runs independently of the terminal.
 2. Choose **Float** to keep Pilot above other windows. The button appears in browsers with [Document Picture-in-Picture](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API). Leave the original tab open. On tiling desktops, placement depends on your compositor’s picture-in-picture rules. Closing the floating window returns your work to that tab. The tab works on its own too.
 3. Paste a short error message and choose **Explain**, or type your own question. Enter reviews the route. Shift+Enter adds a line. Use up to 16 KiB of text.
 4. Check the message, destination, model and cost. **Edit** takes you back. **Try local** reviews a new route. **Send once** starts the approved task. A review expires after five minutes.
 5. **Copy** a useful answer. **New request** starts fresh. **Edit request** reuses your original text without including the answer.
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
+
+## Search by voice on Sway or Hyprland
+
+Bare `afk pilot` can open the ESC voice panel. It listens through one microphone, searches Google in its own Chromium window, opens a result you name and quotes short passages from it. It understands a small set of English requests. No AI chat provider is connected to the panel, so it uses no plan quota and can't answer general questions. Use the text companion or [`afk pilot talk`](#talk-in-a-linux-terminal) for those.
+
+### What the panel needs
+
+- **Sway or Hyprland** on Wayland, with **Quickshell** on your `PATH`.
+- **Linux 6.5 or later**, normally. The Stop key test needs the `SO_PEERPIDFD` socket option, added in that version, to check the process that sends the press. `afk pilot --text` is available without it.
+- **Chromium or Google Chrome** from a system package. Pilot doesn't use Snap or Flatpak versions. It opens a sandboxed window with a new temporary profile. Your everyday browser profile, sign-ins and extensions stay out of it.
+- **PipeWire** with `pw-dump`, a `pw-record` that supports `--raw`, and a default microphone.
+- **whisper.cpp** with `whisper-cli` on your `PATH` and an English model. See [speech for the voice panel](pilot-voice.md#speech-for-the-voice-panel).
+- **`espeak-ng`** is optional. If it is on your `PATH`, Pilot reads replies aloud. The panel has no switch for this. Without `espeak-ng`, replies appear as text only.
+
+AFK installs none of these and edits no desktop, sound or browser settings files. While it runs, it asks your compositor for a temporary rule that keeps the Pilot browser from taking keyboard focus.
+
+If Quickshell, a usable browser or a supported desktop is missing, bare `afk pilot` opens the text companion. If the desktop settings contradict each other, Pilot stops and explains what to check. A missing microphone or speech model is reported in the panel.
+
+### Set up your Stop key
+
+The panel needs a global shortcut that you create yourself. It runs `afk pilot stop` and ends the session from any app.
+
+1. Run `command -v afk` to find the installed program. Use that full path in the shortcut, because your desktop may have a different `PATH` from your terminal.
+2. Pick a key combination you don't use yet and add it to your own desktop configuration. Keep your other shortcuts as they are. Replace `/path/to/afk` in these examples. If your desktop version uses another format, follow its own guide.
+
+   ```text
+   # Sway
+   bindsym Mod4+Shift+Escape exec /path/to/afk pilot stop
+
+   # Hyprland
+   bind = SUPER SHIFT, Escape, exec, /path/to/afk pilot stop
+   ```
+
+3. Reload your desktop configuration. Make sure you have no Pilot voice session running anywhere, including in another terminal, because this command can end it. Then run `/path/to/afk pilot stop` once. A message that no session is waiting means the path works.
+
+The panel tests the key itself at the start of every session. [`afk pilot stop-test`](#test-a-global-stop-shortcut) checks a different shortcut that your desktop portal provides. Passing that test says nothing about this key.
+
+### Start a session
+
+Use a headset if you can. Speakers can feed Pilot's own replies back into the microphone. Pilot tries to ignore that echo and may ask you to repeat something you did say.
+
+1. Run `afk pilot` in a terminal and keep it open. The panel appears at the bottom right. Use the pointer for its buttons, since it never takes keyboard focus.
+2. Read the terms and the microphone name. **Start** accepts them for one session of up to 30 minutes. That covers listening, local speech recognition, spoken replies, the Pilot browser and the pages you ask for. Each search still needs its own approval.
+3. Pilot asks to test your Stop key. Choose **Allow once** first, then tap the key once within 90 seconds. This approval covers only the key test and allows no search. Holding the key down can repeat the command and end the session. Pilot doesn't listen or go online until the key works.
+4. Wait for **Listening** and keep the Pilot browser window visible. There is no wake word. Pilot tries to understand everything the microphone hears, including other people. Saying "Hey ESC" first is optional.
+
+| You can say | Pilot does |
+| --- | --- |
+| "Search for desk lamps" | asks you to approve those words, then searches Google |
+| "Actually, focus on wireless ones" | asks you to approve a refined version of the last search |
+| "Open Google" | opens the Google home page |
+| "Open the second result" | opens that result. You can ask for the first to the fifth. Marked ads and duplicate links don’t count |
+| "Scroll down" or "Scroll up" | scrolls the results or the open page |
+| "Summarize this page" | quotes a short passage |
+| "How much does it cost?" or "How long does the battery last?" | quotes a price or battery life if it finds one |
+| "Stop" | cancels the current request |
+
+### Approve each search
+
+The panel shows the exact words it would send to Google, with **Allow once** and **Decline**. Read them every time. Speech recognition can mishear a name or number, and it can pick up words meant for someone else. An approval works for one search, even if you repeat the same words. A spoken "yes" never approves anything. Talking while the question is open usually withdraws it.
+
+Opening Google, opening a result, scrolling and reading have no second question. Your spoken request is enough. Look at the result's title and site in the Pilot browser before you ask Pilot to open it.
+
+### Stop, mute or end
+
+| Control | Effect | Afterward |
+| --- | --- | --- |
+| Say "Stop" | cancels the current request once Pilot has recognized the word | the session and microphone stay on |
+| **Stop** in the panel | cancels the current request without waiting for speech recognition | the session and microphone stay on |
+| **Mute** | closes the microphone. If it cuts off something you are saying, Pilot also stops the pending work. In a quiet moment, work already started can continue | **Unmute** opens the microphone again |
+| **End** | ends the session and closes the microphone and Pilot browser | the panel stays open |
+| Your global Stop key | ends the session from any app | the panel stays open |
+| **×** or Ctrl+C in the terminal | ends the session and quits Pilot | start again with `afk pilot` |
+
+End the session before you lock the screen or step away. Check **Mic on**, **Muted** or **Mic off** in the panel to see what the microphone is doing. The level bar shows sound arriving. Mute affects Pilot's recording only. Pilot doesn't change your system volume, your microphone settings or the sound of other apps.
+
+No Stop can recall a search or page request that has already been sent. After a Stop, Pilot forgets the last search and may skip the next thing you say. Repeat the whole request if that happens.
+
+### Try a supervised session
+
+Stay at the computer for the whole test and use topics you don't mind sharing with Google. If you need to lock the screen or step away, end the session first. Search results and websites change, so yours will differ. You can decline, stop or end at any step.
+
+Never click through a consent page or sign in during this test. If a page asks for either, choose **End** and try again another time.
+
+First [start a session](#start-a-session), pass the Stop key test and wait for **Listening**. The **Allow once** you chose for the key test approved no search. The five turns below include two Google searches, and each one asks you separately.
+
+1. Say "Hey ESC, open Google and search for the best mechanical keyboards." The question should show exactly "the best mechanical keyboards". Choose **Allow once** if it does or **Decline** if it doesn't. Wait for the results. If Pilot mishears the greeting and no question appears, wait until the panel shows **Listening** again. Then try once without "Hey ESC".
+2. Say "Actually, focus on wireless ones." A new question should show exactly "the best wireless mechanical keyboards". Choose **Allow once** only if it does. Wait for the revised results.
+3. Look at the revised Google page in the Pilot browser. The panel reports only how many results Pilot found. Pilot skips marked ads and duplicate links, so its numbering can differ from the page. If the second web result is unclear or you don't want to visit its site, choose **End** and finish here. Otherwise, note its title and site, then say "Open the second result." It opens on your voice alone, with no new question. Compare the title and site that open with the result you meant. If they don't match, choose **End**.
+4. Say "Can you summarize this for me?" Compare the short quotation with the page.
+5. Say "Stop." If Pilot reads replies aloud, say it while the quotation is being read and check whether the voice stops. Pilot can miss a spoken Stop. Use **Stop** in the panel if it does.
+
+Stopping a task leaves the microphone on. Now press your global Stop key to end the session. Check that the panel shows **Mic off** and that the Pilot browser has closed. **End** in the panel also ends a session, but using it here wouldn't check your key. Choose **×** to quit.
+
+If a search was wrong or declined, don't go on to the next turn. The earlier results may still be open, and "the second result" could mean that list. For turn 1, say the whole sentence again. For turn 2, say "Search for the best wireless mechanical keyboards." Check the new question before you allow it.
+
+Page answers are short quotations. They can leave out conditions, corrections or other context, and Pilot may find nothing to quote. Read the page itself before you rely on an answer.
+
+### If Pilot refuses or stops
+
+| What happens | What to do |
+| --- | --- |
+| **Start** is off | Read the note above the buttons. All the terms must be visible at the same time, so scrolling to the bottom isn't enough if they don't fit. Make more space with a larger screen or a lower display scale |
+| **Retry** appears | Connect or choose a default microphone, then press it. Retry only looks for a microphone |
+| The Stop key test fails | Check the shortcut and press **Start** again. Choose **Allow once**, then tap the key once within 90 seconds. Pressing it earlier ends the setup |
+| You declined a search or it was misheard | Say the complete search again. Pilot sent nothing for the declined one |
+| Pilot says it may have heard its own voice | Repeat your request. A headset helps |
+| The page needs you | Pilot never answers consent, sign-in or challenge pages, and they may not work in its window. Ask for the search again later or choose **End** |
+| The browser window isn't visible | Bring it into view and ask again |
+| Pilot couldn't verify a result | Check the browser before you repeat the request, because the first attempt may have reached the site |
+| The microphone changed or the computer slept | The session ends. Check the microphone name and press **Start** again |
+| Pilot warns that its browser or profile may remain | Quit the panel with **×** and check the Pilot browser before you run `afk pilot` again. The panel refuses to start another session after this warning |
+| You would rather type | Quit and run `afk pilot --text` |
+
+### What the voice panel shares
+
+- **Audio.** Local programs record and transcribe your speech. AFK uploads no audio and saves no recording or transcript. PipeWire decides where sound comes from and goes, so check any virtual or network devices you use. People nearby can hear spoken replies. The [local speech limits](pilot-voice.md#privacy-and-limits) apply here too.
+- **Search words.** Google gets the words after you choose **Allow once**. Once they are in the search field, nothing can take them back.
+- **Websites.** Google, the sites you open and other services those pages load receive ordinary web traffic, including your network address. They can keep logs. Closing Pilot doesn't erase those.
+- **Accounts.** The Pilot browser starts signed out, and Pilot doesn't sign in or browse your personal accounts. Don't sign in there yourself. The window is muted and refuses downloads and permission requests. Pilot tries to remove its temporary profile when the session ends and warns you if its browser or browsing data may remain.
 
 ## Talk in a Linux terminal
 
@@ -30,7 +159,7 @@ Pilot keeps at most four complete exchanges and 8 KiB of quoted history in memor
 - Pilot may begin one transcription after 300 ms of digital silence. It checks the recording again after the microphone closes. Later nonzero samples cause a full transcription. A noisy microphone can prevent this optimization.
 - Type `/speak` to approve a trusted `espeak-ng` on your PATH. Future completed answers up to 4 KiB are read through your configured audio system, with an eight-minute limit. Press Enter to interrupt playback. Wait for **You** before typing your next question because input during playback is discarded. Type `/speak` again to turn it off. Anyone nearby may hear replies. Text streams independently of readback.
 
-Microphone and readback both start off. There is no continuous listening. Only enable speech with trusted local helpers and audio settings. AFK does not sandbox those programs or download voices or models.
+In `afk pilot talk`, microphone and readback both start off and there is no continuous listening. Only enable speech with trusted local helpers and audio settings. AFK does not sandbox those programs or download voices or models.
 
 ## Speak a note on Linux
 
@@ -90,10 +219,11 @@ Run `afk pilot stop-test` on Linux or use **Config → Web UI → Test Pilot Sto
 2. If your desktop prompts you, choose an unused shortcut for **Stop AFK Pilot**. Wait for the terminal to say which shortcut to press. If the desktop supplies no key description, use the binding you assigned. Switch to another app and press that shortcut. Pilot receives a shortcut event and does not record your keystrokes.
 3. Look for **Stop received**. The test ends after one activation. Ctrl+C cancels and the test times out after 90 seconds, including setup. No active shortcut remains in Pilot. A successful test applies only to that session and grants no control permissions.
 
-This needs a running Linux desktop portal supporting GlobalShortcuts. Some compositors require a manual shortcut assignment. If no shortcut is available, the binding changes, or the portal disconnects, the test cannot verify Stop. AFK never edits your compositor settings. Ordinary launches and `pilot inspect` never request a shortcut.
+This needs a running Linux desktop portal supporting GlobalShortcuts. Some compositors require a manual shortcut assignment. If no shortcut is available, the binding changes, or the portal disconnects, the test cannot verify Stop. AFK never edits your compositor settings. Opening Pilot and running `pilot inspect` never request a shortcut from the desktop. The voice panel uses a [key you set up yourself](#set-up-your-stop-key) that runs `afk pilot stop`. This test doesn’t check that key.
 
 ## What can leave this machine?
 
+- The voice panel has its own [list of what it shares](#what-the-voice-panel-shares). The points below cover the text modes.
 - The browser companion takes typed or pasted text. It cannot see the active app, capture the screen, read the clipboard on its own, record audio, edit files or click for you. A new tab starts with an empty draft.
 - Review uses AFK's normal model, account and availability checks. It sends no task to a model. A plan route consumes subscription allowance when you send. A free remote route still shares text with its provider. A gateway sees text sent through it. Pilot refuses routes marked metered, extra usage or unknown cost, even when metered routing is enabled elsewhere.
 - Pilot requires an identifiable local engine. A loopback address alone cannot establish that inference stays on this computer. For Ollama, Pilot checks the selected tag again just before starting the CLI. A missing response, remote model or loss of tool support stops the send. This relies on a trusted daemon and a stable tag after that last check. See [local models](local-models.md).
@@ -104,7 +234,7 @@ This needs a running Linux desktop portal supporting GlobalShortcuts. Some compo
 
 ## Connection and troubleshooting
 
-Pilot ships inside the AFK binary. It starts a temporary local listener only when opened, independent of `afk host` and `web.enabled`. Its page has no access to the host settings or queue. The launch link works once for two minutes. Keep it private. The session expires after 30 minutes without a request. If Pilot cannot confirm a shutdown, use Quit again or stop the launching process. Reviews time out after one minute and runs after ten.
+This section covers the text companion. It ships inside the AFK binary and starts a temporary local listener only when opened, independent of `afk host` and `web.enabled`. Its page has no access to the host settings or queue. The launch link works once for two minutes. Keep it private. The session expires after 30 minutes without a request. If Pilot cannot confirm a shutdown, use Quit again or stop the launching process. Reviews time out after one minute and runs after ten.
 
 - If the browser doesn't open, run `afk pilot --print` and paste the private link into a browser on this computer. Use the same option to choose a different browser for Float.
 - If a route is unavailable, check `afk harness` and `afk local engines`. Local only never falls back to a plan. Check the model before approving a new route.

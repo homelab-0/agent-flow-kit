@@ -39,7 +39,9 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 - **Your CLIs, your logins.** AFK routes to whatever you have installed and signed in, and never hands a plan login to a gateway: gateway routes run with a separate config and the gateway's own key.
 - **One binary.** AFK is a single static Go binary with no runtime dependencies.
 
-**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot`, paste a question and review the destination and cost before sending. AFK checks CLI sign-ins in parallel and rechecks the route when you send. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
+**[AFK Pilot](docs/guides/pilot.md)** brings a text companion to your desktop. Run `afk pilot --text`, paste a question and review the destination and cost before sending. AFK checks CLI sign-ins in parallel and rechecks the route when you send. **Stop** cancels an in-progress review, even if the reply is already on its way. Choose **Float** in a supported browser to keep the panel above your work or use the tab. Pilot ships inside AFK and opens only on request.
+
+**[Search by voice with Pilot](docs/guides/pilot.md#search-by-voice-on-sway-or-hyprland)** uses a small desktop panel. Bare `afk pilot` can open it on Sway or Hyprland when Quickshell and a supported Chromium or Chrome are installed. Speech is recognized on your computer. You approve the exact words of each search before Google gets them, and page answers are short quotations. You set up a global Stop key first. The guide covers [setup](docs/guides/pilot.md#what-the-panel-needs), [limits](docs/guides/pilot.md#what-the-voice-panel-shares) and a [supervised first session](docs/guides/pilot.md#try-a-supervised-session).
 
 On Linux, [`afk pilot voice`](docs/guides/pilot-voice.md) transcribes up to 30 seconds on your CPU with whisper.cpp and a local speech model. Compare models on your own labeled clips with `afk pilot voice bench`, then use `afk pilot voice --auto` to favor accuracy before speed. Recording requires PipeWire and a fresh code. Review the text yourself and copy only what you want to use. Voice uses no plan quota.
 
@@ -281,7 +283,12 @@ afk pilot inspect                      inspect one Linux window locally, read-on
 afk pilot stop-test                    test a global Stop shortcut on Linux, with confirmation
 afk pilot writer                       insert and preview exact text without a model (Linux Wayland)
 afk pilot writer --compose             review one AFK draft request (auto) or choose a local Ollama tag
-afk pilot [--print]                    open a desktop text companion, or print its one-time local link
+afk pilot                              open the voice panel on Sway or Hyprland, or the text companion elsewhere
+afk pilot --text                       open the text companion in your browser
+afk pilot --print                      print the text companion's one-time local link
+afk pilot stop                         end a voice panel session, for a global shortcut you set up (Linux)
+afk pilot talk                         keep a conversation in the terminal, with optional local speech (Linux)
+afk pilot voice [bench|scores]         transcribe a short recording, or compare local speech models (Linux)
 afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API, sign-ins from another machine
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
@@ -554,7 +561,7 @@ docs/               reference docs
 
 On Linux, [`afk pilot inspect`](docs/guides/pilot.md#inspect-a-linux-window) lists accessible windows and counts supported controls in one window you choose. [`afk pilot stop-test`](docs/guides/pilot.md#test-a-global-stop-shortcut) asks before testing a shortcut in a temporary desktop session. Neither command calls a model or controls your apps.
 
-Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) has a dedicated Writer adapter and a separate [GTK lab](docs/development.md#try-the-local-planner). The browser panel cannot control your apps.
+Pilot's [desktop controller](docs/development.md#pilot-desktop-controller) has a dedicated Writer adapter and a separate [GTK lab](docs/development.md#try-the-local-planner). Neither the text companion nor the voice panel can control your apps.
 
 ```sh
 go vet ./...

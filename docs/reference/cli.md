@@ -59,7 +59,15 @@ afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
 afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in the background: runs, usage readings, the local API
-afk pilot [--print]               open Pilot or print a private single-use link
+afk pilot                          open the voice panel on Sway or Hyprland, or the text companion elsewhere
+afk pilot --text                   open the text companion in the default browser
+afk pilot --print                  print a private, single-use link to the text companion
+afk pilot stop                     end a voice panel session, for a global shortcut you set up (Linux)
+afk pilot talk                     keep a conversation in this terminal (Linux)
+afk pilot voice [bench|scores]     transcribe one short recording, or compare local speech models (Linux)
+afk pilot inspect                  list windows and count controls in one, read-only (Linux)
+afk pilot stop-test                test a desktop portal shortcut, with confirmation (Linux)
+afk pilot writer [--compose]       insert reviewed text in a temporary Writer window (Linux Wayland)
 afk web open [--print]             sign this computer's browser in to the web UI and open it
 afk web status [--json] | signout  is the web UI on, and where; sign every browser out
 afk worktrees [--json]             runs whose changes wait in a worktree
@@ -266,7 +274,20 @@ Nothing changes when it isn't running: `afk bg` and `afk queue` start their own 
 
 ## `afk pilot`
 
-Open the [Pilot companion](../guides/pilot.md) in a browser on this computer, or use `afk pilot --print` to get the two-minute launch link. The terminal stays open until you quit or the session expires. Each request requires an explicit review and a separate send.
+Open [Pilot](../guides/pilot.md) on this computer. Bare `afk pilot` opens the [voice panel](../guides/pilot.md#search-by-voice-on-sway-or-hyprland) on Sway or Hyprland when Quickshell and a supported Chromium or Chrome are installed. Elsewhere it opens the text companion. **Open AFK Pilot** in `afk status` always opens the text companion.
+
+| Command | |
+| --- | --- |
+| `afk pilot --text` | opens the text companion in the default browser. The terminal stays open until you quit or the session expires. Each request requires an explicit review and a separate send |
+| `afk pilot --print` | prints the text companion's launch link and opens nothing. The link works once within two minutes |
+| `afk pilot stop` | passes the key test of a voice panel session that is starting, or ends one that is running. Bind a [global shortcut](../guides/pilot.md#set-up-your-stop-key) to it. With no session waiting, it says so and exits with status 1 |
+| `afk pilot talk` | starts a [terminal conversation](../guides/pilot.md#talk-in-a-linux-terminal). `--help` lists speech options |
+| `afk pilot voice` | [transcribes](../guides/pilot-voice.md) one short recording or a file. `bench` compares local models and `scores` shows the results |
+| `afk pilot inspect` | [counts supported controls](../guides/pilot.md#inspect-a-linux-window) in one window you choose, read-only |
+| `afk pilot stop-test` | tests a [desktop portal shortcut](../guides/pilot.md#test-a-global-stop-shortcut). It doesn't test the key for `afk pilot stop` |
+| `afk pilot writer [--compose]` | inserts text you approve in a [temporary Writer window](../guides/pilot.md#try-writer-on-linux) |
+
+`stop`, `talk`, `voice`, `inspect`, `stop-test` and `writer` need Linux. An unknown option exits with status 2.
 
 ## `afk web`
 

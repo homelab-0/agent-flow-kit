@@ -2,7 +2,7 @@
 
 `afk pilot voice` turns one short recording into text on your own computer. It runs on Linux, in a terminal, on the CPU. You get a transcript to read and copy. AFK never sends it, runs it or treats it as an approval.
 
-For a back-and-forth conversation, use [`afk pilot talk`](pilot.md#talk-in-a-linux-terminal) and type `/voice`. You can approve sending the transcript with recent context after you review the text and destination. Typing works without speech software in both `afk pilot talk` and the browser companion.
+To search the web by voice, see the [voice panel](pilot.md#search-by-voice-on-sway-or-hyprland) and its [speech setup](#speech-for-the-voice-panel). For a back-and-forth conversation, use [`afk pilot talk`](pilot.md#talk-in-a-linux-terminal) and type `/voice`. You can approve sending the transcript with recent context after you review the text and destination. Typing works without speech software in both `afk pilot talk` and the text companion, `afk pilot --text`.
 
 ## What you need
 
@@ -47,6 +47,17 @@ Or start **Transcribe speech** in the status panel and enter `bench`, `scores` o
 **What is kept.** A complete run replaces the language's scores in `voice/<language>.json` under the AFK state directory. Keep this local state private and trusted. AFK checks the format and a checksum for accidental changes. Anyone who can rewrite the file can also update its checksum. It saves aggregate counts, timings, model paths and file identity metadata. Audio, references, sample filenames and transcripts are omitted. A completed run with no qualifying models replaces old results and reports failure. A failed helper or incomplete run leaves previous scores intact. Calibration has its own 15-minute deadline after setup.
 
 **When to rerun.** Scores expire after 30 days. At launch AFK skips missing or changed files using the pinned helper and model's inode, size and timestamps. Rerun after hardware changes or moving models. If nothing qualifies, AFK stops. To override the choice use `--model FILE`. Recording or file transcription runs just the selected model. Calibration and viewing scores never start the recorder.
+
+## Speech for the voice panel
+
+The [voice panel](pilot.md#search-by-voice-on-sway-or-hyprland) uses the same `whisper-cli`, `pw-record` and `pw-dump` programs. It listens continuously during a session you start, in English only, and has no model or `--whisper` option. `whisper-cli` must be on your `PATH`. The panel looks for a model in this order.
+
+1. **Your measured choice.** The best eligible English model from your last `afk pilot voice bench`, wherever that file is stored. Its scores must be less than 30 days old, and the model and `whisper-cli` must be unchanged. The panel labels it **Measured**.
+2. **An installed model.** `ggml-tiny.en-q5_1.bin`, then `ggml-base.en-q5_1.bin`, in `~/.local/share/afk/voice`. If you set `XDG_DATA_HOME`, the folder is `$XDG_DATA_HOME/afk/voice`. The panel labels it **Unmeasured**. It skips a file that appears to match a model that failed your benchmark.
+
+To reuse a model you already have and trust, put a copy under one of those names in that folder. No benchmark is needed, and nobody has checked how well it hears you. Running `afk pilot voice bench` is a separate step that you start yourself. It tests models on your own labeled clips and saves the scores. The panel never runs a benchmark or downloads a model. If it finds no usable model, it tells you and the session ends.
+
+The panel offers your default microphone and shows its name before you choose **Start**. To use another one, change the default in your sound settings while no session is running and check the name again. Pilot checks the default each time it opens the microphone, including after **Unmute**, and ends the session if it has changed.
 
 ## Record
 
@@ -115,6 +126,6 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 | `the recorder delivered no audio` | Check the default microphone in your sound settings |
 | `no speech recognized` | Check that the microphone isn't muted, then speak closer to it |
 
-If your desktop already has dictation that types into text fields, you can use it in the Pilot browser panel. It is separate software. AFK doesn't start, configure or check it.
+If your desktop already has dictation that types into text fields, you can use it in the text companion. It is separate software. AFK doesn't start, configure or check it.
 
-[AFK Pilot](pilot.md) covers the text companion.
+[AFK Pilot](pilot.md) covers the text companion and the voice panel.
