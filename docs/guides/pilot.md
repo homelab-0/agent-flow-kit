@@ -7,6 +7,7 @@ Use Pilot’s text companion to rewrite a paragraph, explain an error or summari
 | `afk pilot --text` | the text companion in your default browser |
 | `afk pilot --print` | nothing. It prints a private link to the text companion, which works once within two minutes |
 | `afk pilot` | the [voice panel](#search-by-voice-on-sway-or-hyprland) on Sway or Hyprland if Quickshell and a supported Chromium or Chrome are installed. Elsewhere, the text companion |
+| `afk pilot drive` | a session in your terminal that [does a goal on your desktop](#let-it-work-on-your-desktop) (Linux, Wayland) |
 | `afk pilot talk` | a [conversation in your terminal](#talk-in-a-linux-terminal) on Linux |
 
 **Open AFK Pilot** in `afk status` always opens the text companion. If you prefer typing, use `afk pilot --text` every time and skip the voice setup.
@@ -20,6 +21,44 @@ Use Pilot’s text companion to rewrite a paragraph, explain an error or summari
 5. **Copy** a useful answer. **New request** starts fresh. **Edit request** reuses your original text without including the answer.
 
 **Stop** or Escape cancels a pending review or run. Stopping a review invalidates the pending approval. Stopping a run cannot recall text already sent to a provider. Use the **×** on Pilot itself or Ctrl+C in the launching terminal to quit. Closing or reloading the original tab ends the browser session. Start Pilot again for a fresh link.
+
+## Let it work on your desktop
+
+`afk pilot drive "GOAL"` looks at your screen, uses your mouse and keyboard and looks again until the goal is met. Without a goal it asks for one. It needs a Wayland desktop that lets programs capture the screen, use a virtual mouse and keyboard, and see which window has the focus, such as Sway or Hyprland. If something is missing, it says what and does not start.
+
+1. Bind a key to `afk pilot stop`, as in [set up your Stop key](#set-up-your-stop-key). It works while another window has the focus. Leave full screen, or put Pilot's window on another workspace: a program in full screen can hide AFK's questions.
+2. Run `afk pilot drive "GOAL"`. The first screen shows which monitor AFK sees, which CLI, model and place get the pictures, and what that costs. AFK takes no picture before you type `yes`. With more than one monitor, name one with `--monitor`. `--local` sends pictures only to a model on this computer.
+3. Watch it work. The terminal shows what AFK says and each action. Type a line to correct it, or [say it](#talk-while-it-works). After a line AFK waits 5 seconds, in case you go on. After that the keyboard goes back to the program, and what you type goes there. So click into Pilot's window before you type again, or use your Stop key.
+4. AFK asks before steps that can't be undone, such as sending or deleting, and shows the exact step. Only `yes` runs it, given after you could read or hear the question. If the focus is in the window that AFK used last, it comes to Pilot's window for your answer. That can also happen if you click into your own window right after AFK did something. From any other window you have to click there, and the question says so. If you type without that, your keys go to the other window, where Enter can press a button. What you type in its first half second, a line you had begun before, or a pasted `yes` does not count. If the model forgets to ask, AFK still does when the step's own words or keys sound like one.
+   A second conversation checks every other click, drag, key, very short text or text that presses Enter or Tab before it runs. The arrows, Tab, Escape and the like get none. It gets the same picture with the place marked, and the steps that run just before. It didn't choose the step, so it can notice that an "OK" would delete something. It can only add a question, and you see its reason in quotes. If this check fails, AFK asks you, and after three failures in a row it ends the task.
+   If you refuse a step or don't answer, AFK asks again when that step comes back, until you give a correction or a new goal. What you say in answer to the question, such as "no thanks", or as the reason after a no, still refuses that step. After a no, AFK waits up to 20 seconds for you to say why. Press Enter to let it go on sooner.
+   A second after your `yes`, AFK puts its own window and the focus back as they were, and compares the screen with the picture the model chose the step on. If more changed than one or two things as small as a cursor or the seconds of a clock, for example because a list moved, it doesn't do the step. It looks again and asks again. The same happens if you type or turn to the window again after your `yes`, or if anything changes near the target, even a timer. Near is an eighth of the screen's longer side up and down, at any place from left to right. A bar along the top or bottom edge, up to a 26th of the longer side high, may change unless the target is in it or right beside it. For a key, the target is where the model says it acts. After three times in a row it ends the task and says why and where, so pause videos and other things that keep moving. A question closes an open menu, so a step in one can't get its yes. AFK then tells the model to use a key or another way.
+   **None of this is a guarantee.** The second look is a model too and can be wrong, or be misled by text on the screen. AFK can also miss a tick, a short name or one digit of an amount that isn't near the target. Along the top and bottom edge it can miss even a long name right above the button. Start with things you can undo, and stay at the computer.
+5. When AFK says it is done, check the result yourself. Then type the next goal, or `end`.
+
+Type `stop`, press Ctrl+C or press your Stop key to stop at once. Without a running task, each of them ends the session, but not within 5 seconds of an earlier stop. If `afk pilot stop` says that it is not known whether AFK stopped, press Ctrl+C in Pilot's window.
+
+AFK's router picks the model as usual, among those that take pictures. If it has to move to another model or place, AFK asks you first. The same goes for the second look. It costs a second look at the picture for each step it checks, and the first screen says who takes it. Everything on the chosen monitor is in the pictures, so close what the model must not see. AFK keeps no goals or pictures, but your CLI and its provider have their own rules.
+
+Keep the terminal open on the same desktop or use SSH. AFK never sends the model's keys to the window it was started from. It sends keys only to a window that the model clicked in, or that had the focus in the picture it saw. Key combinations that start with Super always go to the desktop, so the model can open a launcher. If AFK loses track of your windows, it ends the task and tells you. Then you have to type the next goal, because that shows AFK which window is its own. When you turn to Pilot's window, the task and its time limit wait until you leave the window. They also go on a second after a `yes` or an empty line, 5 seconds after another line, and 20 seconds after a no, after each line that says why, or if you type nothing. A line you have begun has no limit. After a wait of 2 seconds or more, AFK looks again before its next step. Over SSH it finds your desktop by itself if there is only one. If this desktop can't tell AFK that it is locked, the first screen says so. Then stop AFK before you lock it.
+
+### Talk while it works
+
+You can also say goals, corrections, answers and "stop", in English. AFK reads a goal back and starts only after your `yes`, spoken or typed. Click into Pilot's window before you type it. If something else was said meanwhile, AFK asks once more after your `yes` and needs another one. On loudspeakers its own voice can pass for that. If that happens twice, it asks you to type the `yes`, which always works. If it heard you wrong, just say the goal again. After 20 seconds without an answer it drops the goal. That works as soon as AFK finds what it needs:
+
+- a microphone and PipeWire with `pw-record` and `pw-dump`
+- `whisper-cli` and a speech model, as in [speech for the voice panel](pilot-voice.md#speech-for-the-voice-panel). `ggml-base.en-q5_1.bin` gets far more goals right than the tiny model, and AFK takes it first
+- `espeak-ng` to read aloud. Without it, AFK only writes, and you type every `yes`
+
+If something is missing, the first screen says so and you type. `afk pilot drive --no-voice` neither listens nor speaks.
+
+The first screen names the microphone, and your typed `yes` there turns it on for 30 minutes at most. From then on it also hears other people and videos. Between tasks, AFK can then ask about a goal that nobody meant. During a task, what it hears counts as a correction. Your computer turns the sound into words and doesn't save or send it. AFK also takes in what the computer plays, only to take that out of what it hears. The words go to the model that gets the pictures. Over SSH, it is the microphone of the computer that AFK works on.
+
+A line at the top says if the microphone is listening, muted, or off and why. While AFK takes a picture, it only says that this comes back in a moment. That usually takes less than a second, but can take a few while the screen keeps moving. What you say and what you type count the same. If you do both, the first one counts. A spoken `yes` counts once AFK has read the whole question aloud. To finish, type `end`.
+
+**Ctrl+T** mutes the microphone and turns it on again, but only while Pilot's window has the keyboard. Within a second of the last press it only mutes. If that cuts you off in mid-sentence, AFK ends the task, as you may have said "stop". While AFK waits for a yes, mute with AFK's own key, not on the headset or in the sound settings. If AFK's reading voice is muted by itself in the sound settings, AFK thinks that you heard it.
+
+Use a headset if you can. On wireless loudspeakers the sound comes late, and AFK can then take its own voice for yours and act on it as a correction. On any loudspeakers a spoken "stop" can take a few seconds, so type it or press your Stop key.
 
 ## Search by voice on Sway or Hyprland
 

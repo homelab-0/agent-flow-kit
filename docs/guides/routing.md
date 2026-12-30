@@ -56,6 +56,7 @@ A model is only considered when all of these hold:
 - Pay-per-token routes are skipped unless allowed (`route.allow_metered`). That is API models, any CLI that [runs on an API key](pools.md#a-cli-on-an-api-key) in place of its plan, and a spent plan's [extra usage](pools.md#extra-usage), which is only ever a last resort.
 - Specialist security models are considered only when you are entitled to them (`security_models`).
 - With `--harness`, only that CLI.
+- For a task with pictures, AFK knows how to give the CLI pictures and that the model takes them. For a CLI's own models its manifest (`[pictures]`) says so. For the others it is what OpenRouter, LiteLLM, Ollama or LM Studio reports. When nobody says, AFK counts it as no. The rest are ranked as for any other task.
 - **None of your [route rules](#route-rules) removes it.**
 
 ## 4. The score

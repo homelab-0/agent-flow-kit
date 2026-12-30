@@ -43,6 +43,8 @@ type Input struct {
 	// Pinned says the model was named (--model, /model, a served call):
 	// a gateway model the catalog doesn't know may run only then.
 	Pinned bool
+	// Pictures limits the choice to CLIs and models known to take pictures.
+	Pictures bool
 	// Light is a quick task (a typo, a version bump, one tool call): it
 	// runs at low effort and leans to a plan's lighter models, keeping
 	// the strongest ones for bigger work.
@@ -937,6 +939,9 @@ func (r *Router) Select(in Input) Route {
 			continue
 		}
 		if in.KeepModel != nil && !in.KeepModel(c.Model, c.CanonicalModel) {
+			continue
+		}
+		if in.Pictures && !r.takesPictures(c) {
 			continue
 		}
 		if c.pinOnly && !in.Pinned {

@@ -77,6 +77,25 @@ func DefaultInput(ctx context.Context) (Input, error) {
 	return l.defaultInput(ctx)
 }
 
+// DefaultOutput returns the node name of what this computer plays sound on. It is an
+// error if there is nothing, only the dummy that takes its place then, or if it is
+// muted or at volume 0.
+func DefaultOutput(ctx context.Context) (string, error) {
+	l, err := findLister()
+	if err != nil {
+		return "", err
+	}
+	defer l.Close()
+	found, err := l.inputs(ctx)
+	if err != nil {
+		return "", err
+	}
+	if found.outputs[found.output] == 0 || found.output == "auto_null" {
+		return "", errors.New("this computer has no sound output, or it is muted")
+	}
+	return found.output, nil
+}
+
 // lister asks PipeWire for its devices with a pinned pw-dump.
 type lister struct {
 	path   string
@@ -138,6 +157,8 @@ type devices struct {
 	list     []Input
 	def      string         // the default source's node name, which may not be in list
 	defaults bool           // there are several different defaults, so def is empty
+	output   string         // the default one's node name, which may not be in outputs
+	outputs  map[string]int // the node names of all that can be heard
 	names    map[string]int // how many nodes, listed or not, a recorder could take for this target
 }
 
@@ -166,7 +187,10 @@ func (t *text) UnmarshalJSON(b []byte) error {
 func parseInputs(graph []byte) (found devices, err error) {
 	var objects []struct {
 		Type string
-		Info struct{ Props map[string]text }
+		Info struct {
+			Props  map[string]text
+			Params json.RawMessage
+		}
 		// Metadata objects have these beside info.
 		Props    map[string]text
 		Metadata []struct {
@@ -178,19 +202,23 @@ func parseInputs(graph []byte) (found devices, err error) {
 	if err := json.Unmarshal(graph, &objects); err != nil {
 		return devices{}, err
 	}
-	found.names = map[string]int{}
+	found.names, found.outputs = map[string]int{}, map[string]int{}
 	seen := false
 	for _, o := range objects {
 		if o.Props["metadata.name"] == "default" {
 			for _, m := range o.Metadata {
 				// Subject 0 is the whole system.
-				if m.Key != "default.audio.source" || string(m.Subject) != "0" {
+				if m.Key != "default.audio.source" && m.Key != "default.audio.sink" || string(m.Subject) != "0" {
 					continue
 				}
 				// A cleared or unreadable default is one without a name.
 				var value map[string]text
 				_ = json.Unmarshal(m.Value, &value)
 				name := string(value["name"])
+				if m.Key == "default.audio.sink" {
+					found.output = name
+					continue
+				}
 				found.defaults = found.defaults || seen && found.def != name
 				found.def, seen = name, true
 			}
@@ -200,6 +228,9 @@ func parseInputs(graph []byte) (found devices, err error) {
 		}
 		p := o.Info.Props
 		class, id := p["media.class"], string(p["node.name"])
+		if (class == "Audio/Sink" || class == "Audio/Sink/Virtual" || class == "Audio/Duplex") && !silent(o.Info.Params) {
+			found.outputs[id]++
+		}
 		// WirePlumber takes the first node that delivers sound and has the
 		// target as its name or object path. Which kinds deliver sound may
 		// differ between versions, so leave out only plain speakers and
@@ -237,6 +268,24 @@ func parseInputs(graph []byte) (found devices, err error) {
 	return found, nil
 }
 
+// silent reports whether these parameters of a node say that nobody can hear it. If
+// they can't be read, they don't.
+func silent(params []byte) bool {
+	var p struct {
+		Props []struct {
+			Mute           bool
+			ChannelVolumes []float64
+		}
+	}
+	_ = json.Unmarshal(params, &p)
+	for _, v := range p.Props {
+		if v.Mute || len(v.ChannelVolumes) > 0 && slices.Max(v.ChannelVolumes) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // isTarget reports whether pw-record --target takes this node name as a name.
 // It reads auto as no target at all, 0 as no link and a number as a serial.
 // Decoding JSON replaces invalid text, so such a name is not the node's own.
@@ -255,34 +304,52 @@ func isTarget(name string) bool {
 // Audio stays in memory and only reaches t. The rules for emit are those of
 // ListenPCM. The recorder has exited by the time Listen returns, or a panic in
 // emit leaves it. If listening fails, the microphone closes without waiting for t.
-func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) (err error) {
-	recorder, err := FindRecorder()
+func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) error {
+	recorder, err := i.recorder(ctx, t)
 	if err != nil {
 		return err
 	}
 	defer recorder.Close()
+	return i.listen(ctx, recorder, i, func() {}, t, emit)
+}
+
+// recorder returns one if this microphone can be opened now. Close it.
+func (i Input) recorder(ctx context.Context, t Transcriber) (recorder Recorder, err error) {
+	if recorder, err = FindRecorder(); err != nil {
+		return recorder, err
+	}
+	defer func() {
+		if err != nil {
+			recorder.Close()
+		}
+	}()
 	found, err := recorder.lister.inputs(ctx)
 	if err != nil {
-		return err
+		return recorder, err
 	}
 	// The lookup can take seconds, and permission can end meanwhile.
 	if err := turn.Check(ctx); err != nil {
-		return err
+		return recorder, err
 	}
 	switch _, count := found.find(i.ID); {
 	case count == 0:
-		return fmt.Errorf("the microphone %s is not connected", i.label())
+		return recorder, fmt.Errorf("the microphone %s is not connected", i.label())
 	case count > 1:
-		return fmt.Errorf("cannot tell which source is the microphone %s, because several share its name. Rename or disconnect the others", i.label())
+		return recorder, fmt.Errorf("cannot tell which source is the microphone %s, because several share its name. Rename or disconnect the others", i.label())
 	case t == nil:
-		return errNoTranscriber
+		return recorder, errNoTranscriber
 	}
+	return recorder, nil
+}
 
+// listen records this microphone from source. closing is called, maybe several
+// times, as soon as nothing more is to be heard.
+func (i Input) listen(ctx context.Context, recorder Recorder, source Input, closing func(), t Transcriber, emit func(Event)) (err error) {
 	// Only the recorder's. listenLive takes the end of ctx for the caller's.
 	recording, cancel := context.WithCancel(ctx)
 	// pw-record writes in blocks of 4 KiB. As s16 that is 128 ms of delay,
 	// whatever latency it is asked for. As f32 it is half.
-	cmd := recorder.command(i, "f32", "--latency", "20ms")
+	cmd := recorder.command(source, "f32", "--latency", "20ms")
 	r, w := io.Pipe()
 	cmd.Stdout = w
 	closed := make(chan struct{})
@@ -302,7 +369,7 @@ func (i Input) Listen(ctx context.Context, t Transcriber, emit func(Event)) (err
 		w.CloseWithError(fmt.Errorf("the microphone %s stopped (%s). Check that it is connected and that pw-record supports --raw", i.label(), outcome(err)))
 	}()
 	// Closing r also frees the recorder's output, which can be blocked on it.
-	mic := microphone{floats{r}, func() { cancel(); r.Close() }}
+	mic := microphone{floats{r}, func() { cancel(); closing(); r.Close() }}
 	defer func() { // also if emit panics, which must stay visible, so don't recover
 		mic.Close()
 		<-closed

@@ -85,6 +85,15 @@ flags = ["--permission-mode", "dontAsk", "--tools", "", "--strict-mcp-config", "
 format = "claude-json"
 checked = "2.1.332 --help"
 
+# Pictures go in as image blocks of a message on stdin. The process then
+# takes further messages until stdin closes. Every current Claude model
+# looks at pictures (Anthropic's documentation).
+[pictures]
+input = "claude-messages"
+flags = ["--input-format", "stream-json"]
+models = ["claude-*", "opus", "sonnet", "haiku"]
+checked = "2.1.358"
+
 [modes]
 verified = "2.1.332"
 # answer: no built-in tools (no file reads, shell or web fetch), no MCP

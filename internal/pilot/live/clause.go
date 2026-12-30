@@ -34,9 +34,9 @@ var (
 	// Fixed phrases with a comma or a joining word, or with a verb after one.
 	idiom = regexp.MustCompile(`\b(?:rock, paper, scissors|eat, pray, love|talk and text|point and click|buy one and get one|drag and drop|find and replace|search and rescue|now and then|open source|black and white|law and order|buy or rent)\b`)
 	link  = regexp.MustCompile(`[,:] (?:(?:and|or) )?| ?[(\[]| (?:and|or|but|then|also|because)(?: |$)`)
-	only  = regexp.MustCompile(`^` + item + `$`)
+	only  = later(`^` + item + `$`)
 	// After "and": one word, or a few words that have no room for a verb.
-	joinedTo = regexp.MustCompile(`^(?:[^ ]+|[^ ]+ ` + topic + `|the [^ ]+(?: of [^ ]+)?|[^ ]+ of (?:` + trait + ` )*[^ ]+)` + audience + `$`)
+	joinedTo = later(`^(?:[^ ]+|[^ ]+ ` + topic + `|the [^ ]+(?: of [^ ]+)?|[^ ]+ of (?:` + trait + ` )*[^ ]+)` + audience + `$`)
 	command  = regexp.MustCompile(`^(?:` + action + `|` + quit + `|yes|no|nope|nah|sorry|forget|actually|okay|ok|wait|mine|it|that|this|so|then|not)(?: |$)`)
 	// "Between" explains one "and", but not "between mice and John is calling".
 	between = regexp.MustCompile(`\bbetween [^,]*$`)
@@ -52,7 +52,7 @@ var (
 	// "Under 1000000 dollars" has the digits of a phone number, but it says what
 	// they count. Nothing else may stand between two pauses. Longer numbers may
 	// still be those of a card, and no number is safe near a word like "pin".
-	explicit = regexp.MustCompile(`^(?:(?:for )?` + compared + ` ` + sum + `|` + sum + ` ` + bound + `|between (?:[$£€] ?)?` + amount + `(?: ` + unit + `)? and ` + sum + `)\)?(?:, | and | or |$)`)
+	explicit = later(`^(?:(?:for )?` + compared + ` ` + sum + `|` + sum + ` ` + bound + `|between (?:[$£€] ?)?` + amount + `(?: ` + unit + `)? and ` + sum + `)\)?(?:, | and | or |$)`)
 )
 
 // oneThing reports whether everything after the first pause or joining word of
@@ -78,17 +78,17 @@ func oneThing(query string) bool {
 			pair = ""
 		}
 		if isCode(rest) && !(word == "and" && number.MatchString(s[:at[0]])) && // "between 1000 and 1500"
-			(secrets.MatchString(s) || !explicit.MatchString(s[at[1]:]) && !explicit.MatchString(pair+s[at[0]:])) {
+			(secrets.MatchString(s) || !explicit().MatchString(s[at[1]:]) && !explicit().MatchString(pair+s[at[0]:])) {
 			return false
 		}
-		if only.MatchString(rest) || limitsOnly(rest) && quantity.MatchString(rest) || rest == "" && word == "" {
+		if only().MatchString(rest) || limitsOnly(rest) && quantity.MatchString(rest) || rest == "" && word == "" {
 			continue
 		}
 		if word != "and" && word != "or" || command.MatchString(rest) {
 			return false
 		}
 		paired := pair != "" && strings.Count(rest, " ") < 4 && !remark.MatchString(rest)
-		if !joinedTo.MatchString(rest) && !paired && !(question.MatchString(s) && resumed.MatchString(rest)) {
+		if !joinedTo().MatchString(rest) && !paired && !(question.MatchString(s) && resumed.MatchString(rest)) {
 			return false
 		}
 	}
@@ -135,7 +135,7 @@ const (
 )
 
 var (
-	subjects = regexp.MustCompile(strings.Join([]string{
+	subjects = later(strings.Join([]string{
 		// "Stop signs", "why cancel culture is bad".
 		noun + about, `^(?:is|are) ` + noun + ` [a-z]+$`,
 		// "Bus stop times", "the last stop in Queens". "The red one" is no place.
@@ -166,7 +166,7 @@ var (
 // explained reports whether the word for Stop at s[at:] belongs to the subject
 // around it. Nothing in s may be left over.
 func explained(s string, at int) bool {
-	return subjects.MatchString(s[:at]+"\x01"+s[at:]) && !misnamed.MatchString(s)
+	return subjects().MatchString(s[:at]+"\x01"+s[at:]) && !misnamed.MatchString(s)
 }
 
 // unexplained reports whether part of a request has a Stop that may be meant as
@@ -200,13 +200,13 @@ const (
 var (
 	secrets = regexp.MustCompile(`\b` + secret + `\b`)
 	// Questions about secrets that do not contain one.
-	aboutSecrets = regexp.MustCompile(`\b` + secret + ` (?:managers?|generators?|reviews?|rules|requirements|protectors?|reset|strength|polic(?:y|ies)|checkers?)\b|` +
+	aboutSecrets = later(`\b` + secret + ` (?:managers?|generators?|reviews?|rules|requirements|protectors?|reset|strength|polic(?:y|ies)|checkers?)\b|` +
 		`\b` + secret + ` ` + are + ` (?:wrong|incorrect|invalid|expired|stolen|leaked|compromised|lost|forgotten|hacked|required|rejected|disabled|locked|not (?:working|accepted|recognized)|too (?:short|long|weak))(?: (?:on|in|for|after)\b|$)|` +
 		`^(?:what|where|which|who|how(?: many)?(?: [^ ]+)?)(?:'s| ` + are + `) (?:` + someone + ` )?(?:[^ ]+ ){0,2}` + secret + `(?: (?:for|on|at|in|of|to)\b|$)|` +
 		`\b(?:arduino|gpio|hdmi|usb) pin \d{1,2}\b`)
 	// The secret before or after its value: "the password for the door is ...",
 	// "... is John's password", "using ... as my password" and "pin 1234".
-	disclosed = regexp.MustCompile(`\b` + secret + `(?:'s [^ ]| (?:(?:for|to|of|on|at|in|from) (?:[^ ]+ ){1,5}?)?` + are + `(?: |$))|` +
+	disclosed = later(`\b` + secret + `(?:'s [^ ]| (?:(?:for|to|of|on|at|in|from) (?:[^ ]+ ){1,5}?)?` + are + `(?: |$))|` +
 		`[^ ] (?:` + are + `|as) (?:` + someone + ` )?(?:[^ ]+ ){0,2}` + secret + `\b|` +
 		`\b` + secret + `(?: [^ ]+)? (?:\d[\d -]*|` + counted + `(?: ` + counted + `)*)$|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[ -]){3}\d{4}\b`)
 	// "Jobs at" a site is no address. "Someone at example dot org" is one.
@@ -218,7 +218,7 @@ var (
 // e-mail address, whoever it belongs to.
 func discloses(query string) bool {
 	s := strings.TrimSpace(pauses.ReplaceAllString(query, " "))
-	return disclosed.MatchString(aboutSecrets.ReplaceAllString(s, "topic")) ||
+	return disclosed().MatchString(aboutSecrets().ReplaceAllString(s, "topic")) ||
 		mailbox.MatchString(business.ReplaceAllString(query, "")) || mailbox.MatchString(business.ReplaceAllString(s, ""))
 }
 
@@ -255,7 +255,7 @@ func unwrapped(text string) string {
 		if len(words) == 0 {
 			continue
 		}
-		if pending && (len(words) > 1 || !wrapped.MatchString(words[0]) || stopOnly.MatchString(normalize(line))) {
+		if pending && (len(words) > 1 || !wrapped.MatchString(words[0]) || stopOnly().MatchString(normalize(line))) {
 			b.WriteByte('.')
 		}
 		b.WriteString(" " + line)

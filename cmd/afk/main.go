@@ -41,14 +41,23 @@ import (
 )
 
 func main() {
+	os.Exit(start(os.Args[1:]))
+}
+
+func start(argv []string) int {
+	// A stop waits for nothing: not for an old state folder to be moved, nor
+	// for a file of the person's to be read, which could fail.
+	if slices.Equal(argv, []string{"pilot", "stop"}) {
+		return pilotCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	// afk state says itself where the state is.
-	if home, err := os.UserHomeDir(); err == nil && !isStateCommand(os.Args[1:]) {
+	if home, err := os.UserHomeDir(); err == nil && !isStateCommand(argv) {
 		migrateState(home, os.Getenv, os.Stderr)
 	}
-	code := run(os.Args[1:])
+	code := run(argv)
 	// A hook still running gets the rest of its time before AFK exits.
 	hooks.Wait(hooks.ExitWait)
-	os.Exit(code)
+	return code
 }
 
 func run(argv []string) int {

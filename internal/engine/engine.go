@@ -52,6 +52,9 @@ type RouteFlags struct {
 	// serve's tool calls): the route is one whose CLI can take them, and
 	// the run has the CLI's own tools off.
 	Tools string
+	// Pictures says the task includes pictures: the route is one whose
+	// CLI and model are both known to take them.
+	Pictures bool
 	// Pools, when set, keeps the route to some pools: a background run
 	// keeps off the plans that have no room under limits.plan, and a run
 	// queued for a reset goes only to a plan about to reset. (A pointer,

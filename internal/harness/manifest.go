@@ -55,10 +55,12 @@ type Manifest struct {
 	Context ContextCtl `toml:"context"`
 	// Completion is how afk serve offers a caller's own tools to the CLI.
 	Completion Completion `toml:"completion"`
-	Session    Session    `toml:"session"`
-	Modes      Modes      `toml:"modes"`
-	Skills     Skills     `toml:"skills"`
-	MCP        MCP        `toml:"mcp"`
+	// Pictures is how a one-shot run is given pictures.
+	Pictures Pictures `toml:"pictures"`
+	Session  Session  `toml:"session"`
+	Modes    Modes    `toml:"modes"`
+	Skills   Skills   `toml:"skills"`
+	MCP      MCP      `toml:"mcp"`
 	// Instructions is which files in a repository the harness reads as
 	// the project's instructions.
 	Instructions Instructions `toml:"instructions"`
@@ -524,6 +526,33 @@ func (m Manifest) CompletionFlags(path string) []string {
 		out[i] = strings.ReplaceAll(f, "{mcp_config}", path)
 	}
 	return out
+}
+
+// Pictures is how a one-shot run is given pictures, and which of the CLI's
+// own models look at them. A CLI without it, or a model it doesn't name,
+// isn't known to take pictures, which counts as no.
+type Pictures struct {
+	// Input is how they go in: claude-messages (messages on stdin, so a
+	// run can also stay open for more) or files (a path for each).
+	Input string `toml:"input"`
+	// Flags are added to the run; for files, once for each picture, with
+	// its path in place of {file}.
+	Flags []string `toml:"flags"`
+	// Models are the CLI's own models that take pictures, by glob pattern.
+	Models []string `toml:"models"`
+	// Checked is the CLI version this was checked against.
+	Checked string `toml:"checked"`
+}
+
+// PictureInputs are the ways AFK can give a CLI pictures.
+var PictureInputs = []string{"claude-messages", "files"}
+
+// TakesPictures reports whether one of the CLI's own models, by any of its
+// names, is known to take pictures.
+func (p Pictures) TakesPictures(names ...string) bool {
+	return p.Input != "" && slices.ContainsFunc(p.Models, func(pat string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { ok, _ := pathpkg.Match(pat, n); return ok })
+	})
 }
 
 // ContextCtl is how the CLI is kept from compacting (summarising) a
@@ -1210,6 +1239,9 @@ func (m Manifest) validate(path string) error {
 		if !envNameRE.MatchString(k) || strings.ContainsAny(v, "\n\x00") {
 			return fmt.Errorf("%s: context.no_compact_env takes variable names such as DISABLE_AUTO_COMPACT", path)
 		}
+	}
+	if pic := m.Pictures; pic.Input != "" && !slices.Contains(PictureInputs, pic.Input) || pic.Input == "files" && !strings.Contains(strings.Join(pic.Flags, " "), "{file}") {
+		return fmt.Errorf("%s: pictures.input must be one of %s, and files needs {file} in pictures.flags", path, strings.Join(PictureInputs, ", "))
 	}
 	switch m.Skills.Format {
 	case "", "skill-md":

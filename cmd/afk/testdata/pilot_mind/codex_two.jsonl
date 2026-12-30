@@ -1,0 +1,5 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"say \"looking\"","phase":"commentary"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"click 1 1\nclick 640 480"}}
+{"type":"turn.completed"}

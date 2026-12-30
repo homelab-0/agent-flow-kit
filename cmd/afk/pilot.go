@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -33,8 +34,11 @@ const pilotHelp = `afk pilot — ask AFK from a desktop companion
   afk pilot            open the ESC panel on Sway or Hyprland, to search and read
                        the web by voice. Elsewhere, or without Quickshell or
                        Chromium, open the text companion
-  afk pilot stop       press the Stop key of the ESC panel. Bind a global desktop
-                       shortcut to this command (Linux)
+  afk pilot drive ["GOAL"]
+                       do a goal on this desktop with your mouse and keyboard
+                       (Linux, Wayland, shows its terms and asks first)
+  afk pilot stop       press the Stop key of the ESC panel, or stop what drive is
+                       doing. Bind a global desktop shortcut to this command (Linux)
   afk pilot --text     open the text companion in the default browser
   afk pilot talk       keep a conversation in this terminal (Linux)
                        type or use /voice, /speak for optional local readback
@@ -72,6 +76,9 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 	if len(args) > 0 && args[0] == "talk" {
 		return pilotTalk(args[1:], out, errs)
 	}
+	if len(args) > 0 && args[0] == "drive" {
+		return pilotDriveCmd(args[1:], out, errs)
+	}
 	if len(args) > 0 && args[0] == "writer" {
 		switch {
 		case len(args) == 1:
@@ -101,7 +108,7 @@ func pilotCmd(args []string, out, errs io.Writer) int {
 		}
 		return 0
 	}
-	return pilotWays{check: checkNativePilot, native: openNativePilot, stop: stopNativePilot, text: pilotText}.open(args, out, errs)
+	return pilotWays{check: checkNativePilot, native: openNativePilot, stop: stopPilot, text: pilotText}.open(args, out, errs)
 }
 
 // pilotAbsent says what native Pilot lacks on this computer, or nothing if this is no
@@ -147,6 +154,46 @@ func (w pilotWays) open(args []string, out, errs io.Writer) int {
 		}
 	}
 	return w.text(mode == "--print", out, errs)
+}
+
+const pilotDriveHelp = `afk pilot drive — say what you want done and watch it happen (Linux, Wayland)
+
+  afk pilot drive [--monitor NAME] [--local] [--no-voice] ["GOAL"]
+
+A model that AFK's router picks sees pictures of one monitor and uses your
+mouse and keyboard. First you see which model gets the pictures and what that
+costs, and nothing starts before you type yes.
+
+  --monitor  the monitor to use, needed if you have more than one
+  --local    send pictures only to a model on this computer
+  --no-voice neither listen nor speak
+
+With a microphone and a speech model you can also talk with AFK, from your yes
+on. It starts a goal that it heard only after a second yes. The first screen
+says what it hears, and Ctrl+T in its window mutes it.
+
+While it works, any line you type corrects it. Type stop, press Ctrl+C, or run
+afk pilot stop from anywhere to stop at once. After a goal, type the next one
+or end. Pilot saves no goals or pictures. Your model's CLI has its own rules.
+`
+
+func pilotDriveCmd(args []string, out, errs io.Writer) int {
+	if len(args) == 1 && args[0] == "help" {
+		args = []string{"--help"}
+	}
+	fs := flag.NewFlagSet("drive", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	monitor, local := fs.String("monitor", "", ""), fs.Bool("local", false, "")
+	quiet := fs.Bool("no-voice", false, "")
+	switch err := fs.Parse(args); {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(out, pilotDriveHelp)
+		return 0
+	case err != nil:
+		fmt.Fprint(errs, pilotDriveHelp)
+		return 2
+	}
+	return pilotDriveOn(strings.TrimSpace(strings.Join(fs.Args(), " ")), *monitor, *local, !*quiet, errs)
 }
 
 func pilotText(link bool, out, errs io.Writer) int {
@@ -350,6 +397,12 @@ func pilotTaskReview(parent *core.Core, task string) pilot.Review {
 type pilotRunner func(context.Context, *core.Core, engine.RouteFlags, string, engine.Route) (string, error)
 
 func pilotReviewWith(parent *core.Core, task string, run pilotRunner) pilot.Review {
+	return pilotReviewFlags(parent, engine.RouteFlags{Task: task}, run)
+}
+
+// pilotReviewFlags is pilotReviewWith for a caller that says more about
+// the route it needs. The answer mode and cost limits are always Pilot's.
+func pilotReviewFlags(parent *core.Core, want engine.RouteFlags, run pilotRunner) pilot.Review {
 	// Apply the existing config override only to this Core. Both the
 	// review and the fresh launch decision must rank eligible routes
 	// without a metered model crowding out an available plan.
@@ -365,7 +418,12 @@ func pilotReviewWith(parent *core.Core, task string, run pilotRunner) pilot.Revi
 		return parent.Getenv(name)
 	}
 	return func(ctx context.Context, text string, local bool) (pilot.Offer, error) {
-		flags := engine.RouteFlags{Task: task, Perm: "answer", NotYourPin: true}
+		flags := want
+		flags.Perm, flags.NotYourPin = "answer", true
+		var rejected []string
+		if want.Pools != nil {
+			rejected = slices.Clone(want.Pools.Avoid)
+		}
 		if local {
 			flags.Pools = &engine.PoolLimits{Only: []string{router.LocalPool}}
 		}
@@ -382,7 +440,6 @@ func pilotReviewWith(parent *core.Core, task string, run pilotRunner) pilot.Revi
 			}
 			return pilot.Offer{}, err
 		}
-		var rejected []string
 		for {
 			why := pilotPlanCheck(ctx, picker, pick)
 			if why == nil {
@@ -483,6 +540,11 @@ func pilotRun(ctx context.Context, c *core.Core, flags engine.RouteFlags, text s
 }
 
 func pilotRunTurn(ctx context.Context, c *core.Core, flags engine.RouteFlags, current, prompt string, pick engine.Route, emit func(string)) (string, error) {
+	return pilotPrint(ctx, c, pick, core.PrintRequest{Flags: flags, Prompt: prompt, CurrentTask: &current, Line: pilotAnswerLines(ctx, pick, emit)})
+}
+
+// pilotPrint runs turn on the reviewed route only, and records the run.
+func pilotPrint(ctx context.Context, c *core.Core, pick engine.Route, turn core.PrintRequest) (string, error) {
 	dir, err := os.MkdirTemp("", "afk-pilot-")
 	if err != nil {
 		return "", err
@@ -490,8 +552,8 @@ func pilotRunTurn(ctx context.Context, c *core.Core, flags engine.RouteFlags, cu
 	defer os.RemoveAll(dir)
 	began := time.Now()
 	req := core.PrintRequest{
-		Where: "pilot", Flags: flags, Prompt: prompt, CurrentTask: &current,
-		Line: pilotAnswerLines(ctx, pick, emit), Stop: func() bool { return true },
+		Where: "pilot", Flags: turn.Flags, Prompt: turn.Prompt, CurrentTask: turn.CurrentTask,
+		Pictures: turn.Pictures, Turns: turn.Turns, Line: turn.Line, Stop: func() bool { return true },
 		BeforeAttempt: func(ctx context.Context, r engine.Route) error {
 			if _, err := pilotDestination(r, false); err != nil {
 				return err

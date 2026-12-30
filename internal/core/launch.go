@@ -96,7 +96,7 @@ func (c *Core) ChatMode(ctx context.Context, h, perm string, pass []string) engi
 // it, the next stricter mode it can do is used and the plan says so; a CLI
 // that can do nothing as strict is refused.
 func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt string) (*engine.LaunchPlan, error) {
-	return c.launchPlan(ctx, r, mode, perm, pass, prompt, "", "")
+	return c.launchPlan(ctx, r, mode, perm, pass, prompt, "", "", false)
 }
 
 // ContinuePlan is the print plan for a follow-up: the same run as
@@ -106,13 +106,14 @@ func (c *Core) ContinuePlan(ctx context.Context, r engine.Route, perm string, pa
 	if session == "" {
 		return nil, &UsageError{"a follow-up needs the session to carry on"}
 	}
-	return c.launchPlan(ctx, r, "print", perm, pass, prompt, session, "")
+	return c.launchPlan(ctx, r, "print", perm, pass, prompt, session, "", false)
 }
 
 // tools, when set, is the MCP config file offering a caller's tools: the
 // run is in answer mode with the CLI's completion flags in place of the
-// mode's (harness.Completion).
-func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt, session, tools string) (*engine.LaunchPlan, error) {
+// mode's (harness.Completion). onStdin leaves the prompt off the command
+// line, for a run that is sent it there.
+func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt, session, tools string, onStdin bool) (*engine.LaunchPlan, error) {
 	h, m, e := r.Harness, r.Model, r.Effort
 	if mode != "interactive" && mode != "print" {
 		return nil, &UsageError{"--mode must be interactive or print"}
@@ -292,6 +293,9 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		}
 		cxout = f.Name()
 		f.Close()
+	}
+	if onStdin {
+		prompt = ""
 	}
 	argv := c.launchArgv(h, m, e, mode, modeFlags, prompt, cxout, pass, cont)
 	if argv == nil {

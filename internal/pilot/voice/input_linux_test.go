@@ -31,6 +31,23 @@ func stubGraph(t *testing.T, dir, source string) {
 	script(t, dir, "pw-dump", "env > "+dir+"/env\n[ \"$*\" = --no-colors ] || exit 9\ncat "+dir+"/graph")
 }
 
+func TestDefaultOutput(t *testing.T) {
+	dir := tools(t, "headset")
+	for name, sink := range map[string]string{"speakers": "speakers", "gone": "", "auto_null": "", "laptop": "", "muted": "", "at 0": "", "at 1%": "speakers", "odd": "speakers"} { // that is a microphone
+		writeGraph(t, dir, strings.Replace(graph, `"value":{"name":"speakers"}`, `"value":{"name":"`+name+`"}`, 1))
+		params := map[string]string{"muted": `{"mute":true,"channelVolumes":[1.0]}`, "at 0": `{"mute":false,"channelVolumes":[0.0,0.0]}`, "at 1%": `{"channelVolumes":[0,0.000001]}`, "odd": `7`}[name]
+		if params != "" {
+			writeGraph(t, dir, strings.Replace(graph, `"info":{`, `"info":{"params":{"Props":[`+params+`]},`, 1))
+		}
+		if name == "auto_null" {
+			writeGraph(t, dir, strings.ReplaceAll(graph, `"speakers"`, `"auto_null"`))
+		}
+		if got, err := DefaultOutput(t.Context()); got != sink || (err == nil) != (sink != "") {
+			t.Error(name, got, err)
+		}
+	}
+}
+
 func writeGraph(t *testing.T, dir, text string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "graph"), []byte(text), 0o600); err != nil {

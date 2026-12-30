@@ -153,6 +153,11 @@ func readPermitted(ctx context.Context, permit func(context.Context) error, r na
 // takes a model that the person put in AFK's data folder, unless it seems to be one that
 // failed there. It asks permit between the steps.
 func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
+	return findModel(permit, unmeasuredModels)
+}
+
+// findModel is findRecognizer with another order.
+func findModel(permit func() error, unmeasured []string) (nativeRecognizer, string, error) {
 	opts := voiceOptions{auto: true, language: "en"}
 	if w, err := opts.recognizer(io.Discard); err == nil {
 		return w, "Measured" + modelName(w.Model), nil
@@ -166,7 +171,7 @@ func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, "", errNoSpeechFolder
 	}
-	for _, model := range unmeasuredModels {
+	for _, model := range unmeasured {
 		if err := permit(); err != nil {
 			return nil, "", err
 		}
