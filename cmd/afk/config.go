@@ -91,7 +91,11 @@ func configCmd(argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "afk config set: needs a key and a value (afk config set route.prefer cheap)")
 			return 2
 		}
-		diff, err := config.SetKey(paths, f.args[0], f.args[1], f.dryRun)
+		value, err := pilotHotkeyValue(paths, f.args[0], f.args[1])
+		if err != nil {
+			return fail(err)
+		}
+		diff, err := config.SetKey(paths, f.args[0], value, f.dryRun)
 		if err != nil {
 			return fail(err)
 		}

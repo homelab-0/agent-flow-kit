@@ -1,11 +1,15 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
@@ -20,6 +24,11 @@ type cfgMeta struct {
 	group, label, desc string
 }
 
+// The keys of [pilot] in config.toml, and the row that starts Pilot.
+const PilotStopHotkey = "pilot.stop_key"
+const PilotTalkHotkey = "pilot.talk_key"
+const PilotVoiceSetupKey = "pilot.voice-setup"
+const PilotStartKey = "pilot.start"
 const PilotInspectKey = "pilot.inspect"
 const PilotStopTestKey = "pilot.stop-test"
 const PilotVoiceKey = "pilot.voice"
@@ -60,13 +69,17 @@ var cfgKnown = map[string]cfgMeta{
 	"web.enabled":                      {"Web UI", "Serve the web UI", "On, afk host serves AFK's web UI on web.listen, on this computer only: your runs as they happen, their changes to apply or throw away, your plans' usage and limits, and your settings. A browser gets in only with a one-time link (afk web open, or Open below) and stays signed in for 30 days; afk web signout signs every browser out."},
 	"web.listen":                       {"Web UI", "Web UI address", "Where the web UI listens: an address on this computer only, such as 127.0.0.1:8485. Takes effect when afk host next starts."},
 	"web.control":                      {"Web UI", "What the web UI may do", "look shows everything and changes nothing. manage (the default) also applies or throws away a run's changes, stops runs, rates them and changes everyday settings. manage+start-runs can also start runs. Costly settings, trust, permissions, keys and secrets stay on this tab whatever you pick. Every change made in a browser is written to audit.ndjson."},
-	PilotInspectKey:                    {"Web UI", "Inspect a Linux window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
-	PilotStopTestKey:                   {"Web UI", "Test Pilot Stop", "Try one global shortcut in a Linux test session. The desktop may remember the binding. No app actions or model calls."},
-	PilotTalkKey:                       {"Web UI", "Talk with Pilot", "Start a terminal conversation. Type or choose /voice. Microphone and readback start off. Review each send."},
-	PilotVoiceKey:                      {"Web UI", "Transcribe speech", "Enter bench to compare local English speech models or auto to use the winner. Recording needs your approval, pw-dump, pw-record and whisper-cli."},
-	PilotWriterKey:                     {"Web UI", "Insert a note in Writer", "Use a temporary LibreOffice document on Wayland. Press Enter at model selection to skip all model calls. Nothing is saved."},
-	PilotComposeKey:                    {"Web UI", "Draft a note for Writer", "Type auto for one reviewed AFK request or an Ollama tag for local drafting. Uses temporary LibreOffice on Wayland."},
-	"pilot.open":                       {"Web UI", "Open AFK Pilot", "Ask for a text answer in a separate browser window. Use Float in supported browsers to keep Pilot above your desktop. No microphone or screen access."},
+	PilotStopHotkey:                    {"Pilot", "Stop Pilot", "The key that stops Pilot from anywhere while it runs. Press ↵, then the keys you want. AFK changes no file of your desktop."},
+	PilotTalkHotkey:                    {"Pilot", "Talk to Pilot", "The key that turns the microphone on and off while Pilot runs. Press ↵, then the keys you want."},
+	PilotVoiceSetupKey:                 {"Pilot", "Voice", "Talk to Pilot instead of typing. Press ↵ to see what is still missing and to get it. AFK asks before it downloads or installs anything. Your speech is turned into words on this computer."},
+	PilotStartKey:                      {"Pilot", "Start Pilot", "Say what you want done, and AFK does it with your mouse and keyboard while you watch. Its first screen says what it uses and asks before anything happens."},
+	PilotTalkKey:                       {"Pilot", "Talk in the terminal", "Start a conversation that doesn't touch your desktop. Type or choose /voice. The microphone and reading aloud are off until you turn them on. Review each send."},
+	PilotVoiceKey:                      {"Pilot", "Transcribe speech", "Enter bench to compare local English speech models or auto to use the winner. Recording needs your approval, pw-dump, pw-record and whisper-cli."},
+	"pilot.open":                       {"Pilot", "Browser companion", "Ask for a text answer in a separate browser window. Use Float in supported browsers to keep it above your desktop. No microphone or screen access."},
+	PilotInspectKey:                    {"Pilot", "Inspect a window", "List accessible windows and count controls in one. Read-only and local to this terminal. No model or browser involved."},
+	PilotStopTestKey:                   {"Pilot", "Test a global shortcut", "See whether this desktop can give a program one shortcut. It is for this test only and doesn't change the Stop Pilot key above. The desktop may remember it. No app actions or model calls."},
+	PilotWriterKey:                     {"Pilot", "Writer: insert a note", "Put a note into a temporary Writer document on Wayland. Press Enter at model selection to skip all model calls. Nothing is saved."},
+	PilotComposeKey:                    {"Pilot", "Writer: draft a note", "Type auto for one reviewed AFK request or an Ollama tag for local drafting. Uses a temporary Writer document on Wayland."},
 	"web.open":                         {"Web UI", "Open the web UI", "Signs this computer's browser in with a one-time link and opens the web UI, starting afk host if it isn't running."},
 	"session.follow":                   {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},
 	"runs.titles":                      {"Conversations", "Keep each task's first line", "On, a run's record keeps the first line of its task (up to 80 characters), so the lists of runs, in afk runs and the web UI, say what each run was for. It stays in AFK's state folder on this machine. Off, a record keeps only a hash of the task, and lists show the CLI and the time instead. Served calls never keep one."},
@@ -318,7 +331,7 @@ func ConfigGroups() []string { return append([]string(nil), cfgGroups...) }
 func SortConfig(v *ConfigView) { sortConfig(v) }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Context", "Project instructions", "Alerts", "Background runs", "Web UI", "Hooks", "Packs", "Permissions", "Secrets", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Pilot", "Conversations", "Context", "Project instructions", "Alerts", "Background runs", "Web UI", "Hooks", "Packs", "Permissions", "Secrets", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.
@@ -330,6 +343,57 @@ func sortConfig(v *ConfigView) {
 	sort.SliceStable(v.Rows, func(i, j int) bool {
 		return rank[cfgInfo(v.Rows[i][0]).group] < rank[cfgInfo(v.Rows[j][0]).group]
 	})
+}
+
+// ConfigLater is a PanelSource with rows whose values take a while. The tab is
+// drawn without these, and ConfigLate then says what they are, by key.
+type ConfigLater interface {
+	ConfigLate(ctx context.Context) map[string]string
+}
+
+type configLateMsg struct {
+	panel, gen int
+	values     map[string]string
+}
+
+func (configLateMsg) panelResult() {}
+
+// configLate asks for the values that the load gen of the tab came without,
+// and gives up on those of an earlier load.
+func (p *Panel) configLate(gen int) tea.Cmd {
+	src, ok := p.src.(ConfigLater)
+	if !ok {
+		return nil
+	}
+	p.lateStop()
+	ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
+	p.lateStop = cancel
+	id := p.id
+	return func() tea.Msg {
+		defer cancel()
+		return configLateMsg{id, gen, src.ConfigLate(ctx)}
+	}
+}
+
+// recording hands a message to the recording and saves what comes of it.
+func (p *Panel) recording(msg tea.Msg) tea.Cmd {
+	k := p.rec
+	cmd := k.update(msg)
+	if !k.done {
+		return cmd
+	}
+	p.rec, p.notice = nil, k.say
+	if k.result == "" {
+		return nil
+	}
+	save := p.configSave(p.recKey, k.result)
+	return func() tea.Msg {
+		m := save().(configSavedMsg)
+		if m.err == nil && k.say != "" {
+			m.text += ". " + k.say
+		}
+		return m
+	}
 }
 
 // maskSecret is what a key field shows of what was typed: dots, one a

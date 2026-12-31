@@ -3,7 +3,7 @@ package live
 import (
 	"context"
 	"errors"
-	"regexp"
+	regexp "github.com/homelab-0/agent-flow-kit/internal/pilot/later"
 	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"

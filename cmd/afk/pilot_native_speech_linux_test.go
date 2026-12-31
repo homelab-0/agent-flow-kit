@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/live"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
@@ -357,6 +358,7 @@ func newSpeechFiles(t *testing.T) speechFiles {
 	}
 	t.Setenv("XDG_DATA_HOME", data)
 	t.Setenv("AFK_STATE_DIR", f.state)
+	useModelSizes(t, 4, 4)
 	t.Cleanup(func() {
 		for _, mark := range []string{"transcribed", "recorder", "listed"} {
 			if _, err := os.Lstat(filepath.Join(bin, mark)); !os.IsNotExist(err) {
@@ -368,6 +370,13 @@ func newSpeechFiles(t *testing.T) speechFiles {
 		}
 	})
 	return f
+}
+
+// useModelSizes lets small files pass for the published models.
+func useModelSizes(t *testing.T, tiny, base int64) {
+	was := modelSizes
+	modelSizes = map[string]int64{driveModels[1]: tiny, driveModels[0]: base}
+	t.Cleanup(func() { modelSizes = was })
 }
 
 func (f speechFiles) write(t *testing.T, path, body string) {
@@ -444,8 +453,13 @@ func TestPilotNativeSpeechFindsAModel(t *testing.T) {
 		}, tiny, "Unmeasured · tiny.en-q5_1", nil},
 		{"model changed", func(t *testing.T, f speechFiles) {
 			f.score(t, f.model(t, "base"), false, 0)
-			f.write(t, filepath.Join(f.models, base), "replaced")
+			f.write(t, filepath.Join(f.models, base), "swap")
 		}, base, "Unmeasured · base.en-q5_1", nil},
+		{"tiny broken", func(t *testing.T, f speechFiles) {
+			f.model(t, "base")
+			f.write(t, filepath.Join(f.models, tiny), "<html>")
+		}, base, "Unmeasured · base.en-q5_1", nil},
+		{"base broken", func(t *testing.T, f speechFiles) { f.write(t, filepath.Join(f.models, base), "<html>") }, "", "", errNoSpeechModel},
 		{"whisper-cli changed", func(t *testing.T, f speechFiles) {
 			f.score(t, f.model(t, "base"), true, 0)
 			f.write(t, f.bin+"/whisper-cli", "#!/bin/sh\ntouch "+f.bin+"/transcribed\n")
@@ -671,4 +685,77 @@ func TestPilotNativeSpeechRefusalIsFinal(t *testing.T) {
 	if err := s.speak(ctx, "hello"); err != refusal || ctx.Err() != nil {
 		t.Errorf("%v, turn %v", err, ctx.Err())
 	}
+}
+
+func TestPilotDriveSoundModel(t *testing.T) {
+	f := newSpeechFiles(t)
+	for _, name := range []string{"tiny", "base"} { // the better one counts once it is there
+		f.model(t, name)
+		w, label, err := findDriveRecognizer(func() error { return nil })
+		if err != nil || label != "Unmeasured · "+name+".en-q5_1" {
+			t.Fatal(label, err)
+		}
+		s := pilotSound{hears: w, label: label}
+		if strings.Contains(s.Lines(), driveModels[0]) != (name == "tiny") {
+			t.Error(s.Lines())
+		}
+		w.Close()
+	}
+}
+
+// What newNativeListener binds asks for the default and opens exactly the consented
+// input. The programs are stand-ins. They reach no device and make no sound.
+func TestPilotNativeListenBindings(t *testing.T) {
+	dir, denied := t.TempDir(), t.TempDir()
+	script := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	dump := script("pw-dump", `echo '[{"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"headset","node.description":"Desk headset","media.class":"Audio/Source"}}},
+ {"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"webcam","node.description":"Webcam","media.class":"Audio/Source"}}},
+ {"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},"metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"headset"}}]}]'`)
+	record := script("pw-record", `echo "$*" >>'`+dir+`/starts'; exit 1`)
+	if err := voicetest.Deny(denied); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
+	if err := voicetest.Check(denied, dump, record); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	run := func(in voice.Input) (states []nativeMicState, starts string, err error) {
+		s := live.New(ctx, live.Options{Browser: &inertBrowser{}})
+		defer s.Close()
+		err = newNativeListener(in, silentTranscriber{}, s, func(m nativeMic) { states = append(states, m.State) }).Run(ctx)
+		log, _ := os.ReadFile(dir + "/starts")
+		return states, string(log), err
+	}
+	for _, in := range []voice.Input{{ID: "webcam", Name: "Webcam"}, {ID: "headset", Name: "Old name"}} {
+		if states, starts, err := run(in); err != errNativeMicChanged || len(states) != 0 || starts != "" {
+			t.Fatal(states, starts, err)
+		}
+	}
+	states, starts, err := run(nativeHeadset)
+	if err == nil || !strings.Contains(err.Error(), "Desk headset stopped (exit status 1)") {
+		t.Fatal(err)
+	}
+	if len(states) < 2 || states[0] != nativeMicStarting || states[len(states)-1] != nativeMicOff {
+		t.Fatal(states)
+	}
+	if strings.Count(starts, "\n") != 1 || !strings.Contains(starts, " --target headset ") {
+		t.Fatalf("%q", starts)
+	}
+	if calls := voicetest.Denied(denied); len(calls) > 0 {
+		t.Fatal("ran without a stand-in", calls)
+	}
+}
+
+type silentTranscriber struct{}
+
+func (silentTranscriber) Transcribe(context.Context, voice.Audio) (string, error) {
+	return "", voice.ErrNoSpeech
 }

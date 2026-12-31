@@ -1064,6 +1064,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	s.hostRows(st, add, v.Edit)
 	s.webRows(st, add, v.Edit)
+	pilotRows(runtime.GOOS, st.Pilot, add, v.Edit)
 	if runtime.GOOS == "linux" {
 		add(tui.PilotInspectKey, "read-only")
 		v.Edit[tui.PilotInspectKey] = tui.ConfigEdit{Action: "list windows", Confirm: "List local Linux apps and choose one window to inspect? No text or screenshots are collected."}
@@ -1808,6 +1809,10 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 	if msg, ok, err := s.packRemove(section); ok {
 		return msg, err
 	}
+	if r, ok := pilotHotkey(config.Pilot{}, section); ok {
+		_, err := config.SetKey(config.PathsFor(s.c.Home, s.getenv), section, "", false)
+		return r.Title + " has no key now", err
+	}
 	if name, ok := strings.CutPrefix(section, ruleKey); ok {
 		removed, err := config.RemoveRule(config.PathsFor(s.c.Home, s.getenv), name)
 		if err != nil {
@@ -1983,8 +1988,15 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 		}
 	}
 	paths := config.PathsFor(s.c.Home, s.getenv)
+	raw, err := pilotHotkeyValue(paths, key, raw)
+	if err != nil {
+		return "", err
+	}
 	if _, err := config.SetKey(paths, key, raw, false); err != nil {
 		return "", err
+	}
+	if r, ok := pilotHotkey(config.Pilot{}, key); ok && raw != "" {
+		return r.Title + ": " + r.Label(raw) + " · saved", nil
 	}
 	msg := key + " = " + value + " · saved"
 	// The tab shows the setting in effect. When something else still

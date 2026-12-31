@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"runtime"
+
+	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
 const pilotVoiceHelp = `afk pilot voice — turn one short recording into text on this computer (Linux)
 
   afk pilot voice                          enter a path, bench, scores or auto
+  afk pilot voice setup                    see what Pilot needs to hear you, and get it
   afk pilot voice bench --samples DIR --model FILE [--model FILE ...]
   afk pilot voice scores                   show saved speech benchmarks
   afk pilot voice --auto [--wav FILE]      use the best eligible benchmark
@@ -43,6 +48,9 @@ type voiceOptions struct {
 }
 
 func pilotVoice(args []string, out, errs io.Writer) int {
+	if len(args) == 1 && args[0] == "setup" {
+		return runPilotVoiceSetup(out, errs)
+	}
 	var o voiceOptions
 	if len(args) > 0 && (args[0] == "bench" || args[0] == "scores") {
 		o.action, args = args[0], args[1:]
@@ -84,4 +92,27 @@ func pilotVoice(args []string, out, errs io.Writer) int {
 		return 2
 	}
 	return runPilotVoice(o, out, errs)
+}
+
+// pilotVoiceRow says whether voice can be set up from the Config tab.
+func pilotVoiceRow(system string) bool { return system == "linux" }
+
+// ConfigLate says how far voice is set up, as the first screen of afk pilot drive would.
+func (s panelSource) ConfigLate(ctx context.Context) map[string]string {
+	late := map[string]string{}
+	if pilotVoiceRow(runtime.GOOS) {
+		late[tui.PilotVoiceSetupKey] = pilotVoiceState(findPilotSound(ctx))
+	}
+	return late
+}
+
+// pilotVoiceState also closes s.
+func pilotVoiceState(s *pilotSound) string {
+	defer s.Close()
+	if !s.Hears() {
+		return "needs setup"
+	} else if s.reads == nil {
+		return "ready, doesn't read aloud"
+	}
+	return "ready"
 }

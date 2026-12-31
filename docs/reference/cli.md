@@ -62,9 +62,11 @@ afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in th
 afk pilot                          open the voice panel on Sway or Hyprland, or the text companion elsewhere
 afk pilot --text                   open the text companion in the default browser
 afk pilot --print                  print a private, single-use link to the text companion
-afk pilot stop                     end a voice panel session, for a global shortcut you set up (Linux)
+afk pilot stop                     end a voice panel session (Linux) or afk pilot drive (Linux)
+afk pilot mute                     turn the microphone of afk pilot drive off, or on again (Linux)
+afk pilot drive ["GOAL"]           do a goal on your desktop with the mouse and keyboard (Linux with Wayland)
 afk pilot talk                     keep a conversation in this terminal (Linux)
-afk pilot voice [bench|scores]     transcribe one short recording, or compare local speech models (Linux)
+afk pilot voice [setup|bench|scores]   transcribe one short recording, set voice up, or compare local speech models (Linux)
 afk pilot inspect                  list windows and count controls in one, read-only (Linux)
 afk pilot stop-test                test a desktop portal shortcut, with confirmation (Linux)
 afk pilot writer [--compose]       insert reviewed text in a temporary Writer window (Linux Wayland)
@@ -280,14 +282,16 @@ Open [Pilot](../guides/pilot.md) on this computer. Bare `afk pilot` opens the [v
 | --- | --- |
 | `afk pilot --text` | opens the text companion in the default browser. The terminal stays open until you quit or the session expires. Each request requires an explicit review and a separate send |
 | `afk pilot --print` | prints the text companion's launch link and opens nothing. The link works once within two minutes |
-| `afk pilot stop` | passes the key test of a voice panel session that is starting, or ends one that is running. Bind a [global shortcut](../guides/pilot.md#set-up-your-stop-key) to it. With no session waiting, it says so and exits with status 1 |
+| `afk pilot drive ["GOAL"]` | [works on your desktop](../guides/pilot.md#let-it-work-on-your-desktop) towards a goal, after you type yes. With more than one monitor it asks which one to use, and `--monitor NAME` skips that question. `--local` keeps pictures on this computer. You can also [talk with it](../guides/pilot.md#talk-while-it-works), and `--no-voice` turns that off |
+| `afk pilot stop` | stops what `afk pilot drive` is doing. It also passes the key test of a voice panel session that is starting, or ends one that is running. The panel needs a [global shortcut](../guides/pilot.md#set-up-your-stop-key) to it. With no session waiting, it says so and exits with status 1 |
+| `afk pilot mute` | does what Ctrl+T does in the window of `afk pilot drive`: it turns the microphone off, or on again if you allowed it in that session. The Talk key from [the settings](../guides/control-panel.md#pilot) runs it. Without a session, or if that doesn't listen, it says so and exits with status 1 |
 | `afk pilot talk` | starts a [terminal conversation](../guides/pilot.md#talk-in-a-linux-terminal). `--help` lists speech options |
-| `afk pilot voice` | [transcribes](../guides/pilot-voice.md) one short recording or a file. `bench` compares local models and `scores` shows the results |
+| `afk pilot voice` | [transcribes](../guides/pilot-voice.md) one short recording or a file. `setup` shows what Pilot needs to hear you and gets it, asking first. `bench` compares local models and `scores` shows the results |
 | `afk pilot inspect` | [counts supported controls](../guides/pilot.md#inspect-a-linux-window) in one window you choose, read-only |
 | `afk pilot stop-test` | tests a [desktop portal shortcut](../guides/pilot.md#test-a-global-stop-shortcut). It doesn't test the key for `afk pilot stop` |
 | `afk pilot writer [--compose]` | inserts text you approve in a [temporary Writer window](../guides/pilot.md#try-writer-on-linux) |
 
-`stop`, `talk`, `voice`, `inspect`, `stop-test` and `writer` need Linux. An unknown option exits with status 2.
+`drive`, `stop`, `talk`, `voice`, `inspect`, `stop-test` and `writer` need Linux. An unknown option exits with status 2.
 
 ## `afk web`
 

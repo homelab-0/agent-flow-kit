@@ -4,14 +4,27 @@
 
 To search the web by voice, see the [voice panel](pilot.md#search-by-voice-on-sway-or-hyprland) and its [speech setup](#speech-for-the-voice-panel). For a back-and-forth conversation, use [`afk pilot talk`](pilot.md#talk-in-a-linux-terminal) and type `/voice`. You can approve sending the transcript with recent context after you review the text and destination. Typing works without speech software in both `afk pilot talk` and the text companion, `afk pilot --text`.
 
+## Set it up from AFK
+
+On Linux, open `afk`, go to the **Config** tab, select **Voice** and press `↵`. AFK shows what is missing and offers to get it, one thing at a time. Nothing is downloaded or installed without your yes.
+
+- **The speech model** is whisper.cpp's base model for English: 57 MB from huggingface.co, MIT licence. AFK saves it as `ggml-base.en-q5_1.bin` in `~/.local/share/afk/voice` and keeps it only if its size and SHA-256 are right.
+- **The programs** come from your system's packages. AFK shows the command and runs it in your terminal, where your system asks for your password.
+
+### Get the programs
+
+AFK needs `whisper-cli` to understand you and `espeak-ng` to read aloud. The package `espeak-ng` has the second one. `whisper-cli` is in `whisper-cpp` on Arch and systems based on it, in `whisper.cpp` on Ubuntu 26.04 and in `whisper.cpp-tools` on later Ubuntu releases and Debian 14.
+
+Older Ubuntu and Debian releases have no package with it, and Fedora's `whisper-cpp` has only the libraries. AFK offers no command on systems whose files are read-only, such as Fedora Silverblue and SteamOS. Without a package, [build whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) and put `whisper-cli` in a folder on your `PATH`. Then open **Voice** again.
+
 ## What you need
 
 - **whisper.cpp**, with its `whisper-cli` program on your `PATH`. Pass `--whisper FILE` if it lives elsewhere.
-- **A whisper.cpp model file** you downloaded yourself.
+- **A whisper.cpp model file**, from the setup above or one you downloaded yourself.
 - **`pw-record` with `--raw` support**, for the microphone. It comes with PipeWire. Releases such as 1.0 and 1.2 lack this option and 1.4 has it. File input doesn't need it.
 - **`pw-dump`**, also from PipeWire, for the microphone. AFK uses it to find your default microphone and won't record without it.
 
-AFK doesn't install or download any of these.
+AFK downloads the model and installs programs only in the setup above, each after your yes. It never does so while you use voice.
 
 For English, try [`ggml-tiny.en-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1) first. For another language, pick a multilingual model without `.en` in its name and pass `--language`.
 
@@ -99,7 +112,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 
 ## Privacy and limits
 
-- AFK opens no network connection for voice and calls no provider. It starts `pw-dump`, `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
+- AFK opens no network connection for voice and calls no provider, except to download the speech model in the setup, after your yes. It starts `pw-dump`, `pw-record` and `whisper-cli` directly, without a shell, and leaves API keys out of their environment. AFK does not sandbox them, so use builds you trust.
 - On Linux, AFK holds open the selected helpers and model before asking to record. Replacing a path or retargeting a symlink cannot switch them during capture. Use trusted files and directories. This does not prevent changes to the contents of an open file or its dependencies.
 - PipeWire and its session manager carry out the choice of microphone, so AFK depends on them and on your PipeWire configuration. A virtual microphone can itself carry sound from your speakers or apps, and AFK can't tell.
 - AFK sees only whether audio arrives, not what happens to the microphone. If it is lost less than 2 seconds before you press Enter or the time limit passes, you can still get the part recorded until then, so check that the transcript is complete. AFK also can't tell a muted microphone, or one that delivers silence after a fault, from a quiet room.
@@ -113,7 +126,7 @@ This never opens the microphone and asks for no code. The file must be a 16 kHz 
 
 | Message | Try |
 | --- | --- |
-| `whisper-cli not found` | Install whisper.cpp or pass `--whisper` |
+| `whisper-cli not found` | [Get the programs](#get-the-programs) or pass `--whisper` |
 | `the model is not a readable file` | Check the path given to `--model` |
 | `whisper-cli failed` | Run `whisper-cli` yourself with the same model. An old build may not read a newer model |
 | `pw-record not found` or `pw-dump not found` | Install PipeWire's command-line tools |

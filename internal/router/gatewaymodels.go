@@ -55,6 +55,8 @@ type ModelInfo struct {
 	Context int `json:"context,omitempty"`
 	// Tools says whether it can call tools, nil unknown.
 	Tools *bool `json:"tools,omitempty"`
+	// Pictures says whether it takes pictures, nil unknown.
+	Pictures *bool `json:"pictures,omitempty"`
 	// Split is set when the name's deployments disagree (on the model,
 	// its price or its host), so what a call costs depends on which one
 	// it reaches; AnyPaid when one of them is priced above zero.
@@ -397,7 +399,10 @@ type listedModel struct {
 		Completion json.RawMessage `json:"completion"`
 	} `json:"pricing"`
 	SupportedParameters []string `json:"supported_parameters"`
-	Meta                *struct {
+	Architecture        struct {
+		Input []string `json:"input_modalities"`
+	} `json:"architecture"`
+	Meta *struct {
 		NCtxTrain int `json:"n_ctx_train"`
 	} `json:"meta"`
 }
@@ -414,6 +419,10 @@ func infoFromList(m listedModel) (ModelInfo, bool) {
 		if m.SupportedParameters != nil {
 			t := slices.Contains(m.SupportedParameters, "tools")
 			i.Tools = &t
+		}
+		if in := m.Architecture.Input; in != nil {
+			p := slices.Contains(in, "image")
+			i.Pictures = &p
 		}
 		return i, true
 	case m.Root != "" && (m.OwnedBy == "vllm" || m.MaxModel > 0):
@@ -494,6 +503,7 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 			OutputCost      *float64 `json:"output_cost_per_token"`
 			MaxInputTokens  int      `json:"max_input_tokens"`
 			FunctionCalling *bool    `json:"supports_function_calling"`
+			Vision          *bool    `json:"supports_vision"`
 			Provider        string   `json:"litellm_provider"`
 		} `json:"model_info"`
 	}
@@ -537,7 +547,7 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 				prov = p
 			}
 		}
-		i := ModelInfo{Upstream: up, Provider: prov, Mode: mi.Mode, Context: mi.MaxInputTokens, Tools: mi.FunctionCalling, Source: sourceLiteLLM}
+		i := ModelInfo{Upstream: up, Provider: prov, Mode: mi.Mode, Context: mi.MaxInputTokens, Tools: mi.FunctionCalling, Pictures: mi.Vision, Source: sourceLiteLLM}
 		if mi.InputCost != nil && *mi.InputCost >= 0 {
 			i.InPerMTok = pricePerMillion(*mi.InputCost)
 		}
@@ -549,6 +559,11 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 			paid[d.ModelName] = true
 		}
 		if have, ok := out[d.ModelName]; ok {
+			if have.Pictures != nil && (i.Pictures == nil || *have.Pictures != *i.Pictures) {
+				// A call may reach the deployment that takes none.
+				have.Pictures = nil
+				out[d.ModelName] = have
+			}
 			if have.Upstream != i.Upstream {
 				mixed[d.ModelName] = true
 			}
@@ -572,7 +587,7 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 		// Deployments that send the name to different models: what it
 		// is and what it costs depend on which one a call reaches.
 		i.Upstream, i.InPerMTok, i.OutPerMTok, i.SelfHosted, i.Provider = "", nil, nil, false, ""
-		i.Split, i.AnyPaid = true, paid[n]
+		i.Split, i.AnyPaid, i.Pictures = true, paid[n], nil
 		out[n] = i
 	}
 	for n := range unpriced {

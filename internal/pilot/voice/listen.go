@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/suspend"
+	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 )
 
 // An Event reports one change while listening. Level events arrive about
@@ -582,3 +583,25 @@ func level(rms float64) float64 {
 	}
 	return min(1, max(0, 1+20*math.Log10(rms)/60))
 }
+
+// begin takes the steps to a recording. Each can take a while, and permission can end
+// meanwhile, so it asks before every one of them.
+func begin(ctx context.Context, steps ...func() error) error {
+	for _, step := range steps {
+		if err := turn.Check(ctx); err != nil {
+			return err
+		}
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// microphone lets listenLive end the recorder, any number of times.
+type microphone struct {
+	io.Reader
+	end func()
+}
+
+func (m microphone) Close() error { m.end(); return nil }

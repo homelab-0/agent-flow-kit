@@ -307,6 +307,17 @@ Whether `afk host` starts at login isn't a setting: `afk host install` and `unin
 |---|---|---|---|
 | `status` | string | `auto` | whether AFK [reports its state to the terminal](../guides/terminal-status.md) (idle, working, done, error) with OSC 7501: `auto` in a terminal known to read it (Orca), `on` in any terminal, `off` never. A project file can't set it |
 
+### `[pilot]`
+
+The keys that work from anywhere while Pilot runs (Linux). The easiest way to set them is the [Config tab](../guides/control-panel.md#pilot), which records the keys you press.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `stop_key` | string | none | the key that stops Pilot, such as `super+shift+escape`. An empty value means no key |
+| `talk_key` | string | none | the key that turns Pilot's microphone on and off. It can't be the same as `stop_key` |
+
+A key is written as words joined with `+`: any of `super`, `ctrl`, `alt` and `shift`, then one of `a` to `z`, `0` to `9`, `f1` to `f24`, `escape`, `space`, `tab`, `return`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `pause`, `print`, `comma`, `period`, `minus`, `equal`, `slash`, `backslash`, `semicolon`, `apostrophe`, `grave`, `bracketleft` or `bracketright`. Name the key without Shift: `super+shift+1`, not `super+!`. It needs `super`, `ctrl` or `alt`, except for `f1` to `f24` and `pause`. AFK refuses keys that other programs need, such as `ctrl+c`. A project file can't set these keys, and neither can the web UI.
+
 ### `[secrets]`
 
 | Key | Type | Default | Meaning |

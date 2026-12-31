@@ -95,7 +95,7 @@ func (c *Core) Advise(ctx context.Context, f engine.RouteFlags, prompt string) (
 		if p == d.prefer {
 			continue
 		}
-		alt, ok, err := d.st.routeIn(d.task, p, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(cli)})
+		alt, ok, err := d.st.routeIn(d.task, p, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(cli), Pictures: f.Pictures})
 		if err != nil || !ok {
 			continue
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -120,6 +121,9 @@ func TestPilotNativeGrantNeedsAClock(t *testing.T) {
 	}
 	// Without one, it uses the computer's own. Nothing here sleeps.
 	g, err := newGrant(t.Context(), nil)
+	if runtime.GOOS != "linux" && errors.Is(err, errors.ErrUnsupported) {
+		return // this system has none yet
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,19 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/live"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/turn"
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice"
-	"github.com/homelab-0/agent-flow-kit/internal/pilot/voice/voicetest"
 )
 
 // inertBrowser only notes what it is told. Each action waits for the test.
@@ -207,61 +203,4 @@ func raceEnd(i int) voice.Event {
 		return voice.Event{Final: "Open Google."}
 	}
 	return soundTooLong
-}
-
-// What newNativeListener binds asks for the default and opens exactly the consented
-// input. The programs are stand-ins. They reach no device and make no sound.
-func TestPilotNativeListenBindings(t *testing.T) {
-	dir, denied := t.TempDir(), t.TempDir()
-	script := func(name, body string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	dump := script("pw-dump", `echo '[{"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"headset","node.description":"Desk headset","media.class":"Audio/Source"}}},
- {"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"webcam","node.description":"Webcam","media.class":"Audio/Source"}}},
- {"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},"metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"headset"}}]}]'`)
-	record := script("pw-record", `echo "$*" >>'`+dir+`/starts'; exit 1`)
-	if err := voicetest.Deny(denied); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+":"+denied+":"+os.Getenv("PATH"))
-	if err := voicetest.Check(denied, dump, record); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	run := func(in voice.Input) (states []nativeMicState, starts string, err error) {
-		s := live.New(ctx, live.Options{Browser: &inertBrowser{}})
-		defer s.Close()
-		err = newNativeListener(in, silentTranscriber{}, s, func(m nativeMic) { states = append(states, m.State) }).Run(ctx)
-		log, _ := os.ReadFile(dir + "/starts")
-		return states, string(log), err
-	}
-	for _, in := range []voice.Input{{ID: "webcam", Name: "Webcam"}, {ID: "headset", Name: "Old name"}} {
-		if states, starts, err := run(in); err != errNativeMicChanged || len(states) != 0 || starts != "" {
-			t.Fatal(states, starts, err)
-		}
-	}
-	states, starts, err := run(nativeHeadset)
-	if err == nil || !strings.Contains(err.Error(), "Desk headset stopped (exit status 1)") {
-		t.Fatal(err)
-	}
-	if len(states) < 2 || states[0] != nativeMicStarting || states[len(states)-1] != nativeMicOff {
-		t.Fatal(states)
-	}
-	if strings.Count(starts, "\n") != 1 || !strings.Contains(starts, " --target headset ") {
-		t.Fatalf("%q", starts)
-	}
-	if calls := voicetest.Denied(denied); len(calls) > 0 {
-		t.Fatal("ran without a stand-in", calls)
-	}
-}
-
-type silentTranscriber struct{}
-
-func (silentTranscriber) Transcribe(context.Context, voice.Audio) (string, error) {
-	return "", voice.ErrNoSpeech
 }

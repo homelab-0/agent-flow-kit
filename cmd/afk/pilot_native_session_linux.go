@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/browser"
@@ -275,11 +274,6 @@ func nativeSay(ctx context.Context, err error, text string, known ...error) erro
 
 func nativeKeyLost(err error) error {
 	return nativeShown{"The Stop key stopped working, so the session ended. Press Start to test it again.", err}
-}
-
-func nativeSentence(err error) string {
-	text := err.Error()
-	return strings.ToUpper(text[:1]) + strings.TrimSuffix(text[1:], ".") + "."
 }
 
 // nativeJoin is errors.Join, but leaves a single error as it is.

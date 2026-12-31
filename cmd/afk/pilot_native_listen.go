@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/homelab-0/agent-flow-kit/internal/pilot/live"
@@ -17,6 +18,7 @@ const (
 	nativeMicStarting                       // a recorder is about to open the input
 	nativeMicOn                             // the input delivers sound
 	nativeMicStopping                       // it is closing, but can still be open
+	nativeMicUnsure                         // nobody can tell whether it has closed, and nothing more will come
 )
 
 // nativeMic is what a panel shows about the microphone. Only nativeMicOn has a Level.
@@ -40,6 +42,29 @@ var (
 	errNativeMicChanged = errors.New("the default microphone is not the one you agreed to. Check it, then start again")
 	errNativeMicEnded   = errors.New("the microphone stopped. Check that it is connected, then start again")
 )
+
+// Why there is no speech model.
+var (
+	errNoSpeechModel   = errors.New("Pilot has no speech model to use. It needs whisper-cli from whisper.cpp on your PATH, and either a ggml-tiny.en-q5_1.bin that you trust in afk/voice in your data folder, which is normally ~/.local/share, or an English model that passed afk pilot voice bench in the last 30 days. Then press Start")
+	errBadSpeechModel  = errors.New("none of the speech models in your last afk pilot voice bench passed. Check that whisper-cli is on your PATH and run the benchmark again with another English model, then press Start")
+	errLostSpeechModel = errors.New("Pilot can't use the speech model that passed your last afk pilot voice bench. That model or the whisper-cli on your PATH is missing or no longer the same. Check both and run the benchmark again, then press Start")
+	errNoSpeechFolder  = errors.New("Pilot can't find your AFK data folder. Set HOME to an absolute path, then start Pilot again")
+)
+
+// unmeasuredModels are tried in this order, the fastest first.
+var unmeasuredModels = []string{"ggml-tiny.en-q5_1.bin", "ggml-base.en-q5_1.bin"}
+
+// nativeRecognizer is the part of voice.Whisper that a session uses.
+type nativeRecognizer interface {
+	voice.Transcriber
+	Close()
+}
+
+// nativeReader is the part of voice.Speaker that a session uses.
+type nativeReader interface {
+	ReadPausable(context.Context, string, func() (bool, <-chan struct{})) error
+	Close()
+}
 
 // nativeListener passes what one microphone hears to a session, until its context
 // ends or something fails. It never moves to another microphone, and never starts
@@ -101,14 +126,14 @@ func (l *nativeListener) SetMuted(muted bool) {
 }
 
 // Run listens until ctx ends, permission does, or something fails, and says which.
-// It never returns nil. No recorder is running by then, and the session has stopped
+// It never returns nil. No recorder is running by then, unless it is voice.ErrStillOn, and the session has stopped
 // all work but can go on. Call it once. To start again, ask the person first and
 // then make a new listener.
 //
 // ctx has the deadline and the permission check of the session. A check that refuses
 // without ending ctx is only noticed at the next event, of which there are about ten
 // a second, or when the person unmutes. The end of ctx is noticed at once. It and a
-// refusal come before any other error.
+// refusal come before any other error but voice.ErrStillOn.
 func (l *nativeListener) Run(ctx context.Context) error {
 	defer l.abandon()
 	for {
@@ -260,6 +285,10 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 			ended = true
 		}
 	}
+	if errors.Is(failed, voice.ErrStillOn) { // more important than why it was to close
+		l.show(nativeMic{State: nativeMicUnsure})
+		return failed
+	}
 	l.show(nativeMic{})
 	if refused != nil {
 		return refused
@@ -284,4 +313,9 @@ func (l *nativeListener) record(ctx, rec context.Context, stop context.CancelFun
 func (l *nativeListener) abandon() {
 	l.session.Stop()
 	l.session.Final("")
+}
+
+func nativeSentence(err error) string {
+	text := err.Error()
+	return strings.ToUpper(text[:1]) + strings.TrimSuffix(text[1:], ".") + "."
 }

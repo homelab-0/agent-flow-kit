@@ -1,3 +1,5 @@
+//go:build linux || windows
+
 package voice
 
 import (
@@ -5,14 +7,10 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
 )
 
 // Whisper encodes 30 seconds however short the clip is. Half of that halves
@@ -80,25 +78,17 @@ func (s *warmWhisper) spawn() *helper {
 	ctx, cancel := context.WithCancel(context.Background())
 	stdin, w := io.Pipe()
 	h := &helper{cancel: cancel, stdin: w, out: capture{max: 64 << 10}, done: make(chan struct{})}
-	// "-" is read only after the model has loaded. With it, whisper-cli
-	// prints text only through --output-txt.
-	cmd := exec.Command("/proc/self/fd/4", "--model", "/proc/self/fd/3", "--file", "-", "--language", s.language,
-		"--no-gpu", "--no-timestamps", "--no-prints", "--output-txt", "--audio-ctx", window,
-		"--beam-size", "1", "--best-of", "1")
+	cmd := s.reader("--audio-ctx", window, "--beam-size", "1", "--best-of", "1")
 	if n := min(8, runtime.NumCPU()/2); n > 4 {
 		cmd.Args = append(cmd.Args, "--threads", strconv.Itoa(n))
 	}
-	cmd.Args[0] = s.Path
-	cmd.Env = append(environment(), "LANG=C.UTF-8")
-	cmd.ExtraFiles = []*os.File{s.model, s.binary}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &h.out, &h.logs
-	cmd.Dir = "/"
 	// Unblock exec's copy so a killed helper is reaped at once.
 	context.AfterFunc(ctx, func() { stdin.CloseWithError(context.Canceled) })
 	go func() {
 		defer close(h.done)
 		defer cancel()
-		_, h.err = procgroup.Run(ctx, cmd, nil, 0)
+		h.err = runGroup(ctx, cmd)
 	}()
 	return h
 }
@@ -122,17 +112,14 @@ func (s *warmWhisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	defer stop()
 	limit := time.AfterFunc(transcribeLimit, h.cancel)
 	defer limit.Stop()
-	if short := bytesPerSec*11/10 - len(a.pcm); short > 0 {
-		a.pcm = append(bytes.Clone(a.pcm), make([]byte, short)...)
-	}
-	_, err := h.stdin.Write(a.WAV())
+	_, err := h.stdin.Write(a.padded().WAV())
 	h.stdin.Close()
 	<-h.done
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if !limit.Stop() {
-		return "", errors.New("transcription took over two minutes. Try a smaller model")
+		return "", errSlow
 	}
 	text := h.out.buf.String()
 	empty := len(bytes.TrimSpace(h.out.buf.Bytes())) == 0

@@ -1,14 +1,12 @@
 package voice
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -16,19 +14,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	startLimit      = 5 * time.Second
-	transcribeLimit = 2 * time.Minute
-)
+const startLimit = 5 * time.Second
 
 // ErrNoRecorder means that there is no pw-record on PATH that can be used.
 var ErrNoRecorder = errors.New("pw-record not found. Voice needs PipeWire's recorder")
 
-var (
-	errLimit   = errors.New("recording limit reached")
-	errNoAudio = errors.New("the recorder delivered no audio. Check the default microphone")
-	language   = regexp.MustCompile(`^([a-z]{2,3}|auto)$`)
-)
+var errNoAudio = errors.New("the recorder delivered no audio. Check the default microphone")
 
 // Recorder captures one microphone with pw-record. It asks pw-dump which one.
 type Recorder struct {
@@ -160,17 +151,6 @@ func (r Recorder) RecordWithEarly(ctx context.Context, finish <-chan struct{}, s
 	return Audio{pcm: pcm.buf.Bytes()[:pcm.buf.Len()&^1]}, nil
 }
 
-// Whisper runs whisper.cpp's whisper-cli once per transcript, on the CPU.
-type Whisper struct {
-	Path, Model, language string
-	binary, model         *os.File
-}
-
-func (w Whisper) Close() {
-	w.binary.Close()
-	w.model.Close()
-}
-
 // Search PATH with the kernel's path semantics. LookPath joins and cleans
 // PATH entries, so "link/.." can silently select a different executable.
 // As with LookPath, never implicitly run from a relative PATH entry.
@@ -232,7 +212,7 @@ func fromCWD(path string) (string, error) {
 // for whisper-cli on PATH. Call Close to release both pinned files.
 func NewWhisper(path, model, lang string) (Whisper, error) {
 	if !language.MatchString(lang) {
-		return Whisper{}, errors.New("use a language code such as en, or auto")
+		return Whisper{}, errLanguage
 	}
 	if path == "" {
 		path = "whisper-cli"
@@ -289,41 +269,33 @@ func (w Whisper) Transcribe(ctx context.Context, a Audio) (string, error) {
 	}
 	file := os.NewFile(uintptr(fd), "afk-voice")
 	defer file.Close()
-	// Older whisper.cpp versions ignore clips under a second. Pad a copy so
-	// a short "yes" still counts.
-	if short := bytesPerSec*11/10 - len(a.pcm); short > 0 {
-		a.pcm = append(bytes.Clone(a.pcm), make([]byte, short)...)
-	}
-	if _, err := file.Write(a.WAV()); err != nil {
+	if _, err := file.Write(a.padded().WAV()); err != nil {
 		return "", errors.New("could not fill the private audio buffer")
 	}
-	limited, cancel := context.WithTimeout(ctx, transcribeLimit)
-	defer cancel()
 	// ExtraFiles become descriptors 3, 4 and 5 in the child. No approved
 	// path is resolved a second time after the user starts recording.
 	cmd := exec.Command("/proc/self/fd/5", "--model", "/proc/self/fd/4", "--file", "/proc/self/fd/3", "--language", w.language,
 		"--no-gpu", "--no-timestamps", "--no-prints")
+	return transcript(ctx, w.prepared(cmd, file, w.model, w.binary))
+}
+
+// reader is whisper-cli with a WAV file as its standard input.
+func (w Whisper) reader(options ...string) *exec.Cmd {
+	cmd := exec.Command("/proc/self/fd/4", w.fromStdin("/proc/self/fd/3", options)...)
+	return w.prepared(cmd, w.model, w.binary)
+}
+
+func (w Whisper) prepared(cmd *exec.Cmd, files ...*os.File) *exec.Cmd {
 	cmd.Args[0] = w.Path
 	cmd.Env = append(environment(), "LANG=C.UTF-8")
-	cmd.ExtraFiles = []*os.File{file, w.model, w.binary}
-	out, logs := &capture{max: 64 << 10}, &tail{}
-	cmd.Stdout, cmd.Stderr = out, logs
+	cmd.ExtraFiles = files
 	cmd.Dir = "/"
-	_, err = procgroup.Run(limited, cmd, nil, 0)
-	switch {
-	case ctx.Err() != nil:
-		return "", ctx.Err()
-	case limited.Err() != nil:
-		return "", errors.New("transcription took over two minutes. Try a smaller model")
-	case out.over:
-		return "", errors.New("whisper-cli printed too much text")
-	case err != nil:
-		return "", fmt.Errorf("whisper-cli failed (%s). Check that the model works with your whisper.cpp version", outcome(err))
-	case len(bytes.TrimSpace(out.buf.Bytes())) == 0 && bytes.Contains(logs.buf, []byte("error:")):
-		// Some versions exit 0 after failing to read the audio.
-		return "", errors.New("whisper-cli could not read the recording")
-	}
-	return out.buf.String(), nil
+	return cmd
+}
+
+func runGroup(ctx context.Context, cmd *exec.Cmd) error {
+	_, err := procgroup.Run(ctx, cmd, nil, 0)
+	return err
 }
 
 // environment passes on what these programs need to start. API keys and the
@@ -336,51 +308,4 @@ func environment(names ...string) []string {
 		}
 	}
 	return env
-}
-
-// outcome omits program output and paths, which could carry private text.
-func outcome(err error) string {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return exit.Error()
-	}
-	if err == nil {
-		return "exit status 0"
-	}
-	return "could not run it"
-}
-
-// capture keeps up to max bytes and reports the first, all and the excess ones.
-type capture struct {
-	buf               bytes.Buffer
-	max               int
-	first, more, full func()
-	over              bool
-}
-
-func (c *capture) Write(p []byte) (int, error) {
-	if len(p) > 0 && c.buf.Len() == 0 && c.first != nil {
-		c.first()
-	}
-	if len(p) > 0 && c.more != nil {
-		c.more()
-	}
-	if room := c.max - c.buf.Len(); len(p) > room {
-		c.buf.Write(p[:room])
-		c.over = true
-		if c.full != nil {
-			c.full()
-		}
-		return room, errLimit
-	}
-	return c.buf.Write(p)
-}
-
-// tail drains a stream, keeping the end of it.
-type tail struct{ buf []byte }
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.buf = append(t.buf, p...)
-	t.buf = t.buf[max(0, len(t.buf)-4096):]
-	return len(p), nil
 }

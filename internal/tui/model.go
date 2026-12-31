@@ -627,7 +627,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.panel != nil {
 		_, own := msg.(panelResult)
 		switch msg.(type) {
-		case tea.KeyPressMsg, tea.PasteMsg:
+		case tea.KeyPressMsg, tea.PasteMsg, tea.KeyReleaseMsg, tea.KeyboardEnhancementsMsg:
 			own = true
 		}
 		// Keys, and everything the panel's own commands send back, so an

@@ -4,6 +4,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -773,7 +774,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL, DirectLocalTrial: lim.DirectLocalTrial,
-		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
+		KeepModel: lim.KeepModel, Pinned: lim.Pinned, Pictures: lim.Pictures,
 		Light:      task == "quick",
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered || lim.AllowMetered,
@@ -975,6 +976,23 @@ func enginePin(r *router.Router, requested string) (model, source string) {
 // a gateway or to a local model is checked against the rules as what it
 // is: the pin alone would be read as the CLI on its own sign-in.
 func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt string, held, restart *engine.Route) (*decision, error) {
+	d, err := c.decideAny(ctx, f, prompt, held, restart)
+	if err != nil || !f.Pictures {
+		return d, err
+	}
+	// A route that was named, held or restarted skipped the router's own
+	// check of what takes pictures.
+	r, err := toEngineRoute(d.choice)
+	if err != nil {
+		return nil, err
+	}
+	if !d.st.r.RouteTakesPictures(r) {
+		return nil, &NoRouteError{fmt.Sprintf("this task has pictures, and AFK doesn't know that %s / %s takes them", r.Harness, r.Model)}
+	}
+	return d, nil
+}
+
+func (c *Core) decideAny(ctx context.Context, f engine.RouteFlags, prompt string, held, restart *engine.Route) (*decision, error) {
 	repo := f.Repo
 	if repo == "" {
 		repo = c.Cwd
@@ -1048,6 +1066,15 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			return nil, &NotInstalledError{"none of the CLIs installed can take a caller's tools (" + strings.Join(ToolCLIs(), ", ") + " can)"}
 		}
 		installed = left
+	}
+	if f.Pictures {
+		installed = slices.DeleteFunc(slices.Clone(installed), func(h string) bool {
+			m, _ := harness.ManifestFor(h)
+			return m.Pictures.Input == ""
+		})
+		if len(installed) == 0 || f.Harness != "" && !contains(installed, f.Harness) {
+			return nil, &NotInstalledError{"this task has pictures, and AFK knows of no way to give them to " + cmp.Or(f.Harness, "any CLI installed here")}
+		}
 	}
 	pinH, pinM := f.Harness, f.Model
 	if pinH != "" && !contains(installed, pinH) {
@@ -1349,7 +1376,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			d.list, d.mcpHave = need.Have, need.Have
 		}
 	}
-	in := router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)}
+	in := router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf), Pictures: f.Pictures}
 	var r router.Route
 	ok, err := false, error(nil)
 	if len(sharedBusy) > 0 {
@@ -1370,6 +1397,13 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !ok && f.Pictures {
+		// Pictures are the reason only when the task had a route without.
+		in.Pictures = false
+		if _, had, err := st.routeIn(task, prefer, in); had && err == nil {
+			return nil, &NoRouteError{"this task has pictures, and none of the models AFK could use for it now on " + strings.Join(d.list, ",") + " is known to take them"}
+		}
 	}
 	if !ok && f.NoPlan {
 		return nil, &PlanRunsError{}
@@ -1458,6 +1492,7 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 			engine.ReportProgress(ctx, engine.Progress{Kind: "add", Harnesses: extra})
 		}
 		for _, rw := range rows {
+			rw.lim.Pictures = f.Pictures
 			r, ok, err := d.st.routeIn(d.task, d.prefer, rw.lim)
 			if err != nil || !ok {
 				engine.ReportProgress(ctx, engine.Progress{Kind: "skip", Harness: rw.key})

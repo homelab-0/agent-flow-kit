@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -35,29 +36,7 @@ type nativeSpeech struct {
 	close func()
 }
 
-var (
-	errOtherSpeech = errors.New("Pilot speech only works for the session that opened it")
-
-	errNoSpeechModel   = errors.New("Pilot has no speech model to use. It needs whisper-cli from whisper.cpp on your PATH, and either a ggml-tiny.en-q5_1.bin that you trust in afk/voice in your data folder, which is normally ~/.local/share, or an English model that passed afk pilot voice bench in the last 30 days. Then press Start")
-	errBadSpeechModel  = errors.New("none of the speech models in your last afk pilot voice bench passed. Check that whisper-cli is on your PATH and run the benchmark again with another English model, then press Start")
-	errLostSpeechModel = errors.New("Pilot can't use the speech model that passed your last afk pilot voice bench. That model or the whisper-cli on your PATH is missing or no longer the same. Check both and run the benchmark again, then press Start")
-	errNoSpeechFolder  = errors.New("Pilot can't find your AFK data folder. Set HOME to an absolute path, then start Pilot again")
-)
-
-// unmeasuredModels are tried in this order, the fastest first.
-var unmeasuredModels = []string{"ggml-tiny.en-q5_1.bin", "ggml-base.en-q5_1.bin"}
-
-// nativeRecognizer is the part of voice.Whisper that a session uses.
-type nativeRecognizer interface {
-	voice.Transcriber
-	Close()
-}
-
-// nativeReader is the part of voice.Speaker that a session uses.
-type nativeReader interface {
-	ReadPausable(context.Context, string, func() (bool, <-chan struct{})) error
-	Close()
-}
+var errOtherSpeech = errors.New("Pilot speech only works for the session that opened it")
 
 // openNativeSpeech finds the local programs and the model of the session that ctx was
 // made from, and holds them open. It installs and runs nothing, and opens no microphone.
@@ -150,9 +129,14 @@ func readPermitted(ctx context.Context, permit func(context.Context) error, r na
 
 // findRecognizer prefers the model that did best in the person's own English benchmark,
 // if its scores still count and neither it nor whisper-cli has changed. Otherwise it
-// takes a model that the person put in AFK's data folder, unless it seems to be one that
-// failed there. It asks permit between the steps.
+// takes a model from AFK's data folder, unless it has another size than the published one
+// or seems to be one that failed there. It asks permit between the steps.
 func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
+	return findModel(permit, unmeasuredModels)
+}
+
+// findModel is findRecognizer with another order.
+func findModel(permit func() error, unmeasured []string) (nativeRecognizer, string, error) {
 	opts := voiceOptions{auto: true, language: "en"}
 	if w, err := opts.recognizer(io.Discard); err == nil {
 		return w, "Measured" + modelName(w.Model), nil
@@ -166,7 +150,7 @@ func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, "", errNoSpeechFolder
 	}
-	for _, model := range unmeasuredModels {
+	for _, model := range unmeasured {
 		if err := permit(); err != nil {
 			return nil, "", err
 		}
@@ -175,7 +159,7 @@ func findRecognizer(permit func() error) (nativeRecognizer, string, error) {
 			continue
 		}
 		files, err := w.Stamps()
-		if err == nil && !seemsToFail(board, model, files) {
+		if err == nil && stampSize(files.Model) == strconv.FormatInt(modelSizes[model], 10) && !seemsToFail(board, model, files) {
 			return w, "Unmeasured" + modelName(model), nil
 		}
 		w.Close()
@@ -211,6 +195,9 @@ func seemsToFail(b voice.Board, name string, files voice.Stamps) bool {
 	}
 	return alike && !passed
 }
+
+// modelSizes are those of the published files. Another size is a broken one.
+var modelSizes = map[string]int64{"ggml-tiny.en-q5_1.bin": 32166155, "ggml-base.en-q5_1.bin": 59721011}
 
 // modelStamp is how voice.Stamps writes the inode, size and two times of a file.
 var modelStamp = regexp.MustCompile(`^[0-9]+:([1-9][0-9]*):-?[0-9]+:-?[0-9]+$`)

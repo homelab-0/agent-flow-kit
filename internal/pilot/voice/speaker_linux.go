@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/homelab-0/agent-flow-kit/internal/procgroup"
 )
@@ -56,13 +55,7 @@ func (s *Speaker) ReadPausable(ctx context.Context, text string, state func() (b
 	cmd.ExtraFiles = []*os.File{s.binary}
 	cmd.Dir = "/"
 	cmd.Env = append(environment("XDG_RUNTIME_DIR", "PIPEWIRE_RUNTIME_DIR"), "LANG=C.UTF-8")
-	text = strings.Map(func(r rune) rune {
-		if r == '[' || r == ']' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return ' '
-		}
-		return r
-	}, text)
-	cmd.Stdin = strings.NewReader(strings.Join(strings.Fields(text), " "))
+	cmd.Stdin = strings.NewReader(readable(text))
 	err := waitReleased(limited, state)
 	if err == nil {
 		_, err = procgroup.RunPausable(limited, cmd, nil, 0, state)

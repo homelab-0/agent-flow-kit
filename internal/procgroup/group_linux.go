@@ -1,4 +1,4 @@
-// Package procgroup controls the lifetime of local Linux subprocesses.
+// Package procgroup controls the lifetime of local subprocesses.
 package procgroup
 
 import (

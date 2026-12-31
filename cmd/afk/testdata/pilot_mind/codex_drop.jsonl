@@ -1,0 +1,6 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"click 1 1\nclick 640 48"}}
+{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion: stream closed before response.completed)"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"click 1 1\nclick 640 480"}}
+{"type":"turn.completed"}

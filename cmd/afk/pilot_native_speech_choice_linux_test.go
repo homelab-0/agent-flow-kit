@@ -142,8 +142,10 @@ func TestPilotNativeSpeechFollowsAFailure(t *testing.T) {
 
 		// A different model, or scores that say nothing about this one.
 		{"failed, then replaced by one of another size", func(t *testing.T, f speechFiles) {
-			f.scores(t, 0, benched{path: f.model(t, "tiny"), failed: true})
-			f.write(t, filepath.Join(f.models, tinyModel), "a better one")
+			path := filepath.Join(f.models, tinyModel)
+			f.write(t, path, "broken")
+			f.scores(t, 0, benched{path: path, failed: true})
+			f.model(t, "tiny")
 		}, tiny, nil},
 		{"another name failed", func(t *testing.T, f speechFiles) {
 			f.scores(t, 0, benched{path: f.elsewhere(t, "", baseModel, "base"), failed: true})

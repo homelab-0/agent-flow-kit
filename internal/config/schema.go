@@ -48,6 +48,7 @@ type Config struct {
 	Host         Host                 `toml:"host"`
 	Web          Web                  `toml:"web"`
 	Terminal     Terminal             `toml:"terminal"`
+	Pilot        Pilot                `toml:"pilot"`
 	Secrets      Secrets              `toml:"secrets"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
@@ -214,6 +215,13 @@ type Terminal struct {
 	// auto (the default) in a terminal known to read it, such as Orca; on
 	// in any terminal; off never.
 	Status string `toml:"status,omitempty"`
+}
+
+// Pilot is the keys that work from anywhere while Pilot runs ([pilot]), such
+// as super+shift+escape. Whether one is good is for the caller to say.
+type Pilot struct {
+	StopKey string `toml:"stop_key,omitempty"` // stops Pilot
+	TalkKey string `toml:"talk_key,omitempty"` // turns its microphone on and off
 }
 
 // Secrets is where AFK keeps the secrets you give it ([secrets]).
@@ -833,6 +841,11 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("route.prefer", c.Route.Prefer, Prefers)
 	oneOf("route.failover", c.Route.Failover, Failovers)
 	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
+	for _, k := range [][2]string{{"pilot.stop_key", c.Pilot.StopKey}, {"pilot.talk_key", c.Pilot.TalkKey}} {
+		if len(k[1]) > 64 || strings.ContainsFunc(k[1], func(r rune) bool { return r < ' ' || r > '~' }) {
+			bad(k[0], "a key such as super+shift+escape, in at most 64 plain characters")
+		}
+	}
 	oneOf("session.rollover", c.Session.Rollover, Rollovers)
 	if _, err := UsageEvery(c.Host.UsageEvery); err != nil {
 		bad("host.usage_every", "%s", err)

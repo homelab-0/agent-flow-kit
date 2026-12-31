@@ -33,7 +33,7 @@ func TestNoCompactEnv(t *testing.T) {
 	if _, ok := p.EnvSet["DISABLE_AUTO_COMPACT"]; ok {
 		t.Errorf("codex got Claude's variable: %v", p.EnvSet)
 	}
-	p, err = c.launchPlan(context.Background(), claude, "print", "answer", nil, "hi", "", "")
+	p, err = c.launchPlan(context.Background(), claude, "print", "answer", nil, "hi", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

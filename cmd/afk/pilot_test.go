@@ -462,3 +462,16 @@ func TestPilotReviewLeavesOutVendorUsage(t *testing.T) {
 		t.Error("the review started a CLI", rig.ran)
 	}
 }
+
+func TestPilotWindows(t *testing.T) {
+	const line, want = "(Linux, Wayland, shows its terms)\nor the panel (Linux)\n", "(Windows, shows its terms)\nor the panel (Linux)\n"
+	if got := pilotHelpOn("windows", line); got != want || pilotHelpOn("darwin", line) != line {
+		t.Error(got)
+	}
+	for path, ok := range map[string]bool{"/bin/codex": true, `C:\x\codex.exe`: true, `C:\x\codex.cmd`: false, `C:\x\codex.BAT`: false} {
+		// The prompt of the second goes to its input, where nothing reads it as a command.
+		if err := pilotScriptCheck("codex", path); (err == nil) != ok || pilotScriptCheck("claude", path) != nil {
+			t.Error(path, err)
+		}
+	}
+}

@@ -132,6 +132,7 @@ var webGroups = []string{"Routing", "Route rules", "Conversations", "Context", "
 // they cost money, widen what can reach AFK, or run things.
 var webNever = []string{
 	"route.allow_metered", "route.zero_spend", "assist.allow_metered", "host.service", "host.serve", webOpenKey,
+	tui.PilotStopHotkey, tui.PilotTalkHotkey, tui.PilotVoiceSetupKey, tui.PilotStartKey,
 	pilotOpenKey, tui.PilotInspectKey, tui.PilotStopTestKey, tui.PilotTalkKey, tui.PilotVoiceKey, tui.PilotWriterKey, tui.PilotComposeKey,
 }
 

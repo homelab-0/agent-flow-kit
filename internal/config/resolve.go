@@ -328,6 +328,7 @@ type Settings struct {
 	RolloverSummary            bool
 	// TerminalStatus is terminal.status: auto, on or off.
 	TerminalStatus string
+	Pilot          Pilot // [pilot], as written
 	// SecretsBackend is secrets.backend: auto, keychain or vault.
 	SecretsBackend string
 	// SecretsVault and SecretsOnePassword are [secrets.vault] and
@@ -676,6 +677,7 @@ func Resolve(e Env) (Settings, error) {
 	if c.Terminal.Status != "" {
 		s.TerminalStatus = c.Terminal.Status
 	}
+	s.Pilot = c.Pilot
 	if c.Secrets.Backend != "" {
 		s.SecretsBackend = c.Secrets.Backend
 	}

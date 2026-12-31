@@ -53,6 +53,15 @@ verified = "0.172.0"
 [stream]
 format = "codex-items"
 
+# codex exec -i=<file>. Without the "=", -i takes every word after it as
+# another file, "resume" and the session id too. The models are those Codex's own model list gives
+# the input modality "image"; one it doesn't list there is left out.
+[pictures]
+input = "files"
+flags = ["-i={file}"]
+models = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]
+checked = "0.180.0"
+
 [modes]
 verified = "0.172.0"
 older_before = "0.172.0"

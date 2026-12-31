@@ -1,11 +1,30 @@
 package voice
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// A mute can come while the microphone is being opened. Then no recording starts.
+func TestBegin(t *testing.T) {
+	ctx, mute := context.WithCancel(t.Context())
+	started := false
+	start := func() error { started = true; return nil }
+	if err := begin(ctx, func() error { mute(); return nil }, start); err != context.Canceled || started {
+		t.Error(err, started)
+	}
+	refused := errors.New("no")
+	if err := begin(t.Context(), func() error { return refused }, start); err != refused || started {
+		t.Error(err, started)
+	}
+	if err := begin(t.Context(), func() error { return nil }, start); err != nil || !started {
+		t.Error(err, started)
+	}
+}
 
 // Words must not become final long after they were said, whatever held them
 // up. What a single gap or burst may do is unchanged.

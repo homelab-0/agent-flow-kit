@@ -16,6 +16,10 @@ import (
 // ErrNoSpeech means there was nothing to transcribe.
 var ErrNoSpeech = errors.New("no speech recognized")
 
+// ErrStillOn is what listening ends with, whatever else ended it, if nobody can tell
+// whether the microphone is off.
+var ErrStillOn = errors.New("the microphone may still be on, as Windows did not answer when AFK turned it off. Close AFK's window to be sure")
+
 const maxTranscript = 8 << 10
 
 // A Transcriber turns bounded audio into raw text. It must stop its own
@@ -113,4 +117,11 @@ func clean(raw string) (string, error) {
 		return "", ErrNoSpeech
 	}
 	return text, nil
+}
+
+// readable drops what a voice could take for phonemes or a command.
+func readable(text string) string {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return r == '[' || r == ']' || unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
 }

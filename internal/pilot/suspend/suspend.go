@@ -27,7 +27,10 @@ type Watch struct {
 	start time.Duration
 }
 
-var errBackwards = errors.New("the clock for time asleep went backwards")
+var (
+	errBackwards   = errors.New("the clock for time asleep went backwards")
+	errInterrupted = errors.New("reading the clocks was interrupted every time")
+)
 
 // Start begins to measure now.
 func Start(c Clock) (Watch, error) {
@@ -52,3 +55,22 @@ func (w Watch) Asleep() (time.Duration, error) {
 // maxRead is how long one reading of a Clock may take, and so how far off it can
 // be. The comments above give it as a number.
 const maxRead = 10 * time.Millisecond
+
+// difference returns how far the clock that includes time asleep is ahead of the one
+// that is otherwise the same. If the process was held up in between, that would look
+// like sleep, so it tries again a few times.
+func difference(clock func(all bool) (time.Duration, error)) (time.Duration, error) {
+	for range 10 {
+		var at [3]time.Duration
+		for i := range at {
+			var err error
+			if at[i], err = clock(i == 1); err != nil {
+				return 0, err
+			}
+		}
+		if took := at[2] - at[0]; took >= 0 && took <= maxRead {
+			return at[1] - at[0], nil
+		}
+	}
+	return 0, errInterrupted
+}

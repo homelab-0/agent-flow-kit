@@ -366,6 +366,7 @@ type ConfigEdit struct {
 	// unless it reads as a reference: the add-a-gateway row, where a key
 	// can be pasted after the address.
 	MaskAfterAddress bool
+	Record           *KeyRecord // a row for a key that is pressed, not typed
 }
 
 type panelData struct {
@@ -456,7 +457,10 @@ type Panel struct {
 	cfgKey, cfgText, cfgHint string
 	// cfgNext is the row to open once the Config tab reloads.
 	cfgNext   string
-	cfgRemove string // the section x was pressed on once
+	cfgRemove string       // the section x was pressed on once
+	rec       *keyRecorder // a key being recorded, for the row recKey
+	recKey    string
+	lateStop  context.CancelFunc // ends the last configLate
 	// A switch waiting for its yes: the key, and what is asked.
 	cfgAskKey, cfgAsk string
 	// cfgAskDo is the verb when the question is about an action row, and
@@ -498,7 +502,7 @@ func NewPanel(ctx context.Context, src PanelSource, theme Theme, tab Tab, versio
 	ctx, stop := context.WithCancel(ctx)
 	panelIDs++
 	return &Panel{id: panelIDs, gens: map[Tab]int{}, src: src, theme: theme, tab: tab, sel: map[Tab]int{}, view: map[Tab]int{}, loading: map[Tab]bool{},
-		data: panelData{err: map[Tab]string{}}, filter: map[Tab]string{}, ctx: ctx, stop: stop, now: now, version: version}
+		data: panelData{err: map[Tab]string{}}, filter: map[Tab]string{}, ctx: ctx, stop: stop, lateStop: func() {}, now: now, version: version}
 }
 
 // Close stops the loads still running.
@@ -553,6 +557,12 @@ func (p *Panel) load(tab Tab) tea.Cmd {
 // Update handles a message. It returns whether the panel is done (back
 // to the composer, or quit).
 func (p *Panel) Update(msg tea.Msg) tea.Cmd {
+	if p.rec != nil {
+		switch msg.(type) {
+		case tea.KeyPressMsg, tea.KeyReleaseMsg, tea.PasteMsg, tea.KeyboardEnhancementsMsg, keyRecordMsg:
+			return p.recording(msg)
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
@@ -603,9 +613,22 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			}
 		}
 		p.refilter(msg.tab)
-		if msg.tab == TabConfig && p.cfgNext != "" {
-			p.openNext()
+		if msg.tab == TabConfig {
+			if p.cfgNext != "" {
+				p.openNext()
+			}
+			return p.configLate(msg.gen)
 		}
+	case configLateMsg:
+		if msg.panel != p.id || msg.gen != p.gens[TabConfig] {
+			return nil // a newer load asks again
+		}
+		for i, row := range p.raw.config.Rows {
+			if v, ok := msg.values[row[0]]; ok {
+				p.raw.config.Rows[i][1] = v
+			}
+		}
+		p.refilter(TabConfig)
 	case mcpToolsMsg:
 		if msg.panel != p.id || msg.gen != p.toolsGen {
 			return nil // a newer listing replaced this one
@@ -1068,6 +1091,9 @@ func (p *Panel) key(k string) tea.Cmd {
 			default:
 				p.cfgRemove = e.Remove
 				p.notice = "press x again to remove " + e.Remove + " from config.toml"
+				if e.Record != nil {
+					p.notice = "press x again to clear this key"
+				}
 				if name, ok := strings.CutPrefix(e.Remove, "pack."); ok {
 					p.notice = "press x again to remove the pack " + name + " (its folder and its line in afk.lock)"
 				}
@@ -1291,6 +1317,8 @@ func (p *Panel) Lines() []line {
 	var hint line
 	p.askDrawn, p.askRows = false, 0
 	switch {
+	case p.rec != nil:
+		body, hint = p.rec.lines(t, w)
 	case p.data.err[p.tab] != "":
 		body = []line{{sg(t.Warn, " ! "+p.data.err[p.tab])}, nil, {sg(t.Dim, " r to try again")}}
 	case !p.loaded(p.tab):
@@ -1375,7 +1403,7 @@ func (p *Panel) Lines() []line {
 	// The tab's own keys on the left, the panel's at the right; the
 	// tab's on a second row when both don't fit.
 	filter := filterable(p.tab) && !(p.tab == TabMCP && p.tools != nil) && !(p.tab == TabHarnesses && p.files != nil)
-	typingValue := p.tab == TabConfig && p.cfgKey != "" || p.tab == TabHarnesses && p.files != nil && p.files.typing != "" || p.ask != nil && p.ask.tab == p.tab || p.pal != nil || p.tab == TabAPI && p.apiModal()
+	typingValue := p.rec != nil || p.tab == TabConfig && p.cfgKey != "" || p.tab == TabHarnesses && p.files != nil && p.files.typing != "" || p.ask != nil && p.ask.tab == p.tab || p.pal != nil || p.tab == TabAPI && p.apiModal()
 	hints := hintPairs(hint)
 	var right [][2]string
 	if !typingValue {
@@ -1500,6 +1528,9 @@ func (p *Panel) subtitle(w int) line {
 func (p *Panel) View() tea.View {
 	v := tea.NewView(join(p.Lines()))
 	v.AltScreen = true
+	if p.rec != nil {
+		p.rec.ask(&v)
+	}
 	return v
 }
 
@@ -1854,7 +1885,11 @@ func (p *Panel) configLines(w int) ([]line, line) {
 	}
 	hint := line{sg(t.Key, "↵"), sg(t.Dim, " change  ")}
 	if _, _, e, _ := p.configRow(); e.Remove != "" {
-		hint = append(hint, sg(t.Key, "x"), sg(t.Dim, " remove "+e.Remove+"  "))
+		what := "remove " + e.Remove
+		if e.Record != nil {
+			what = "clear this key"
+		}
+		hint = append(hint, sg(t.Key, "x"), sg(t.Dim, " "+what+"  "))
 	}
 	hint = append(hint, sg(t.Key, "e"), sg(t.Dim, " edit config.toml  "))
 	return out, hint
@@ -1941,6 +1976,18 @@ func (p *Panel) configChange(step int) tea.Cmd {
 	if !ok {
 		p.notice = key + " can't be changed here yet; e opens config.toml"
 		return nil
+	}
+	if e.Record != nil {
+		var cmd tea.Cmd
+		p.recKey = key
+		p.rec, cmd = newKeyRecorder(p.ctx, *e.Record, p.now)
+		return cmd
+	}
+	if key == PilotStartKey {
+		return p.run("pilot", "drive") // its own first screen asks
+	}
+	if key == PilotVoiceSetupKey {
+		return p.run("pilot", "voice", "setup") // it asks before each thing it gets
 	}
 	if e.Action != "" {
 		p.cfgAskKey, p.cfgAsk, p.cfgAskDo, p.cfgAskYes = key, e.Confirm, e.Action, "yes"

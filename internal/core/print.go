@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -34,7 +35,18 @@ type PrintRequest struct {
 	// CurrentTask excludes historical handoff notes for routing. Prompt
 	// still carries the complete request for the agent.
 	CurrentTask *string
-	Pass        []string
+	// Pictures go with the prompt (PNG, JPEG, GIF or WebP). The route is
+	// then one that takes them.
+	Pictures [][]byte
+	// Turns, when set, keeps the run open: each one received is sent to
+	// the same process, until the channel is closed. The caller reads the
+	// answers from Line, and sends the next turn after one has ended. The
+	// CLI can end at any time, and nothing receives after that, so a sender
+	// must also watch for Print returning. A turn with a picture of no type
+	// AFK knows isn't sent, and ends the run with an error. Only a CLI that
+	// takes messages can (CanStayOpen); there is no failover.
+	Turns <-chan Turn
+	Pass  []string
 	// Started, when set, is told the route of each attempt as it starts.
 	Started func(engine.Route)
 	// BeforeAttempt can veto the actual route and inputs immediately
@@ -189,6 +201,18 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if req.Prompt == "" {
 		return oneshot.Result{}, &UsageError{"-p needs a prompt"}
 	}
+	if len(req.Pictures) > 0 || req.Turns != nil { // a later turn may have some
+		req.Flags.Pictures = true
+		if err := checkPictures(req.Pictures); err != nil {
+			return oneshot.Result{}, err
+		}
+	}
+	if req.Turns != nil {
+		if req.Continue != nil {
+			return oneshot.Result{}, &UsageError{"a run that stays open starts its own conversation"}
+		}
+		req.Stop = func() bool { return true }
+	}
 	var held *engine.Route
 	if cv := req.Continue; cv != nil {
 		if cv.Route.Harness == "" || !session.ValidID(cv.Session) {
@@ -327,7 +351,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 			if err != nil {
 				return engine.Route{}, false
 			}
-			r, ok, err := st.routeIn(d.task, d.prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool, ExcludePools: d.exclude, OnlyPools: d.only})
+			r, ok, err := st.routeIn(d.task, d.prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool, ExcludePools: d.exclude, OnlyPools: d.only, Pictures: req.Flags.Pictures})
 			if err != nil || !ok {
 				return engine.Route{}, false
 			}
@@ -505,7 +529,14 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	if req.Continue != nil {
 		sess = req.Continue.Session
 	}
-	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess, req.Flags.Tools)
+	give, err := givePictures(r.Harness, req)
+	if err != nil {
+		return oneshot.Output{Exit: 127, LaunchError: err.Error()}, false
+	}
+	defer give.clean()
+	ctx = context.WithValue(ctx, feederKey{}, give.feed)
+	pass = append(append([]string{}, pass...), give.flags...)
+	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess, req.Flags.Tools, give.feed != nil)
 	if err != nil {
 		reason := err.Error()
 		var pe *engine.PlanError
@@ -653,6 +684,9 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	}
 	stdout, stderr = red.Stream(stdout), red.Tail(stderr)
 	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: modeNote, ConfigNote: configNote, InstructionsNote: instrNote}
+	if why := give.refused.Load(); why != nil {
+		out.AdmissionDenied, out.LaunchError = true, *why
+	}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
 			out.Answer = red.Tail(b)
@@ -685,6 +719,7 @@ func defaultHeadless(ctx context.Context, argv []string) (*exec.Cmd, func() erro
 // execHeadless runs argv with stdin on /dev/null and its output captured.
 // Cancelling ctx (Ctrl-C) interrupts the CLI and waits a little for it.
 // line, when set, is given each line of its output as it is printed.
+// A feeder in ctx (feederKey) writes its stdin instead.
 // started is whether the CLI's process was started at all: false for a
 // binary that could not be run, or a run cancelled before it began.
 func execHeadless(ctx context.Context, argv, env []string, dir string, line func([]byte), pilot bool) (out, errOut []byte, exit int, started bool) {
@@ -703,6 +738,16 @@ func execHeadless(ctx context.Context, argv, env []string, dir string, line func
 		tee = &lineTee{w: &stdout, fn: line}
 		cmd.Stdout = tee
 		defer tee.flush()
+	}
+	if feed, _ := ctx.Value(feederKey{}).(feeder); feed != nil {
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, []byte(err.Error()), 127, false
+		}
+		stdout.sent = new(atomic.Bool)
+		fctx, done := context.WithCancel(ctx)
+		defer done()
+		go feed(fctx, in, stdout.sent)
 	}
 	err := run()
 	if err == nil {
@@ -784,10 +829,16 @@ type capped struct {
 	skipping  bool   // the current line is too long to keep
 	result    []byte
 	usage     []byte
+	// sent is set as a run that stays open is sent another turn. Only the
+	// last turn's output is kept, with the last plan usage of any.
+	sent *atomic.Bool
 }
 
 func (w *capped) Write(p []byte) (int, error) {
 	n := len(p)
+	if w.sent != nil && w.sent.Swap(false) {
+		w.nextTurn()
+	}
 	if !w.dropped {
 		room := w.max - w.Len()
 		if len(p) <= room {

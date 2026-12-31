@@ -153,7 +153,7 @@ func (p *Panel) filterLine() line {
 	switch {
 	case p.typing:
 		return line{sg(t.Key, " /"), sg(t.Plain, " "+f), sg(t.Accent, "▏"), sg(t.Dim, "   "), sg(t.Key, "↵"), sg(t.Dim, " keep  "), sg(t.Key, "esc"), sg(t.Dim, " clear")}
-	case f != "":
+	case f != "" && p.rec == nil:
 		return line{sg(t.Dim, " filter "), sg(t.Plain, f), sg(t.Dim, "   "), sg(t.Key, "/"), sg(t.Dim, " change  "), sg(t.Key, "esc"), sg(t.Dim, " clear")}
 	}
 	return nil

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -143,7 +144,9 @@ func TestPilotTalkTerminal(t *testing.T) {
 // A real controlling terminal with only local stand-ins. Neither the
 // transcript nor a stale recording code can authorize a send or a command.
 func TestPilotTalkVoice(t *testing.T) {
+	const loaded = "test program loaded"
 	if model := os.Getenv("AFK_PRIVATE_TALK_MODEL"); model != "" {
+		fmt.Println(loaded)
 		review := func(ctx context.Context, current, prompt string, local bool, emit func(string)) (pilot.Offer, error) {
 			if !local || current != "/auto" || prompt != current {
 				t.Fatal("speech changed mode or history", local, current, prompt)
@@ -168,7 +171,7 @@ func TestPilotTalkVoice(t *testing.T) {
 	master, fd := writerPTY(t)
 	slave := os.NewFile(uintptr(fd), "private-tty")
 	defer slave.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPilotTalkVoice$")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
@@ -178,9 +181,15 @@ func TestPilotTalkVoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { cancel(); _ = cmd.Wait() }()
+	// Only loading this test program takes long: 0.7 s with the race detector, and
+	// several times that on a busy machine. What Pilot does itself takes
+	// milliseconds, so its own limits start after that and stay short.
+	_, early, _ := strings.Cut(readPilotPTY(t, master, "", loaded, time.Minute), loaded)
+	defer time.AfterFunc(6*time.Second, cancel).Stop()
 	step := func(prompt, input string) string {
 		t.Helper()
-		line := readPilotPTY(t, master, "", prompt+" › ", 2*time.Second)
+		line := readPilotPTY(t, master, early, prompt+" › ", 2*time.Second)
+		early = "" // the first prompt can come together with that line
 		if _, err := unix.Write(master, []byte(input)); err != nil {
 			t.Fatal(err)
 		}

@@ -57,7 +57,7 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Conversations, Context, Project instructions, Alerts, Background runs, Hooks, Packs, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Pilot, Conversations, Context, Project instructions, Alerts, Background runs, Hooks, Packs, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
@@ -87,6 +87,20 @@ Each of your [route rules](routing.md#route-rules) has its rows here: the rule's
 3. To limit the rule, fill in **for tasks** (`security, review`) or **in folder** (`~/work/acme/**`). Saving an empty value takes that part out.
 
 `↵` on the rule's name renames it, and `x` on any of its rows removes the rule (press it twice). A rule the project adds in its `.afk/config.json` shows as one dim row: it is the project's to change. So does a rule a [pack](packs.md) brings, with the pack's name; remove the pack to drop it.
+
+### Pilot
+
+**Stop Pilot** and **Talk to Pilot** (Linux) are the keys that work from anywhere while Pilot runs: one stops it, the other turns the microphone on and off. AFK changes no file of your desktop for them. To set one:
+
+1. Select its row and press `↵`. While no key is set, AFK suggests one, and `↵` takes it.
+2. Or press the keys you want, such as Super+Shift+Escape. AFK shows them. `↵` saves them, other keys replace them, and `esc` by itself cancels.
+3. If your keys don't show up, your desktop uses them itself or your terminal can't report them. Type the name instead: `super+shift+escape`, then `↵`. [How keys are written](../reference/configuration.md#pilot). A key that only some keyboard layouts have, such as Ü or a Cyrillic letter, is refused, because your desktop might not react to it.
+
+AFK doesn't save a key that every program needs, one that it knows your desktop uses, or the same key for both. When it can't tell whether your desktop uses a key, it says so and saves it. `x` twice on the row clears the key.
+
+**Voice** (Linux) says whether you can talk to Pilot: `ready`, `ready, doesn't read aloud` or `needs setup`. `↵` shows what is missing and offers to get it. AFK downloads the speech model or runs an install command [only here, and only after your yes](pilot-voice.md#set-it-up-from-afk).
+
+**Start Pilot** runs `afk pilot drive`, whose first screen asks before anything happens. The rows below it are Pilot's other tools: a chat in the terminal, speech to text, the browser companion, and tests for Linux desktops. You only see what works on your system.
 
 ### Project instructions
 

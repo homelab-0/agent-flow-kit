@@ -133,6 +133,7 @@ func New(parent context.Context, o Options) *Session {
 	s := &Session{ctx: ctx, end: end, options: o, next: make(chan turn, 1), done: make(chan struct{})}
 	s.pages, _ = o.Browser.(PageBrowser)
 	s.status.State = "Listening"
+	go warm() // before the person has asked for anything
 	go s.run()
 	return s
 }

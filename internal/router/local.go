@@ -58,6 +58,9 @@ type LocalEngine struct {
 	// Embedding are its models that make embeddings, which afk serve can
 	// pass an embeddings call on to. They are never chat models.
 	Embedding []string `json:"embedding,omitempty"`
+	// Pictures are its chat models that take pictures, where the engine
+	// says (Ollama, LM Studio).
+	Pictures []string `json:"pictures,omitempty"`
 	// Sizes are the bytes of each model's weights, where the engine says
 	// (Ollama). A model takes at least that much memory to load.
 	Sizes map[string]int64 `json:"sizes,omitempty"`
@@ -486,6 +489,9 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 				excluded[name] = true
 			case contains(caps, "tools"):
 				le.Models = append(le.Models, name)
+				if contains(caps, "vision") {
+					le.Pictures = append(le.Pictures, name)
+				}
 			case contains(caps, "embedding"):
 				le.Embedding = append(le.Embedding, name)
 			}
@@ -517,6 +523,7 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	le.excludeRemote(excluded)
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
+	sort.Strings(le.Pictures)
 	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
 }
@@ -569,6 +576,9 @@ func lmStudioChat(ctx context.Context, c *http.Client, base string, models []str
 		switch m.Type {
 		case "llm", "vlm":
 			llm[m.ID] = true
+			if le != nil && m.Type == "vlm" {
+				le.Pictures = append(le.Pictures, m.ID)
+			}
 			if le != nil && m.State == "loaded" {
 				le.Loaded = append(le.Loaded, m.ID)
 			}
